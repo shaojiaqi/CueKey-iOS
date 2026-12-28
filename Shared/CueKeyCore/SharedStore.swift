@@ -1,0 +1,365 @@
+import Foundation
+
+public enum CueKeyConstants {
+    public static let defaultBundlePrefix = "com.shaojiaqi.cuekey.ios"
+    public static let defaultAppGroupId = "group.com.shaojiaqi.cuekey.ios"
+    public static let defaultBroadcastBundleId = "com.shaojiaqi.cuekey.ios.live"
+    public static let urlScheme = "cuekey"
+
+    public static func appGroupId() -> String {
+        if let configured = Bundle.main.object(forInfoDictionaryKey: "CueKeyAppGroupId") as? String,
+           !configured.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           !configured.contains("$(") {
+            return configured
+        }
+        return defaultAppGroupId
+    }
+
+    public static func broadcastExtensionBundleId() -> String {
+        if let configured = Bundle.main.object(forInfoDictionaryKey: "CueKeyBroadcastBundleId") as? String,
+           !configured.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           !configured.contains("$(") {
+            return configured
+        }
+        return defaultBroadcastBundleId
+    }
+
+    public static func resolvedKeychainAccessGroup() -> String? {
+        guard let raw = Bundle.main.object(forInfoDictionaryKey: "CueKeyKeychainAccessGroup") as? String else {
+            return nil
+        }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty || trimmed.contains("$(") {
+            return nil
+        }
+        return trimmed
+    }
+}
+
+// MARK: - App Group Cross-Process Payloads
+
+/// OCR result written by Shortcuts / Back Tap `AnalyzeScreenshotIntent` (never saved to Photos).
+public struct SharedScreenshotCache: Codable, Equatable, Sendable {
+    public let transcript: String
+    public let detectedContactName: String?
+    public let timestamps: [String]
+    public let totalCharCount: Int
+    public let looksLikeImageHeavy: Bool
+    public let isGroupChat: Bool
+    public let capturedAtEpochMs: Int64
+    public let sourceLabel: String
+
+    public init(
+        transcript: String,
+        detectedContactName: String? = nil,
+        timestamps: [String] = [],
+        totalCharCount: Int = 0,
+        looksLikeImageHeavy: Bool = false,
+        isGroupChat: Bool = false,
+        capturedAtEpochMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000),
+        sourceLabel: String = "Shortcuts"
+    ) {
+        self.transcript = transcript
+        self.detectedContactName = detectedContactName
+        self.timestamps = timestamps
+        self.totalCharCount = totalCharCount
+        self.looksLikeImageHeavy = looksLikeImageHeavy
+        self.isGroupChat = isGroupChat
+        self.capturedAtEpochMs = capturedAtEpochMs
+        self.sourceLabel = sourceLabel
+    }
+
+    public func isFresh(maxAgeSeconds: TimeInterval = 180, now: Date = Date()) -> Bool {
+        let age = now.timeIntervalSince1970 - Double(capturedAtEpochMs) / 1000.0
+        return age >= -5 && age <= maxAgeSeconds
+    }
+}
+
+/// Live screen reading snapshot written by `CueKeyLiveBroadcast` (ReplayKit Broadcast Upload Extension).
+/// Only updated with conversation content when two-sided bubbles (`hasTwoSidedConversation`) are detected.
+public struct LiveScreenSnapshot: Codable, Equatable, Sendable {
+    public var isBroadcasting: Bool
+    public var heartbeatAtEpochMs: Int64
+    public var updatedAtEpochMs: Int64
+    public var detectedContactName: String?
+    public var formattedTranscript: String
+    public var recentOtherMessages: [String]
+    public var isGroupChat: Bool
+
+    public init(
+        isBroadcasting: Bool = false,
+        heartbeatAtEpochMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000),
+        updatedAtEpochMs: Int64 = 0,
+        detectedContactName: String? = nil,
+        formattedTranscript: String = "",
+        recentOtherMessages: [String] = [],
+        isGroupChat: Bool = false
+    ) {
+        self.isBroadcasting = isBroadcasting
+        self.heartbeatAtEpochMs = heartbeatAtEpochMs
+        self.updatedAtEpochMs = updatedAtEpochMs
+        self.detectedContactName = detectedContactName
+        self.formattedTranscript = formattedTranscript
+        self.recentOtherMessages = recentOtherMessages
+        self.isGroupChat = isGroupChat
+    }
+
+    public var latestOtherMessage: String? {
+        recentOtherMessages.last
+    }
+
+    public func isHeartbeatAlive(maxAgeSeconds: TimeInterval = 15, now: Date = Date()) -> Bool {
+        guard isBroadcasting else { return false }
+        let age = now.timeIntervalSince1970 - Double(heartbeatAtEpochMs) / 1000.0
+        return age >= -5 && age <= maxAgeSeconds
+    }
+}
+
+public enum VoiceRelayMode: String, Codable, Sendable {
+    case direct
+    case polish
+}
+
+/// Voice handoff payload written by Main App after `cuekey://voice?mode=direct|polish` completes,
+/// automatically picked up by Keyboard Extension on next appearance.
+public struct VoiceRelayPayload: Codable, Equatable, Sendable {
+    public let id: String
+    public let mode: VoiceRelayMode
+    public let rawTranscript: String
+    public let candidates: [ReplyCandidate]
+    public let createdAtEpochMs: Int64
+    public var consumed: Bool
+
+    public init(
+        id: String = UUID().uuidString,
+        mode: VoiceRelayMode,
+        rawTranscript: String,
+        candidates: [ReplyCandidate] = [],
+        createdAtEpochMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000),
+        consumed: Bool = false
+    ) {
+        self.id = id
+        self.mode = mode
+        self.rawTranscript = rawTranscript
+        self.candidates = candidates
+        self.createdAtEpochMs = createdAtEpochMs
+        self.consumed = consumed
+    }
+
+    public func isFresh(maxAgeSeconds: TimeInterval = 300, now: Date = Date()) -> Bool {
+        let age = now.timeIntervalSince1970 - Double(createdAtEpochMs) / 1000.0
+        return !consumed && age >= -5 && age <= maxAgeSeconds
+    }
+}
+
+// MARK: - App Group Shared Store
+
+/// Non-secret shared state store backed by App Group UserDefaults.
+/// All API keys are strictly isolated in `KeychainSecretStore`.
+public final class CueKeySharedStore: @unchecked Sendable {
+    private enum Keys {
+        static let config = "cuekey.v1.config"
+        static let selfProfile = "cuekey.v1.selfProfile"
+        static let personas = "cuekey.v1.personas"
+        static let activePersonaId = "cuekey.v1.activePersonaId"
+        static let scenarioPacks = "cuekey.v1.scenarioPacks"
+        static let activeScenarioPackId = "cuekey.v1.activeScenarioPackId"
+        static let screenshotCache = "cuekey.v1.screenshotCache"
+        static let liveScreenSnapshot = "cuekey.v1.liveScreenSnapshot"
+        static let voiceRelayPayload = "cuekey.v1.voiceRelayPayload"
+        static let keyboardHasFullAccess = "cuekey.v1.keyboardHasFullAccess"
+        static let keyboardLastSeenEpochMs = "cuekey.v1.keyboardLastSeenEpochMs"
+    }
+
+    private let defaults: UserDefaults
+    private let encoder = JSONEncoder()
+    private let decoder = JSONDecoder()
+
+    public init(suiteName: String = CueKeyConstants.appGroupId()) {
+        self.defaults = UserDefaults(suiteName: suiteName) ?? .standard
+    }
+
+    public init(userDefaults: UserDefaults) {
+        self.defaults = userDefaults
+    }
+
+    // MARK: Config & Profiles
+
+    public func loadConfig() -> AiConfig {
+        guard let data = defaults.data(forKey: Keys.config),
+              let cfg = try? decoder.decode(AiConfig.self, from: data) else {
+            return AiConfig()
+        }
+        return cfg.withNormalizedKeyboardHeight()
+    }
+
+    public func saveConfig(_ config: AiConfig) {
+        if let data = try? encoder.encode(config.withNormalizedKeyboardHeight()) {
+            defaults.set(data, forKey: Keys.config)
+        }
+    }
+
+    public func loadSelfProfile() -> SelfProfile {
+        guard let data = defaults.data(forKey: Keys.selfProfile),
+              let profile = try? decoder.decode(SelfProfile.self, from: data) else {
+            return SelfProfile()
+        }
+        return profile
+    }
+
+    public func saveSelfProfile(_ profile: SelfProfile) {
+        if let data = try? encoder.encode(profile) {
+            defaults.set(data, forKey: Keys.selfProfile)
+        }
+    }
+
+    public func loadPersonas() -> [PersonaProfile] {
+        guard let data = defaults.data(forKey: Keys.personas),
+              let list = try? decoder.decode([PersonaProfile].self, from: data),
+              !list.isEmpty else {
+            return PersonaProfile.defaults()
+        }
+        return list
+    }
+
+    public func savePersonas(_ personas: [PersonaProfile]) {
+        if let data = try? encoder.encode(personas) {
+            defaults.set(data, forKey: Keys.personas)
+        }
+    }
+
+    public func loadActivePersonaId() -> String {
+        defaults.string(forKey: Keys.activePersonaId) ?? PersonaProfile.genericId
+    }
+
+    public func saveActivePersonaId(_ id: String) {
+        defaults.set(id, forKey: Keys.activePersonaId)
+    }
+
+    public func activePersona() -> PersonaProfile {
+        let activeId = loadActivePersonaId()
+        if activeId == PersonaProfile.genericId { return .generic }
+        return loadPersonas().first(where: { $0.id == activeId }) ?? .generic
+    }
+
+    public func loadScenarioPacks() -> [ScenarioPack] {
+        guard let data = defaults.data(forKey: Keys.scenarioPacks),
+              let stored = try? decoder.decode([ScenarioPack].self, from: data),
+              !stored.isEmpty else {
+            return BuiltInScenarioPacks.all()
+        }
+        // Ensure all 6 built-in packs exist while preserving user edits & custom packs
+        var merged = stored
+        for builtIn in BuiltInScenarioPacks.all() {
+            if !merged.contains(where: { $0.id == builtIn.id }) {
+                merged.append(builtIn)
+            }
+        }
+        return merged
+    }
+
+    public func saveScenarioPacks(_ packs: [ScenarioPack]) {
+        if let data = try? encoder.encode(packs) {
+            defaults.set(data, forKey: Keys.scenarioPacks)
+        }
+    }
+
+    public func loadActiveScenarioPackId() -> String {
+        defaults.string(forKey: Keys.activeScenarioPackId) ?? BuiltInScenarioPacks.idFriends
+    }
+
+    public func saveActiveScenarioPackId(_ id: String) {
+        defaults.set(id, forKey: Keys.activeScenarioPackId)
+    }
+
+    public func activeScenarioPack() -> ScenarioPack {
+        let id = loadActiveScenarioPackId()
+        return loadScenarioPacks().first(where: { $0.id == id }) ?? BuiltInScenarioPacks.friends
+    }
+
+    // MARK: Backup Export & Import
+
+    public func exportBackupBundle() -> AppBackupBundle {
+        AppBackupBundle(
+            config: loadConfig(),
+            selfProfile: loadSelfProfile(),
+            personas: loadPersonas(),
+            activePersonaId: loadActivePersonaId(),
+            scenarioPacks: loadScenarioPacks(),
+            activeScenarioPackId: loadActiveScenarioPackId()
+        )
+    }
+
+    public func applyBackupBundle(_ bundle: AppBackupBundle) {
+        saveConfig(bundle.config)
+        saveSelfProfile(bundle.selfProfile)
+        savePersonas(bundle.personas)
+        saveActivePersonaId(bundle.activePersonaId)
+        saveScenarioPacks(bundle.scenarioPacks)
+        saveActiveScenarioPackId(bundle.activeScenarioPackId)
+    }
+
+    // MARK: Shortcuts Screenshot Cache
+
+    public func saveScreenshotCache(_ cache: SharedScreenshotCache) {
+        if let data = try? encoder.encode(cache) {
+            defaults.set(data, forKey: Keys.screenshotCache)
+        }
+    }
+
+    public func loadScreenshotCache() -> SharedScreenshotCache? {
+        guard let data = defaults.data(forKey: Keys.screenshotCache) else { return nil }
+        return try? decoder.decode(SharedScreenshotCache.self, from: data)
+    }
+
+    public func clearScreenshotCache() {
+        defaults.removeObject(forKey: Keys.screenshotCache)
+    }
+
+    // MARK: ReplayKit Live Screen Snapshot
+
+    public func saveLiveScreenSnapshot(_ snapshot: LiveScreenSnapshot) {
+        if let data = try? encoder.encode(snapshot) {
+            defaults.set(data, forKey: Keys.liveScreenSnapshot)
+        }
+    }
+
+    public func loadLiveScreenSnapshot() -> LiveScreenSnapshot? {
+        guard let data = defaults.data(forKey: Keys.liveScreenSnapshot) else { return nil }
+        return try? decoder.decode(LiveScreenSnapshot.self, from: data)
+    }
+
+    // MARK: Voice Relay Handoff
+
+    public func saveVoiceRelayPayload(_ payload: VoiceRelayPayload) {
+        if let data = try? encoder.encode(payload) {
+            defaults.set(data, forKey: Keys.voiceRelayPayload)
+        }
+    }
+
+    public func loadVoiceRelayPayload() -> VoiceRelayPayload? {
+        guard let data = defaults.data(forKey: Keys.voiceRelayPayload) else { return nil }
+        return try? decoder.decode(VoiceRelayPayload.self, from: data)
+    }
+
+    public func markVoiceRelayConsumed(id: String) {
+        guard var payload = loadVoiceRelayPayload(), payload.id == id else { return }
+        payload.consumed = true
+        saveVoiceRelayPayload(payload)
+    }
+
+    // MARK: Keyboard Status Diagnostics
+
+    public func recordKeyboardStatus(hasFullAccess: Bool) {
+        defaults.set(hasFullAccess, forKey: Keys.keyboardHasFullAccess)
+        defaults.set(Int64(Date().timeIntervalSince1970 * 1000), forKey: Keys.keyboardLastSeenEpochMs)
+    }
+
+    public func lastRecordedKeyboardFullAccess() -> Bool {
+        defaults.bool(forKey: Keys.keyboardHasFullAccess)
+    }
+
+    public func lastRecordedKeyboardSeenEpochMs() -> Int64 {
+        Int64(defaults.double(forKey: Keys.keyboardLastSeenEpochMs))
+    }
+}

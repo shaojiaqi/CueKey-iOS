@@ -1,0 +1,1034 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		027D075983946197A3D10C04 /* ChatScreenshotLayoutParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2AB376F87730E820F8FADAA /* ChatScreenshotLayoutParser.swift */; };
+		03A3D77A5C612D6301EE005B /* CueKeyKeyboard.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 939359024DBC5BE4EBB06886 /* CueKeyKeyboard.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		07B5CD19AE63ED8BB7D02B42 /* AVFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F8AF9BAC3768D81F8A3ABEC2 /* AVFoundation.framework */; };
+		08ADF166F0AD0845032C7EF3 /* VisionChatOcrEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9820381C80731F01DE87E67 /* VisionChatOcrEngine.swift */; };
+		0F0C7294DB2AF04A227820EE /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE2A1545DB75089B1E7377EF /* Models.swift */; };
+		10393F84D09140F3775E3024 /* JudgeParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A3B8EF7A3D723C125F13212 /* JudgeParser.swift */; };
+		1F28E8836FC9A53508175603 /* CueKeyLiveBroadcast.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 8AC4B350B392D52A6995F985 /* CueKeyLiveBroadcast.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		222B131D7EECE94A8629E45A /* SharedStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE6D2D9B0F0F97FEDC8EF2A4 /* SharedStore.swift */; };
+		2CA70FA20514D2C7C05C02C4 /* ProfilesTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72CA60EF4A7A029DB6CB0191 /* ProfilesTabView.swift */; };
+		2F37B4C32A58233A57F8CB9E /* SampleHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 279EBF9A667B148C396A7A46 /* SampleHandler.swift */; };
+		3FAA334687899AFF76AC4151 /* CueKeyApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58860468D5755939ED6EFEFA /* CueKeyApp.swift */; };
+		48C6880784D0CE3E597276CD /* AskAiSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9F8203157ACBA23491F71F9 /* AskAiSession.swift */; };
+		4B2BE214E9E002B1EA2A1BF6 /* AnalyzeScreenshotIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 345D3A36AF4E96D356DEB6F9 /* AnalyzeScreenshotIntent.swift */; };
+		4FD5F111FDF336833ADD6AF7 /* KeyboardViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF001C2C9E7CB9B46AAFD457 /* KeyboardViewController.swift */; };
+		509B6F7600DC682C23119635 /* LocalBackupCodec.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67648B4F88627762698E4BA6 /* LocalBackupCodec.swift */; };
+		5771550BA7217C3BB8928D99 /* ReplayKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 622F63739C3FCDE7C58FDA0D /* ReplayKit.framework */; };
+		59754E947BAC7E4188DC7D3D /* KeychainSecretStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF8ED6DD8BD2F4FC76AEF26A /* KeychainSecretStore.swift */; };
+		5CDEDE4E7255BFC562D1EF74 /* libCueKeyCore.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 4E2B0D626C8BF186BDEB21A1 /* libCueKeyCore.a */; };
+		5ED5862D2D692B1B4CF17CCD /* Speech.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 0FC07E70E63062AA7133ECEC /* Speech.framework */; };
+		5F9B119362E527C7222AFA53 /* AppStateStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC6D3E746958D662DAFBB21B /* AppStateStore.swift */; };
+		609F16CEABC9610E1FBAEE70 /* VoiceHotwordReplacer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53024335B9265D4F5EACF5FF /* VoiceHotwordReplacer.swift */; };
+		61BDDB1CFA19759B9031BD6C /* libCueKeyCore.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 4E2B0D626C8BF186BDEB21A1 /* libCueKeyCore.a */; };
+		626438C898C82E9C27CB31D9 /* JudgeDraftPipeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 12520E8A6C73ACC9D1AB5953 /* JudgeDraftPipeline.swift */; };
+		64079030FE17D6E717BC9017 /* Vision.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = E62E4BB3CFD498A63A4E2AA5 /* Vision.framework */; };
+		64CB14338B39A05E21ADE660 /* CoreImage.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B3F75736890CAC3451C85511 /* CoreImage.framework */; };
+		67C2B46FBCC6C720A758613B /* CrossLingualResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD9532C31476A91C63D3476A /* CrossLingualResolver.swift */; };
+		6C2299B714990B2D8749267C /* AppIntents.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = FC3EAA899657BC5280DE3F26 /* AppIntents.framework */; };
+		7208043D98EDD887A6A1CDD4 /* CueKeyStrings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42293B3302184C7211F79EEA /* CueKeyStrings.swift */; };
+		7A5060B788B09F6512E7CC35 /* PromptBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4B63063298F5A4E94E55A62 /* PromptBuilder.swift */; };
+		7B81AEFCE9DDF0F856362DA3 /* NoReplyAdvisor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34596761A158B2B35433AC99 /* NoReplyAdvisor.swift */; };
+		7CE99C231BE7A676754752BA /* JudgeCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = E601FA25D23587069C374FD4 /* JudgeCache.swift */; };
+		828C6EA86EFB1FC7AAFE6A5E /* Vision.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = E62E4BB3CFD498A63A4E2AA5 /* Vision.framework */; };
+		82AE4ABE33519D79DD443305 /* CandidateSanitizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD63362827AE72D048365508 /* CandidateSanitizer.swift */; };
+		8FB730D0264B434176D924B1 /* CueKeyCoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F40C6500BBDCFF95E4A5F41F /* CueKeyCoreTests.swift */; };
+		8FED4ACB5BA95F83ECCA734D /* TimeContextProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = EFAB2B0D91065B94DC655023 /* TimeContextProvider.swift */; };
+		93D744E2A29910D170189488 /* ModelsVoiceTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3ED9E658337B802FE52895C9 /* ModelsVoiceTabView.swift */; };
+		A8120E0212EFCCDF30E43C2F /* ContactPersonaMatcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAAE5BF92C250B2CF26C59DB /* ContactPersonaMatcher.swift */; };
+		B548893AFD84643CD04ADC87 /* VoiceAudioUtils.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2F442289414D46C7961590C /* VoiceAudioUtils.swift */; };
+		B75EBB8E3BF60FAD6E0A03A7 /* ScenarioPacks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26B6F7D13F431D34628285AF /* ScenarioPacks.swift */; };
+		C14D4D70D2E3D11B686078E4 /* VoiceRelayManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81EF8C5AA7E7647FDF7412B8 /* VoiceRelayManager.swift */; };
+		C650144C3414E445569A80E4 /* libCueKeyCore.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 4E2B0D626C8BF186BDEB21A1 /* libCueKeyCore.a */; };
+		CC84B2AF2F1283352E6B6193 /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F720DEF5CD4C365301EDB65B /* Security.framework */; };
+		D23017DFF78D8DE2F98C8CB7 /* AppearanceSystemTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F72ABA640EE6C214D3ABFECA /* AppearanceSystemTabView.swift */; };
+		D52B9142F303A70E43627CAF /* UIKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7D00AA412F5B705AE13188F3 /* UIKit.framework */; };
+		E7B35153573F83B657257D78 /* AiApiClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 909E0392BAA5603416A50622 /* AiApiClient.swift */; };
+		E947A9253D2D5ED057E070C0 /* VoiceRelaySheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 815A8A490777E2E3D4320592 /* VoiceRelaySheetView.swift */; };
+		EB673873F56B96C7B9B47C48 /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F720DEF5CD4C365301EDB65B /* Security.framework */; };
+		F1E385F653CFC0BB50FA1E05 /* KeyboardTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 162E197788558497FF417BF1 /* KeyboardTheme.swift */; };
+		F47FF2BC87154DEDA7887020 /* ReplayKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 622F63739C3FCDE7C58FDA0D /* ReplayKit.framework */; };
+		FAB037F92C5C611390F66D32 /* libCueKeyCore.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 4E2B0D626C8BF186BDEB21A1 /* libCueKeyCore.a */; };
+		FE31DAB138BBFD5777720EFF /* HomeTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BB246C67C039B7DA778C082 /* HomeTabView.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		560DFBD3128CCA2F4AB2A0D8 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = FB4EA04BCB9BC3FD9E817319 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A882D18554D633BDEF827C76;
+			remoteInfo = CueKeyCore;
+		};
+		67805EDC6609A6E8366111BA /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = FB4EA04BCB9BC3FD9E817319 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A882D18554D633BDEF827C76;
+			remoteInfo = CueKeyCore;
+		};
+		6BD142168243BBF6233F0EC4 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = FB4EA04BCB9BC3FD9E817319 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A882D18554D633BDEF827C76;
+			remoteInfo = CueKeyCore;
+		};
+		CE2BAA72CE221F1B942018D6 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = FB4EA04BCB9BC3FD9E817319 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A882D18554D633BDEF827C76;
+			remoteInfo = CueKeyCore;
+		};
+		DC1CA00258533353580A29A5 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = FB4EA04BCB9BC3FD9E817319 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 621B121C81B3B3519394C612;
+			remoteInfo = CueKeyKeyboard;
+		};
+		E7EADAD9A997904F46947EB8 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = FB4EA04BCB9BC3FD9E817319 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 20FECB6E666D2C2BB37D74B5;
+			remoteInfo = CueKeyLiveBroadcast;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		E7CBFF81B07EA774CE327EDD /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				03A3D77A5C612D6301EE005B /* CueKeyKeyboard.appex in Embed Foundation Extensions */,
+				1F28E8836FC9A53508175603 /* CueKeyLiveBroadcast.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		0FC07E70E63062AA7133ECEC /* Speech.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Speech.framework; path = System/Library/Frameworks/Speech.framework; sourceTree = SDKROOT; };
+		12520E8A6C73ACC9D1AB5953 /* JudgeDraftPipeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JudgeDraftPipeline.swift; sourceTree = "<group>"; };
+		162E197788558497FF417BF1 /* KeyboardTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardTheme.swift; sourceTree = "<group>"; };
+		26B6F7D13F431D34628285AF /* ScenarioPacks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScenarioPacks.swift; sourceTree = "<group>"; };
+		279EBF9A667B148C396A7A46 /* SampleHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleHandler.swift; sourceTree = "<group>"; };
+		34596761A158B2B35433AC99 /* NoReplyAdvisor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoReplyAdvisor.swift; sourceTree = "<group>"; };
+		345D3A36AF4E96D356DEB6F9 /* AnalyzeScreenshotIntent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnalyzeScreenshotIntent.swift; sourceTree = "<group>"; };
+		3ED9E658337B802FE52895C9 /* ModelsVoiceTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelsVoiceTabView.swift; sourceTree = "<group>"; };
+		42293B3302184C7211F79EEA /* CueKeyStrings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CueKeyStrings.swift; sourceTree = "<group>"; };
+		4E2B0D626C8BF186BDEB21A1 /* libCueKeyCore.a */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = archive.ar; path = libCueKeyCore.a; sourceTree = BUILT_PRODUCTS_DIR; };
+		53024335B9265D4F5EACF5FF /* VoiceHotwordReplacer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceHotwordReplacer.swift; sourceTree = "<group>"; };
+		58860468D5755939ED6EFEFA /* CueKeyApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CueKeyApp.swift; sourceTree = "<group>"; };
+		622F63739C3FCDE7C58FDA0D /* ReplayKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = ReplayKit.framework; path = System/Library/Frameworks/ReplayKit.framework; sourceTree = SDKROOT; };
+		62B0E8845DFCABDD65D52C2D /* CueKeyCoreTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = CueKeyCoreTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		67648B4F88627762698E4BA6 /* LocalBackupCodec.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalBackupCodec.swift; sourceTree = "<group>"; };
+		72CA60EF4A7A029DB6CB0191 /* ProfilesTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfilesTabView.swift; sourceTree = "<group>"; };
+		7D00AA412F5B705AE13188F3 /* UIKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UIKit.framework; path = System/Library/Frameworks/UIKit.framework; sourceTree = SDKROOT; };
+		815A8A490777E2E3D4320592 /* VoiceRelaySheetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceRelaySheetView.swift; sourceTree = "<group>"; };
+		81EF8C5AA7E7647FDF7412B8 /* VoiceRelayManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceRelayManager.swift; sourceTree = "<group>"; };
+		8A3B8EF7A3D723C125F13212 /* JudgeParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JudgeParser.swift; sourceTree = "<group>"; };
+		8AC4B350B392D52A6995F985 /* CueKeyLiveBroadcast.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = CueKeyLiveBroadcast.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		8BB246C67C039B7DA778C082 /* HomeTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeTabView.swift; sourceTree = "<group>"; };
+		909E0392BAA5603416A50622 /* AiApiClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AiApiClient.swift; sourceTree = "<group>"; };
+		939359024DBC5BE4EBB06886 /* CueKeyKeyboard.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = CueKeyKeyboard.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		A2F442289414D46C7961590C /* VoiceAudioUtils.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceAudioUtils.swift; sourceTree = "<group>"; };
+		A4B63063298F5A4E94E55A62 /* PromptBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PromptBuilder.swift; sourceTree = "<group>"; };
+		A9820381C80731F01DE87E67 /* VisionChatOcrEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisionChatOcrEngine.swift; sourceTree = "<group>"; };
+		AAAE5BF92C250B2CF26C59DB /* ContactPersonaMatcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContactPersonaMatcher.swift; sourceTree = "<group>"; };
+		AB368ECF400105D177D8262D /* CueKey.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = CueKey.xcconfig; sourceTree = "<group>"; };
+		AE2A1545DB75089B1E7377EF /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
+		AF001C2C9E7CB9B46AAFD457 /* KeyboardViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardViewController.swift; sourceTree = "<group>"; };
+		B3F75736890CAC3451C85511 /* CoreImage.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreImage.framework; path = System/Library/Frameworks/CoreImage.framework; sourceTree = SDKROOT; };
+		BC6D3E746958D662DAFBB21B /* AppStateStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppStateStore.swift; sourceTree = "<group>"; };
+		C4EDC1194E8E6733B75F8D49 /* CueKeyApp.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = CueKeyApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		C9F8203157ACBA23491F71F9 /* AskAiSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AskAiSession.swift; sourceTree = "<group>"; };
+		CF8ED6DD8BD2F4FC76AEF26A /* KeychainSecretStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainSecretStore.swift; sourceTree = "<group>"; };
+		D2AB376F87730E820F8FADAA /* ChatScreenshotLayoutParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatScreenshotLayoutParser.swift; sourceTree = "<group>"; };
+		DD9532C31476A91C63D3476A /* CrossLingualResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CrossLingualResolver.swift; sourceTree = "<group>"; };
+		E601FA25D23587069C374FD4 /* JudgeCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JudgeCache.swift; sourceTree = "<group>"; };
+		E62E4BB3CFD498A63A4E2AA5 /* Vision.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Vision.framework; path = System/Library/Frameworks/Vision.framework; sourceTree = SDKROOT; };
+		EE6D2D9B0F0F97FEDC8EF2A4 /* SharedStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedStore.swift; sourceTree = "<group>"; };
+		EFAB2B0D91065B94DC655023 /* TimeContextProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimeContextProvider.swift; sourceTree = "<group>"; };
+		F40C6500BBDCFF95E4A5F41F /* CueKeyCoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CueKeyCoreTests.swift; sourceTree = "<group>"; };
+		F720DEF5CD4C365301EDB65B /* Security.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Security.framework; path = System/Library/Frameworks/Security.framework; sourceTree = SDKROOT; };
+		F72ABA640EE6C214D3ABFECA /* AppearanceSystemTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppearanceSystemTabView.swift; sourceTree = "<group>"; };
+		F8AF9BAC3768D81F8A3ABEC2 /* AVFoundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AVFoundation.framework; path = System/Library/Frameworks/AVFoundation.framework; sourceTree = SDKROOT; };
+		FC3EAA899657BC5280DE3F26 /* AppIntents.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AppIntents.framework; path = System/Library/Frameworks/AppIntents.framework; sourceTree = SDKROOT; };
+		FD63362827AE72D048365508 /* CandidateSanitizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CandidateSanitizer.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		A3C795B16D8A124E42315CCF /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				FAB037F92C5C611390F66D32 /* libCueKeyCore.a in Frameworks */,
+				D52B9142F303A70E43627CAF /* UIKit.framework in Frameworks */,
+				EB673873F56B96C7B9B47C48 /* Security.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B46CECB210ACB86F383612E5 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5CDEDE4E7255BFC562D1EF74 /* libCueKeyCore.a in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B79E5C4AE494481F93B70E13 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C650144C3414E445569A80E4 /* libCueKeyCore.a in Frameworks */,
+				5771550BA7217C3BB8928D99 /* ReplayKit.framework in Frameworks */,
+				828C6EA86EFB1FC7AAFE6A5E /* Vision.framework in Frameworks */,
+				64CB14338B39A05E21ADE660 /* CoreImage.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E786FF889D3624BB89CD3FC9 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				61BDDB1CFA19759B9031BD6C /* libCueKeyCore.a in Frameworks */,
+				6C2299B714990B2D8749267C /* AppIntents.framework in Frameworks */,
+				07B5CD19AE63ED8BB7D02B42 /* AVFoundation.framework in Frameworks */,
+				5ED5862D2D692B1B4CF17CCD /* Speech.framework in Frameworks */,
+				F47FF2BC87154DEDA7887020 /* ReplayKit.framework in Frameworks */,
+				64079030FE17D6E717BC9017 /* Vision.framework in Frameworks */,
+				CC84B2AF2F1283352E6B6193 /* Security.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		0CE062E70586BDCF8F066E65 /* CueKeyKeyboard */ = {
+			isa = PBXGroup;
+			children = (
+				162E197788558497FF417BF1 /* KeyboardTheme.swift */,
+				AF001C2C9E7CB9B46AAFD457 /* KeyboardViewController.swift */,
+			);
+			path = CueKeyKeyboard;
+			sourceTree = "<group>";
+		};
+		2B85521EA6BF9BD0EA2466B5 /* CueKeyApp */ = {
+			isa = PBXGroup;
+			children = (
+				BC6D3E746958D662DAFBB21B /* AppStateStore.swift */,
+				58860468D5755939ED6EFEFA /* CueKeyApp.swift */,
+				8F358F388B69A7BD14A7AC20 /* Intents */,
+				8C869BF5206F882011B5725D /* Views */,
+				E6B225ECE441FA601DD2E64F /* Voice */,
+			);
+			path = CueKeyApp;
+			sourceTree = "<group>";
+		};
+		39A8C3AB2A398D35B37004E4 /* Config */ = {
+			isa = PBXGroup;
+			children = (
+				AB368ECF400105D177D8262D /* CueKey.xcconfig */,
+			);
+			path = Config;
+			sourceTree = "<group>";
+		};
+		43DD85A3FC98FF2DF39A84CD /* CueKeyLiveBroadcast */ = {
+			isa = PBXGroup;
+			children = (
+				279EBF9A667B148C396A7A46 /* SampleHandler.swift */,
+			);
+			path = CueKeyLiveBroadcast;
+			sourceTree = "<group>";
+		};
+		4819E9E1DE4EBBD5E1485283 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				FC3EAA899657BC5280DE3F26 /* AppIntents.framework */,
+				F8AF9BAC3768D81F8A3ABEC2 /* AVFoundation.framework */,
+				B3F75736890CAC3451C85511 /* CoreImage.framework */,
+				622F63739C3FCDE7C58FDA0D /* ReplayKit.framework */,
+				F720DEF5CD4C365301EDB65B /* Security.framework */,
+				0FC07E70E63062AA7133ECEC /* Speech.framework */,
+				7D00AA412F5B705AE13188F3 /* UIKit.framework */,
+				E62E4BB3CFD498A63A4E2AA5 /* Vision.framework */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		63EB1414D1343506848411F7 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				C4EDC1194E8E6733B75F8D49 /* CueKeyApp.app */,
+				62B0E8845DFCABDD65D52C2D /* CueKeyCoreTests.xctest */,
+				939359024DBC5BE4EBB06886 /* CueKeyKeyboard.appex */,
+				8AC4B350B392D52A6995F985 /* CueKeyLiveBroadcast.appex */,
+				4E2B0D626C8BF186BDEB21A1 /* libCueKeyCore.a */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		76CEC003BD457A590E96B771 /* CueKeyCoreTests */ = {
+			isa = PBXGroup;
+			children = (
+				F40C6500BBDCFF95E4A5F41F /* CueKeyCoreTests.swift */,
+			);
+			name = CueKeyCoreTests;
+			path = Tests/CueKeyCoreTests;
+			sourceTree = "<group>";
+		};
+		8C869BF5206F882011B5725D /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				F72ABA640EE6C214D3ABFECA /* AppearanceSystemTabView.swift */,
+				8BB246C67C039B7DA778C082 /* HomeTabView.swift */,
+				3ED9E658337B802FE52895C9 /* ModelsVoiceTabView.swift */,
+				72CA60EF4A7A029DB6CB0191 /* ProfilesTabView.swift */,
+			);
+			path = Views;
+			sourceTree = "<group>";
+		};
+		8F358F388B69A7BD14A7AC20 /* Intents */ = {
+			isa = PBXGroup;
+			children = (
+				345D3A36AF4E96D356DEB6F9 /* AnalyzeScreenshotIntent.swift */,
+			);
+			path = Intents;
+			sourceTree = "<group>";
+		};
+		912B52A680579D8AB30E991F /* CueKeyCore */ = {
+			isa = PBXGroup;
+			children = (
+				909E0392BAA5603416A50622 /* AiApiClient.swift */,
+				C9F8203157ACBA23491F71F9 /* AskAiSession.swift */,
+				FD63362827AE72D048365508 /* CandidateSanitizer.swift */,
+				D2AB376F87730E820F8FADAA /* ChatScreenshotLayoutParser.swift */,
+				AAAE5BF92C250B2CF26C59DB /* ContactPersonaMatcher.swift */,
+				DD9532C31476A91C63D3476A /* CrossLingualResolver.swift */,
+				42293B3302184C7211F79EEA /* CueKeyStrings.swift */,
+				E601FA25D23587069C374FD4 /* JudgeCache.swift */,
+				12520E8A6C73ACC9D1AB5953 /* JudgeDraftPipeline.swift */,
+				8A3B8EF7A3D723C125F13212 /* JudgeParser.swift */,
+				CF8ED6DD8BD2F4FC76AEF26A /* KeychainSecretStore.swift */,
+				67648B4F88627762698E4BA6 /* LocalBackupCodec.swift */,
+				AE2A1545DB75089B1E7377EF /* Models.swift */,
+				34596761A158B2B35433AC99 /* NoReplyAdvisor.swift */,
+				A4B63063298F5A4E94E55A62 /* PromptBuilder.swift */,
+				26B6F7D13F431D34628285AF /* ScenarioPacks.swift */,
+				EE6D2D9B0F0F97FEDC8EF2A4 /* SharedStore.swift */,
+				EFAB2B0D91065B94DC655023 /* TimeContextProvider.swift */,
+				A9820381C80731F01DE87E67 /* VisionChatOcrEngine.swift */,
+				A2F442289414D46C7961590C /* VoiceAudioUtils.swift */,
+				53024335B9265D4F5EACF5FF /* VoiceHotwordReplacer.swift */,
+			);
+			name = CueKeyCore;
+			path = Shared/CueKeyCore;
+			sourceTree = "<group>";
+		};
+		BB811F3AA96E0FE1725C7AD9 = {
+			isa = PBXGroup;
+			children = (
+				39A8C3AB2A398D35B37004E4 /* Config */,
+				2B85521EA6BF9BD0EA2466B5 /* CueKeyApp */,
+				912B52A680579D8AB30E991F /* CueKeyCore */,
+				76CEC003BD457A590E96B771 /* CueKeyCoreTests */,
+				0CE062E70586BDCF8F066E65 /* CueKeyKeyboard */,
+				43DD85A3FC98FF2DF39A84CD /* CueKeyLiveBroadcast */,
+				4819E9E1DE4EBBD5E1485283 /* Frameworks */,
+				63EB1414D1343506848411F7 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		E6B225ECE441FA601DD2E64F /* Voice */ = {
+			isa = PBXGroup;
+			children = (
+				81EF8C5AA7E7647FDF7412B8 /* VoiceRelayManager.swift */,
+				815A8A490777E2E3D4320592 /* VoiceRelaySheetView.swift */,
+			);
+			path = Voice;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		20FECB6E666D2C2BB37D74B5 /* CueKeyLiveBroadcast */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 1547511045C4AA11C1E263F7 /* Build configuration list for PBXNativeTarget "CueKeyLiveBroadcast" */;
+			buildPhases = (
+				F343DD190BE166AB8481E4C5 /* Sources */,
+				B79E5C4AE494481F93B70E13 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				3457B618813CA149B93537AA /* PBXTargetDependency */,
+			);
+			name = CueKeyLiveBroadcast;
+			packageProductDependencies = (
+			);
+			productName = CueKeyLiveBroadcast;
+			productReference = 8AC4B350B392D52A6995F985 /* CueKeyLiveBroadcast.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		27093ED56105115C16850B7F /* CueKeyApp */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 7016F8FDA3EBD3B498750078 /* Build configuration list for PBXNativeTarget "CueKeyApp" */;
+			buildPhases = (
+				CF24AF9207F2E8DCE227E630 /* Sources */,
+				E786FF889D3624BB89CD3FC9 /* Frameworks */,
+				E7CBFF81B07EA774CE327EDD /* Embed Foundation Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				FC35E7F9376356CF36ABC47C /* PBXTargetDependency */,
+				09FA081E051B2950F1F25420 /* PBXTargetDependency */,
+				A3A4361FE1C634693EC2B9F2 /* PBXTargetDependency */,
+			);
+			name = CueKeyApp;
+			packageProductDependencies = (
+			);
+			productName = CueKeyApp;
+			productReference = C4EDC1194E8E6733B75F8D49 /* CueKeyApp.app */;
+			productType = "com.apple.product-type.application";
+		};
+		621B121C81B3B3519394C612 /* CueKeyKeyboard */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 57E740432EF9AA7DA313B2FF /* Build configuration list for PBXNativeTarget "CueKeyKeyboard" */;
+			buildPhases = (
+				9B377FDAD68C4C2DFF687487 /* Sources */,
+				A3C795B16D8A124E42315CCF /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				6D82F9F168C4A2138B07592B /* PBXTargetDependency */,
+			);
+			name = CueKeyKeyboard;
+			packageProductDependencies = (
+			);
+			productName = CueKeyKeyboard;
+			productReference = 939359024DBC5BE4EBB06886 /* CueKeyKeyboard.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		A882D18554D633BDEF827C76 /* CueKeyCore */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 2B364CFD8D3998D0A12E778C /* Build configuration list for PBXNativeTarget "CueKeyCore" */;
+			buildPhases = (
+				CD2B8F8E74027EAD2A1BE1F6 /* Sources */,
+				81F58DD041D013B52A5E7E89 /* Copy Swift Objective-C Interface Header */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = CueKeyCore;
+			packageProductDependencies = (
+			);
+			productName = CueKeyCore;
+			productReference = 4E2B0D626C8BF186BDEB21A1 /* libCueKeyCore.a */;
+			productType = "com.apple.product-type.library.static";
+		};
+		B3E729FA6442C4983EDD10A9 /* CueKeyCoreTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D99A3ED28A33207BB1726ABE /* Build configuration list for PBXNativeTarget "CueKeyCoreTests" */;
+			buildPhases = (
+				98327FBB02D202ED21107551 /* Sources */,
+				B46CECB210ACB86F383612E5 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				C9077233520795FD4581BE44 /* PBXTargetDependency */,
+			);
+			name = CueKeyCoreTests;
+			packageProductDependencies = (
+			);
+			productName = CueKeyCoreTests;
+			productReference = 62B0E8845DFCABDD65D52C2D /* CueKeyCoreTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		FB4EA04BCB9BC3FD9E817319 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					20FECB6E666D2C2BB37D74B5 = {
+						DevelopmentTeam = "";
+					};
+					27093ED56105115C16850B7F = {
+						DevelopmentTeam = "";
+					};
+					621B121C81B3B3519394C612 = {
+						DevelopmentTeam = "";
+					};
+					A882D18554D633BDEF827C76 = {
+						DevelopmentTeam = "";
+					};
+					B3E729FA6442C4983EDD10A9 = {
+						DevelopmentTeam = "";
+					};
+				};
+			};
+			buildConfigurationList = F6E1C4EB84A9CCD860FCD4B6 /* Build configuration list for PBXProject "CueKey" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = BB811F3AA96E0FE1725C7AD9;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 63EB1414D1343506848411F7 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				A882D18554D633BDEF827C76 /* CueKeyCore */,
+				621B121C81B3B3519394C612 /* CueKeyKeyboard */,
+				20FECB6E666D2C2BB37D74B5 /* CueKeyLiveBroadcast */,
+				27093ED56105115C16850B7F /* CueKeyApp */,
+				B3E729FA6442C4983EDD10A9 /* CueKeyCoreTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		81F58DD041D013B52A5E7E89 /* Copy Swift Objective-C Interface Header */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+				"$(DERIVED_SOURCES_DIR)/$(SWIFT_OBJC_INTERFACE_HEADER_NAME)",
+			);
+			name = "Copy Swift Objective-C Interface Header";
+			outputPaths = (
+				"$(BUILT_PRODUCTS_DIR)/include/$(PRODUCT_MODULE_NAME)/$(SWIFT_OBJC_INTERFACE_HEADER_NAME)",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "ditto \"${SCRIPT_INPUT_FILE_0}\" \"${SCRIPT_OUTPUT_FILE_0}\"\n";
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		98327FBB02D202ED21107551 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				8FB730D0264B434176D924B1 /* CueKeyCoreTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		9B377FDAD68C4C2DFF687487 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F1E385F653CFC0BB50FA1E05 /* KeyboardTheme.swift in Sources */,
+				4FD5F111FDF336833ADD6AF7 /* KeyboardViewController.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		CD2B8F8E74027EAD2A1BE1F6 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E7B35153573F83B657257D78 /* AiApiClient.swift in Sources */,
+				48C6880784D0CE3E597276CD /* AskAiSession.swift in Sources */,
+				82AE4ABE33519D79DD443305 /* CandidateSanitizer.swift in Sources */,
+				027D075983946197A3D10C04 /* ChatScreenshotLayoutParser.swift in Sources */,
+				A8120E0212EFCCDF30E43C2F /* ContactPersonaMatcher.swift in Sources */,
+				67C2B46FBCC6C720A758613B /* CrossLingualResolver.swift in Sources */,
+				7208043D98EDD887A6A1CDD4 /* CueKeyStrings.swift in Sources */,
+				7CE99C231BE7A676754752BA /* JudgeCache.swift in Sources */,
+				626438C898C82E9C27CB31D9 /* JudgeDraftPipeline.swift in Sources */,
+				10393F84D09140F3775E3024 /* JudgeParser.swift in Sources */,
+				59754E947BAC7E4188DC7D3D /* KeychainSecretStore.swift in Sources */,
+				509B6F7600DC682C23119635 /* LocalBackupCodec.swift in Sources */,
+				0F0C7294DB2AF04A227820EE /* Models.swift in Sources */,
+				7B81AEFCE9DDF0F856362DA3 /* NoReplyAdvisor.swift in Sources */,
+				7A5060B788B09F6512E7CC35 /* PromptBuilder.swift in Sources */,
+				B75EBB8E3BF60FAD6E0A03A7 /* ScenarioPacks.swift in Sources */,
+				222B131D7EECE94A8629E45A /* SharedStore.swift in Sources */,
+				8FED4ACB5BA95F83ECCA734D /* TimeContextProvider.swift in Sources */,
+				08ADF166F0AD0845032C7EF3 /* VisionChatOcrEngine.swift in Sources */,
+				B548893AFD84643CD04ADC87 /* VoiceAudioUtils.swift in Sources */,
+				609F16CEABC9610E1FBAEE70 /* VoiceHotwordReplacer.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		CF24AF9207F2E8DCE227E630 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				4B2BE214E9E002B1EA2A1BF6 /* AnalyzeScreenshotIntent.swift in Sources */,
+				5F9B119362E527C7222AFA53 /* AppStateStore.swift in Sources */,
+				D23017DFF78D8DE2F98C8CB7 /* AppearanceSystemTabView.swift in Sources */,
+				3FAA334687899AFF76AC4151 /* CueKeyApp.swift in Sources */,
+				FE31DAB138BBFD5777720EFF /* HomeTabView.swift in Sources */,
+				93D744E2A29910D170189488 /* ModelsVoiceTabView.swift in Sources */,
+				2CA70FA20514D2C7C05C02C4 /* ProfilesTabView.swift in Sources */,
+				C14D4D70D2E3D11B686078E4 /* VoiceRelayManager.swift in Sources */,
+				E947A9253D2D5ED057E070C0 /* VoiceRelaySheetView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F343DD190BE166AB8481E4C5 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				2F37B4C32A58233A57F8CB9E /* SampleHandler.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		09FA081E051B2950F1F25420 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 621B121C81B3B3519394C612 /* CueKeyKeyboard */;
+			targetProxy = DC1CA00258533353580A29A5 /* PBXContainerItemProxy */;
+		};
+		3457B618813CA149B93537AA /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A882D18554D633BDEF827C76 /* CueKeyCore */;
+			targetProxy = 560DFBD3128CCA2F4AB2A0D8 /* PBXContainerItemProxy */;
+		};
+		6D82F9F168C4A2138B07592B /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A882D18554D633BDEF827C76 /* CueKeyCore */;
+			targetProxy = 6BD142168243BBF6233F0EC4 /* PBXContainerItemProxy */;
+		};
+		A3A4361FE1C634693EC2B9F2 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 20FECB6E666D2C2BB37D74B5 /* CueKeyLiveBroadcast */;
+			targetProxy = E7EADAD9A997904F46947EB8 /* PBXContainerItemProxy */;
+		};
+		C9077233520795FD4581BE44 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A882D18554D633BDEF827C76 /* CueKeyCore */;
+			targetProxy = 67805EDC6609A6E8366111BA /* PBXContainerItemProxy */;
+		};
+		FC35E7F9376356CF36ABC47C /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A882D18554D633BDEF827C76 /* CueKeyCore */;
+			targetProxy = CE2BAA72CE221F1B942018D6 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		137075549EA854C774447F40 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEFINES_MODULE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.shaojiaqi.cuekey.CueKeyCore;
+				PRODUCT_NAME = CueKeyCore;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		1DA636AC3993D6C671752F35 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = CueKeyLiveBroadcast/CueKeyLiveBroadcast.entitlements;
+				INFOPLIST_FILE = CueKeyLiveBroadcast/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-ObjC",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(CUEKEY_BUNDLE_PREFIX).live";
+				PRODUCT_NAME = CueKeyLiveBroadcast;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		1E813360B0512403D73ACFF8 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				DEFINES_MODULE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.shaojiaqi.cuekey.CueKeyCore;
+				PRODUCT_NAME = CueKeyCore;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		2FFA7CC2CC6F2CDE3989DC11 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = CueKeyKeyboard/CueKeyKeyboard.entitlements;
+				INFOPLIST_FILE = CueKeyKeyboard/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-ObjC",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(CUEKEY_BUNDLE_PREFIX).keyboard";
+				PRODUCT_NAME = CueKeyKeyboard;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		457886E991A069FE67B6C888 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = CueKeyApp/CueKeyApp.entitlements;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_FILE = CueKeyApp/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-ObjC",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(CUEKEY_BUNDLE_PREFIX)";
+				PRODUCT_NAME = CueKeyApp;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		779322A14B2C050B330F5842 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-ObjC",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(CUEKEY_BUNDLE_PREFIX).tests";
+				PRODUCT_NAME = CueKeyCoreTests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		7E7DC2C5E2F1A197673DA30A /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = CueKeyKeyboard/CueKeyKeyboard.entitlements;
+				INFOPLIST_FILE = CueKeyKeyboard/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-ObjC",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(CUEKEY_BUNDLE_PREFIX).keyboard";
+				PRODUCT_NAME = CueKeyKeyboard;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		88FA7A3425EA6EEC36DC173B /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = AB368ECF400105D177D8262D /* CueKey.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		A46F3940CB5E7A3616CA22D2 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = AB368ECF400105D177D8262D /* CueKey.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		B3DBEF72B0F3E558E5726B38 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = CueKeyLiveBroadcast/CueKeyLiveBroadcast.entitlements;
+				INFOPLIST_FILE = CueKeyLiveBroadcast/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-ObjC",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(CUEKEY_BUNDLE_PREFIX).live";
+				PRODUCT_NAME = CueKeyLiveBroadcast;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		CD63788183D083D368EE31D1 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = CueKeyApp/CueKeyApp.entitlements;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_FILE = CueKeyApp/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-ObjC",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(CUEKEY_BUNDLE_PREFIX)";
+				PRODUCT_NAME = CueKeyApp;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		D3E6246AAAA6FDBCED565E9A /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-ObjC",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(CUEKEY_BUNDLE_PREFIX).tests";
+				PRODUCT_NAME = CueKeyCoreTests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		1547511045C4AA11C1E263F7 /* Build configuration list for PBXNativeTarget "CueKeyLiveBroadcast" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B3DBEF72B0F3E558E5726B38 /* Debug */,
+				1DA636AC3993D6C671752F35 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		2B364CFD8D3998D0A12E778C /* Build configuration list for PBXNativeTarget "CueKeyCore" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				1E813360B0512403D73ACFF8 /* Debug */,
+				137075549EA854C774447F40 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		57E740432EF9AA7DA313B2FF /* Build configuration list for PBXNativeTarget "CueKeyKeyboard" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				2FFA7CC2CC6F2CDE3989DC11 /* Debug */,
+				7E7DC2C5E2F1A197673DA30A /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		7016F8FDA3EBD3B498750078 /* Build configuration list for PBXNativeTarget "CueKeyApp" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				457886E991A069FE67B6C888 /* Debug */,
+				CD63788183D083D368EE31D1 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		D99A3ED28A33207BB1726ABE /* Build configuration list for PBXNativeTarget "CueKeyCoreTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				779322A14B2C050B330F5842 /* Debug */,
+				D3E6246AAAA6FDBCED565E9A /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		F6E1C4EB84A9CCD860FCD4B6 /* Build configuration list for PBXProject "CueKey" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A46F3940CB5E7A3616CA22D2 /* Debug */,
+				88FA7A3425EA6EEC36DC173B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = FB4EA04BCB9BC3FD9E817319 /* Project object */;
+}

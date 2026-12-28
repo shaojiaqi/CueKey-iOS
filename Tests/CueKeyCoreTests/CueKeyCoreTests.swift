@@ -1,0 +1,487 @@
+import XCTest
+@testable import CueKeyCore
+
+final class CueKeyCoreTests: XCTestCase {
+
+    // MARK: - 1. Android cuekey-backup.json 100% Interop
+
+    func testLocalBackupCodecParsesAndroidGeneratedJson() throws {
+        // Exact JSON payload structure produced by Android's LocalBackupCodec.kt
+        let androidJson = """
+        {
+          "schemaVersion": 1,
+          "exportedAtEpochMs": 1766700000000,
+          "apiKeysExcluded": true,
+          "config": {
+            "baseUrl": "https://api.siliconflow.cn/v1",
+            "textModel": "deepseek-ai/DeepSeek-V4.1-Flash",
+            "fallbackTextModel": "Qwen/Qwen3-30B-A3B-Instruct-2507",
+            "visionModel": "Qwen/Qwen3-VL-30B-A3B-Instruct",
+            "asrModel": "FunAudioLLM/SenseVoiceSmall",
+            "voiceEngineType": "CLOUD_ASR",
+            "localAsrModelType": "SENSEVOICE_MULTI",
+            "voiceAutoCleanFillers": true,
+            "voiceHotwordsAndReplacements": "分词=分寸, CueKey",
+            "disableThinking": true,
+            "enableJevTrackB": false,
+            "jevBaseUrl": "",
+            "jevModel": "systemone",
+            "replyLanguage": "AUTO",
+            "screenshotEngineMode": "OFFLINE_OCR_FIRST",
+            "oneTapCapturePreference": "FOLLOW_SYSTEM",
+            "keyboardHeightPercent": 90,
+            "themeMode": "DARK",
+            "colorPalette": "SLATE_BLUE",
+            "appLanguage": "ZH_HK",
+            "updateMirrorPrefix": ""
+          },
+          "selfProfile": {
+            "facts": "住在上海，喜欢手冲咖啡和骑行",
+            "styleAndTaboos": "短句自然，禁用「安排上了」",
+            "strictNoFabrication": true
+          },
+          "personas": [
+            {
+              "id": "crush_linwan",
+              "name": "林晚（好感期）",
+              "relationshipStage": "刚熟悉、有轻度好感",
+              "preferencesAndTaboos": "讨厌查户口",
+              "myPositioning": "克制有趣",
+              "scenarioId": "dating",
+              "extraFields": { "stage": "见过一次" }
+            }
+          ],
+          "activePersonaId": "crush_linwan",
+          "scenarioPacks": [
+            {
+              "schemaVersion": 1,
+              "id": "dating",
+              "name": "恋爱社交",
+              "icon": "💘",
+              "description": "暧昧互动",
+              "defaultLanguage": "AUTO",
+              "boundPackages": ["com.tinder"],
+              "judgeSchema": {
+                "intents": ["认真分享", "随口客套"],
+                "riskLabel": "翻车风险",
+                "riskDescription": "0-9",
+                "pacingOptions": ["顺势升温", "平缓接话", "适度留白降温"],
+                "cautionThreshold": 7,
+                "cautionHint": "暂缓"
+              },
+              "tones": [
+                { "id": "natural", "name": "自然接话", "guidance": "自然顺着聊" }
+              ],
+              "quickRefines": [
+                { "id": "split_two", "label": "拆成两句", "instruction": "拆成两条", "splitIntoTwo": true }
+              ],
+              "guardrails": ["禁止油腻"],
+              "entityFields": [],
+              "knowledgeSnippets": [],
+              "quickFollowUps": [],
+              "builtIn": true
+            }
+          ],
+          "activeScenarioPackId": "dating",
+          "appPackageBindings": {
+            "com.tencent.mm": "friends"
+          }
+        }
+        """
+
+        let bundle = try LocalBackupCodec.parseFromJson(androidJson).get()
+        XCTAssertEqual(bundle.schemaVersion, 1)
+        XCTAssertTrue(bundle.apiKeysExcluded)
+        XCTAssertEqual(bundle.config.themeMode, .dark)
+        XCTAssertEqual(bundle.config.appLanguage, .zhHK)
+        XCTAssertEqual(bundle.config.keyboardHeightPercent, AiConfig.maxKeyboardHeightPercent) // Clamped from 90 -> 62
+        XCTAssertEqual(bundle.selfProfile.facts, "住在上海，喜欢手冲咖啡和骑行")
+        XCTAssertEqual(bundle.personas.first?.extraFields["stage"], "见过一次")
+        XCTAssertEqual(bundle.appPackageBindings["com.tencent.mm"], "friends")
+
+        // Round-trip export must keep apiKeysExcluded = true and contain no secret fields
+        let reExported = LocalBackupCodec.exportToJson(bundle)
+        XCTAssertTrue(reExported.contains("\"apiKeysExcluded\" : true"))
+        XCTAssertFalse(reExported.lowercased().contains("apikey\""))
+        let reparsed = try LocalBackupCodec.parseFromJson(reExported).get()
+        XCTAssertEqual(reparsed.personas.count, 1)
+        XCTAssertEqual(reparsed.scenarioPacks.first?.id, "dating")
+    }
+
+    // MARK: - 2. Built-in 6 Scenario Packs & Knowledge Matcher
+
+    func testBuiltInSixScenarioPacksAndCodec() throws {
+        let all = BuiltInScenarioPacks.all()
+        XCTAssertEqual(all.count, 6)
+        let ids = Set(all.map(\.id))
+        XCTAssertEqual(ids, ["dating", "workplace", "friends", "nutritionist", "lawyer", "ai_prompt"])
+
+        let matched = KnowledgeMatcher.selectRelevant(
+            contextText: "客户说自己海鲜过敏，减脂期蛋白质怎么吃",
+            snippets: BuiltInScenarioPacks.nutritionist.knowledgeSnippets,
+            maxResults: 1
+        )
+        XCTAssertEqual(matched.count, 1)
+        XCTAssertTrue(matched[0].contains("海鲜"))
+
+        let exported = try ScenarioPackCodec.exportToJson(BuiltInScenarioPacks.lawyer)
+        let imported = try ScenarioPackCodec.parseFromJson(exported).get()
+        XCTAssertEqual(imported.id, "lawyer")
+        XCTAssertFalse(imported.builtIn)
+    }
+
+    // MARK: - 3. De-AI 7 Rules, Voice Polish Prompt & CandidateSanitizer
+
+    func testDeAiPromptRulesAndCandidateSanitizer() {
+        let draftSys = PromptBuilder.buildDraftSystemPrompt(
+            selfProfile: SelfProfile(facts: "程序员", styleAndTaboos: "禁用安排上了", strictNoFabrication: true),
+            scenarioPack: BuiltInScenarioPacks.friends,
+            replyLanguage: .zh
+        )
+        XCTAssertTrue(draftSys.contains("零 Parroting"))
+        XCTAssertTrue(draftSys.contains("强制单拍输出"))
+        XCTAssertTrue(draftSys.contains("句尾严禁加中文实心句号"))
+        XCTAssertTrue(draftSys.contains("防捏造硬约束"))
+        XCTAssertTrue(draftSys.contains("蹲个链接"))
+
+        let voiceSys = PromptBuilder.buildVoicePolishSystemPrompt(
+            scenarioPack: BuiltInScenarioPacks.friends,
+            replyLanguage: .en,
+            uiLanguage: .zhCN,
+            requireBackTranslation: true
+        )
+        XCTAssertTrue(voiceSys.contains("严禁立场反转"))
+        XCTAssertTrue(voiceSys.contains("backTranslation"))
+
+        // Informal scenarios strip trailing Chinese full stop '。', formal scenarios keep it
+        XCTAssertEqual(
+            CandidateSanitizer.cleanReplyText("「你出算力我就写。」", scenarioPackId: BuiltInScenarioPacks.idFriends),
+            "你出算力我就写"
+        )
+        XCTAssertEqual(
+            CandidateSanitizer.cleanReplyText("周中晚上人少点。", scenarioPackId: BuiltInScenarioPacks.idDating),
+            "周中晚上人少点"
+        )
+        XCTAssertEqual(
+            CandidateSanitizer.cleanReplyText("明天 11 点前给到联调地址。", scenarioPackId: BuiltInScenarioPacks.idWorkplace),
+            "明天 11 点前给到联调地址。"
+        )
+        // Question mark preserved in informal scenarios
+        XCTAssertEqual(
+            CandidateSanitizer.cleanReplyText("你想看哪个展？", scenarioPackId: BuiltInScenarioPacks.idDating),
+            "你想看哪个展？"
+        )
+
+        // Split-into-two segments parsing
+        let rawJson = """
+        ```json
+        {
+          "candidates": [
+            {"text": "刚忙完。\\n晚上一起吃个饭？", "segments": ["刚忙完。", "晚上一起吃个饭？"], "fitScore": 94, "angle": "自然邀约", "backTranslation": "Just finished work. Dinner tonight?"}
+          ]
+        }
+        ```
+        """
+        let cleaned = CandidateSanitizer.parseAndClean(
+            rawContent: rawJson,
+            expectSplitTwo: true,
+            scenarioPackId: BuiltInScenarioPacks.idDating
+        )
+        XCTAssertEqual(cleaned.count, 1)
+        XCTAssertEqual(cleaned[0].segments, ["刚忙完", "晚上一起吃个饭？"])
+        XCTAssertEqual(cleaned[0].backTranslation, "Just finished work. Dinner tonight?")
+    }
+
+    // MARK: - 4. Cross-Day Real-Time Anchor & Relative Date Resolution
+
+    func testTimeContextProviderCrossDayAnchor() {
+        var comps = DateComponents()
+        comps.year = 2026
+        comps.month = 12
+        comps.day = 28
+        comps.hour = 9
+        comps.minute = 15
+        let tz = TimeZone(identifier: "Asia/Shanghai")!
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = tz
+        let date = cal.date(from: comps)!
+
+        let anchor = TimeContextProvider.anchor(date: date, calendar: cal, timeZone: tz)
+        XCTAssertEqual(anchor.dateIso, "2026-12-28")
+        XCTAssertEqual(anchor.monthDay, "12月28日")
+        XCTAssertEqual(anchor.yesterdayMonthDay, "12月27日")
+        XCTAssertEqual(anchor.tomorrowMonthDay, "12月29日")
+        XCTAssertEqual(anchor.periodZh, "上午")
+        XCTAssertEqual(anchor.cacheBucketKey(), "2026-12-28|上午")
+
+        XCTAssertEqual(TimeContextProvider.resolvePeriodZh(hour: 3, minute: 0), "凌晨")
+        XCTAssertEqual(TimeContextProvider.resolvePeriodZh(hour: 7, minute: 30), "早上")
+        XCTAssertEqual(TimeContextProvider.resolvePeriodZh(hour: 12, minute: 10), "中午")
+        XCTAssertEqual(TimeContextProvider.resolvePeriodZh(hour: 23, minute: 10), "深夜")
+    }
+
+    // MARK: - 5. Cross-Lingual Resolver & Commit Payload Invariant
+
+    func testCrossLingualResolverAndCommitPayloadSafety() {
+        XCTAssertEqual(
+            CrossLingualResolver.resolveTargetReplyLanguage(configured: .auto, detectedOtherLanguage: "EN", uiLanguage: .zhCN),
+            .en
+        )
+        XCTAssertEqual(
+            CrossLingualResolver.resolveTargetReplyLanguage(configured: .auto, detectedOtherLanguage: "ZH_HK", uiLanguage: .zhCN),
+            .zhHK
+        )
+        XCTAssertTrue(CrossLingualResolver.needsBackTranslation(targetReplyLanguage: .en, uiLanguage: .zhCN))
+        XCTAssertTrue(CrossLingualResolver.needsBackTranslation(targetReplyLanguage: .zhHK, uiLanguage: .zhCN))
+        XCTAssertFalse(CrossLingualResolver.needsBackTranslation(targetReplyLanguage: .zh, uiLanguage: .zhCN))
+
+        // Traditional Mandarin classified as ZH_CN under ZH_CN UI must NOT show redundant originalGist
+        XCTAssertFalse(
+            CrossLingualResolver.shouldDisplayOriginalGist(
+                detectedOtherLanguage: "ZH_CN",
+                originalGistInUiLang: "明天见",
+                uiLanguage: .zhCN
+            )
+        )
+        XCTAssertTrue(
+            CrossLingualResolver.shouldDisplayOriginalGist(
+                detectedOtherLanguage: "EN",
+                originalGistInUiLang: "明晚见",
+                uiLanguage: .zhCN
+            )
+        )
+
+        let candidate = ReplyCandidate(
+            text: "Sounds good, see you Thursday",
+            fitScore: 95,
+            angle: "Natural",
+            backTranslation: "好呀，周四见"
+        )
+        XCTAssertEqual(CrossLingualResolver.commitPayloadFor(candidate), "Sounds good, see you Thursday")
+        XCTAssertFalse(CrossLingualResolver.commitPayloadFor(candidate).contains("周四见"))
+    }
+
+    // MARK: - 6. ChatScreenshotLayoutParser (Unread Badge 268, Left/Right, Timestamps, Own Keyboard, Conversation Gate)
+
+    func testChatScreenshotLayoutParserWeChatFullScenario() {
+        let lines: [OcrTextLine] = [
+            // Status bar
+            OcrTextLine(text: "22:15", leftRatio: 0.05, topRatio: 0.01, rightRatio: 0.16, bottomRatio: 0.03),
+            // WeChat top-left unread badge "268" + centered contact name "林晚"
+            OcrTextLine(text: "268", leftRatio: 0.08, topRatio: 0.055, rightRatio: 0.17, bottomRatio: 0.082),
+            OcrTextLine(text: "林晚", leftRatio: 0.44, topRatio: 0.055, rightRatio: 0.56, bottomRatio: 0.082),
+            // Centered timestamp
+            OcrTextLine(text: "昨天 23:40", leftRatio: 0.40, topRatio: 0.14, rightRatio: 0.60, bottomRatio: 0.165),
+            // Left OTHER bubble
+            OcrTextLine(text: "明天去不去新开的咖啡馆？", leftRatio: 0.16, topRatio: 0.19, rightRatio: 0.68, bottomRatio: 0.225, pixelToneHint: .otherTint),
+            // Right SELF bubble
+            OcrTextLine(text: "明天下午刚好有空", leftRatio: 0.42, topRatio: 0.26, rightRatio: 0.84, bottomRatio: 0.295, pixelToneHint: .selfTint),
+            // Centered timestamp 2
+            OcrTextLine(text: "09:10", leftRatio: 0.45, topRatio: 0.33, rightRatio: 0.55, bottomRatio: 0.352),
+            // Left OTHER bubble 2
+            OcrTextLine(text: "那我们两点半见呀", leftRatio: 0.16, topRatio: 0.38, rightRatio: 0.56, bottomRatio: 0.415, pixelToneHint: .otherTint),
+            // Own CueKey keyboard accidentally captured at bottom
+            OcrTextLine(text: "回消息", leftRatio: 0.04, topRatio: 0.56, rightRatio: 0.18, bottomRatio: 0.59),
+            OcrTextLine(text: "读剪贴板", leftRatio: 0.06, topRatio: 0.64, rightRatio: 0.30, bottomRatio: 0.68),
+            OcrTextLine(text: "换一批", leftRatio: 0.70, topRatio: 0.70, rightRatio: 0.90, bottomRatio: 0.74)
+        ]
+
+        let parsed = ChatScreenshotLayoutParser.parse(lines)
+        XCTAssertEqual(parsed.detectedContactName, "林晚")
+        XCTAssertNotEqual(parsed.detectedContactName, "268")
+        XCTAssertEqual(parsed.timestamps, ["昨天 23:40", "09:10"])
+        XCTAssertEqual(parsed.messages.count, 3)
+        XCTAssertEqual(parsed.messages[0].speaker, .other)
+        XCTAssertEqual(parsed.messages[1].speaker, .selfSpeaker)
+        XCTAssertEqual(parsed.messages[2].speaker, .other)
+        XCTAssertTrue(parsed.hasTwoSidedConversation)
+        XCTAssertFalse(parsed.formattedTranscript.contains("读剪贴板"))
+        XCTAssertFalse(parsed.formattedTranscript.contains("换一批"))
+        XCTAssertTrue(parsed.formattedTranscript.contains("[时间: 昨天 23:40]"))
+        XCTAssertTrue(parsed.formattedTranscript.contains("[对方] 那我们两点半见呀"))
+
+        // Contact matcher binds to Lin Wan automatically
+        let binding = ContactPersonaMatcher.resolveOcrContactBinding(
+            detectedContactName: parsed.detectedContactName,
+            currentPersona: .generic,
+            personas: PersonaProfile.defaults()
+        )
+        XCTAssertEqual(binding.action, .switchToMatched)
+        XCTAssertEqual(binding.targetPersona.id, "crush_linwan")
+        XCTAssertTrue(binding.allowFactMemoryWrite)
+    }
+
+    func testReplayKitTwoSidedConversationGateAndRollingSixMessages() {
+        // One-sided article/feed page (only left-aligned lines, no SELF bubbles) must NOT pass gate
+        let articleLines = [
+            OcrTextLine(text: "科技新闻头条", leftRatio: 0.12, topRatio: 0.18, rightRatio: 0.50, bottomRatio: 0.21),
+            OcrTextLine(text: "苹果发布最新系统更新说明", leftRatio: 0.12, topRatio: 0.24, rightRatio: 0.65, bottomRatio: 0.27)
+        ]
+        let parsedArticle = ChatScreenshotLayoutParser.parse(articleLines)
+        XCTAssertFalse(parsedArticle.hasTwoSidedConversation)
+
+        // Rolling 6-message deduplication
+        let merged = ChatScreenshotLayoutParser.mergeRecentOtherMessages(
+            existing: ["m1", "m2", "m3", "m4", "m5"],
+            incoming: ["m3", "m6", "m7"],
+            limit: 6
+        )
+        XCTAssertEqual(merged, ["m2", "m4", "m5", "m3", "m6", "m7"])
+    }
+
+    // MARK: - 7. 20ms PCM Voice Activity Detector & WAV Encoder
+
+    func testVoiceActivityDetectorSilenceAndSpeech() {
+        // 0.5s all-zero silence @ 16kHz 16-bit mono
+        let silentPcm = Data(count: 16_000)
+        let silentEnergy = VoiceActivityDetector.analyzePcmSpeechEnergy(pcmBytes: silentPcm)
+        XCTAssertFalse(silentEnergy.hasEffectiveSpeech)
+        XCTAssertEqual(silentEnergy.peakAmplitude, 0)
+
+        // 0.4s 440Hz sine wave with amplitude 2500 -> must detect effective speech
+        let sampleCount = 6400
+        var speechPcm = Data(capacity: sampleCount * 2)
+        for i in 0..<sampleCount {
+            let sample = Int16(2500.0 * sin(2.0 * .pi * 440.0 * Double(i) / 16_000.0))
+            var le = sample.littleEndian
+            Swift.withUnsafeBytes(of: &le) { speechPcm.append(contentsOf: $0) }
+        }
+        let speechEnergy = VoiceActivityDetector.analyzePcmSpeechEnergy(pcmBytes: speechPcm)
+        XCTAssertTrue(speechEnergy.hasEffectiveSpeech)
+        XCTAssertGreaterThanOrEqual(speechEnergy.voicedDurationMs, 300)
+
+        // WAV header validation
+        let wav = WavEncoder.encodePcm16MonoToWav(pcmBytes: speechPcm)
+        XCTAssertEqual(wav.count, WavEncoder.headerSizeBytes + speechPcm.count)
+        XCTAssertEqual(String(data: wav.prefix(4), encoding: .ascii), "RIFF")
+        XCTAssertEqual(String(data: wav.subdata(in: 8..<12), encoding: .ascii), "WAVE")
+
+        // Filler cleaner & hotword replacer
+        XCTAssertEqual(VoiceFillerCleaner.clean("<|zh|><|NEUTRAL|>呃，那个，明天去喝咖啡"), "明天去喝咖啡")
+        XCTAssertEqual(
+            VoiceHotwordReplacer.applyLocalReplacements("我用分词键盘和cuekey", rawConfig: "分词=分寸, CueKey"),
+            "我用分寸键盘和CueKey"
+        )
+    }
+
+    // MARK: - 8. JudgeParser (Track A + Track B), NoReplyAdvisor, AskAiSession & Pipeline
+
+    func testPipelineJudgeCacheNoReplyAndAskAiSession() async throws {
+        // Track B Jev parsing
+        let jevRaw = #"{"data":{"probabilities":{"认真分享":0.88,"随口客套":0.12},"risk":2,"subtext":"认真和你分享近况","riskReason":"别敷衍"}}"#
+        let jevJudge = JudgeParser.parseTrackBJev(rawContent: jevRaw, scenarioPack: BuiltInScenarioPacks.dating)
+        XCTAssertEqual(jevJudge?.intent, "认真分享")
+        XCTAssertEqual(jevJudge?.track, JudgeTrack.trackBJev.label)
+
+        // NoReplyAdvisor
+        let casualJudge = JudgeResult(
+            intent: "随口客套",
+            confidence: 0.9,
+            subtext: "收尾客套",
+            risk: 1,
+            riskReason: "无需追问",
+            pacing: "适度留白降温",
+            recommendedTones: ["礼貌收尾"]
+        )
+        let enriched = NoReplyAdvisor.enrich(judge: casualJudge, contextText: "[对方] 好的呀 晚安", mode: .screenshotReply)
+        XCTAssertEqual(enriched.optionalNoReplyHint, NoReplyAdvisor.noReplyHintText)
+
+        // AskAiSession sliding window
+        let session = AskAiSession(maxHistoryMessages: 4)
+        for i in 1...4 {
+            session.addUserTurn("问题 \(i)")
+            session.addAssistantTurn("回答 \(i)")
+        }
+        XCTAssertEqual(session.history().count, 4)
+        XCTAssertEqual(session.history().first?.role, AskAiSession.roleUser)
+        XCTAssertEqual(session.lastAssistantReply(), "回答 4")
+
+        // Full staged pipeline with cache reuse on tone switch
+        let mockGateway = MockLlmGateway()
+        let pipeline = JudgeDraftPipeline(gateway: mockGateway)
+        var judgeReadyCalled = false
+
+        let resp1 = try await pipeline.execute(
+            mode: .clipboardReply,
+            contextText: "[对方] Wanna grab coffee tomorrow?",
+            persona: .generic,
+            tones: BuiltInScenarioPacks.friends.tones,
+            config: AiConfig(appLanguage: .zhCN),
+            apiKey: "test-key",
+            scenarioPack: BuiltInScenarioPacks.friends,
+            onJudgeReady: { _ in judgeReadyCalled = true }
+        )
+        XCTAssertTrue(judgeReadyCalled)
+        XCTAssertFalse(resp1.judge.fromCache)
+        XCTAssertEqual(resp1.judge.detectedOtherLanguage, "EN")
+        XCTAssertEqual(resp1.candidates.first?.text, "Sure, afternoon works")
+        XCTAssertEqual(resp1.candidates.first?.backTranslation, "好呀，下午有空")
+        XCTAssertEqual(mockGateway.callCount, 2) // 1 Judge + 1 Draft
+
+        // Re-running with different tone reuses cached Judge -> only 1 additional Draft call!
+        let resp2 = try await pipeline.execute(
+            mode: .clipboardReply,
+            contextText: "[对方] Wanna grab coffee tomorrow?",
+            persona: .generic,
+            tones: BuiltInScenarioPacks.friends.tones,
+            config: AiConfig(appLanguage: .zhCN),
+            apiKey: "test-key",
+            preferredToneName: "轻松调侃",
+            scenarioPack: BuiltInScenarioPacks.friends
+        )
+        XCTAssertTrue(resp2.judge.fromCache)
+        XCTAssertEqual(resp2.activeTone, "轻松调侃")
+        XCTAssertEqual(mockGateway.callCount, 3)
+    }
+}
+
+private final class MockLlmGateway: LlmGateway, @unchecked Sendable {
+    var callCount = 0
+
+    func chatCompletion(
+        config: AiConfig,
+        apiKey: String,
+        systemPrompt: String,
+        userPrompt: String,
+        temperature: Double,
+        maxTokens: Int,
+        jsonMode: Bool
+    ) async throws -> String {
+        callCount += 1
+        if systemPrompt.contains("局势研判专家") {
+            return """
+            {
+              "intent": "约饭邀约",
+              "confidence": 0.91,
+              "detectedOtherLanguage": "EN",
+              "originalGistInUiLang": "问明天要不要一起喝咖啡",
+              "subtext": "轻松约咖啡，氛围友好",
+              "risk": 1,
+              "riskReason": "直接答复时间即可，别太客套",
+              "pacing": "顺势热聊",
+              "recommendedTones": ["自然接话"]
+            }
+            """
+        }
+        return """
+        {
+          "candidates": [
+            {"text": "Sure, afternoon works", "fitScore": 95, "angle": "自然爽快", "backTranslation": "好呀，下午有空"},
+            {"text": "Count me in, what time?", "fitScore": 88, "angle": "轻松接球", "backTranslation": "算我一个，几点？"}
+          ]
+        }
+        """
+    }
+
+    func visionCompletion(config: AiConfig, apiKey: String, prompt: String, base64Jpeg: String, maxTokens: Int) async throws -> String {
+        "[对方] 测试识图"
+    }
+
+    func jevSystemOneJudge(config: AiConfig, jevApiKey: String, mode: AssistMode, contextText: String, persona: PersonaProfile) async throws -> String {
+        "{}"
+    }
+
+    func testConnection(config: AiConfig, apiKey: String) async -> ConnectionTestResult {
+        ConnectionTestResult(success: true, latencyMs: 12, message: "OK")
+    }
+}

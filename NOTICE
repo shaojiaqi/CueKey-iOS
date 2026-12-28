@@ -1,0 +1,14 @@
+CueKey-iOS (分寸键盘 iOS)
+Copyright (c) 2026 Jiaqi Shao
+
+This project is an independent native Swift / UIKit / SwiftUI iOS implementation licensed under the MIT License.
+
+Third-Party Inspirations & Attributions:
+- Inspired by Jev Chat Assistant (https://github.com/jev-chat/jev-chat-jarvis),
+  jev-chat-jarvis-simple, and jev-chat-jarvis-ios (MIT License), which pioneered
+  privacy-respecting custom keyboard workflows and strict 50MB-safe ReplayKit
+  on-device OCR broadcast extensions without third-party app injection.
+- On-device offline OCR powered by Apple Vision (VNRecognizeTextRequest) and
+  optional offline speech recognition powered by Apple Speech (SFSpeechRecognizer).
+- 100% JSON backup & ScenarioPack protocol compatible with CueKey Android
+  (ai-reply-keyboard-android).

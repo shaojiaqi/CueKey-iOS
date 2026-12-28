@@ -1,0 +1,151 @@
+import Foundation
+import SwiftUI
+import UIKit
+import CueKeyCore
+
+@MainActor
+public final class AppStateStore: ObservableObject {
+    public let sharedStore: CueKeySharedStore
+    public let secretStore: KeychainSecretStore
+    public let apiClient: AiApiClient
+    public let pipeline: JudgeDraftPipeline
+
+    @Published public var config: AiConfig
+    @Published public var selfProfile: SelfProfile
+    @Published public var personas: [PersonaProfile]
+    @Published public var activePersonaId: String
+    @Published public var scenarioPacks: [ScenarioPack]
+    @Published public var activeScenarioPackId: String
+
+    @Published public var primaryApiKey: String
+    @Published public var jevApiKey: String
+
+    @Published public var selectedTab: Int = 0
+    @Published public var activeVoiceRelayMode: VoiceRelayMode?
+    @Published public var isKeyboardEnabled: Bool = false
+    @Published public var keyboardHasFullAccess: Bool = false
+    @Published public var latestScreenshotCache: SharedScreenshotCache?
+    @Published public var liveScreenSnapshot: LiveScreenSnapshot?
+
+    public init(
+        sharedStore: CueKeySharedStore = CueKeySharedStore(),
+        secretStore: KeychainSecretStore = KeychainSecretStore()
+    ) {
+        self.sharedStore = sharedStore
+        self.secretStore = secretStore
+        self.apiClient = AiApiClient()
+        self.pipeline = JudgeDraftPipeline(gateway: self.apiClient)
+
+        self.config = sharedStore.loadConfig()
+        self.selfProfile = sharedStore.loadSelfProfile()
+        self.personas = sharedStore.loadPersonas()
+        self.activePersonaId = sharedStore.loadActivePersonaId()
+        self.scenarioPacks = sharedStore.loadScenarioPacks()
+        self.activeScenarioPackId = sharedStore.loadActiveScenarioPackId()
+
+        self.primaryApiKey = secretStore.readPrimaryApiKey()
+        self.jevApiKey = secretStore.readJevApiKey()
+
+        refreshDiagnostics()
+    }
+
+    public var strings: CueKeyStrings.Pack {
+        CueKeyStrings.forLanguage(config.appLanguage)
+    }
+
+    public var preferredColorScheme: ColorScheme? {
+        switch config.themeMode {
+        case .system: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+
+    public var activePersona: PersonaProfile {
+        if activePersonaId == PersonaProfile.genericId { return .generic }
+        return personas.first(where: { $0.id == activePersonaId }) ?? .generic
+    }
+
+    public var activeScenarioPack: ScenarioPack {
+        scenarioPacks.first(where: { $0.id == activeScenarioPackId }) ?? BuiltInScenarioPacks.friends
+    }
+
+    public func refreshDiagnostics() {
+        let modes = UserDefaults.standard.object(forKey: "AppleKeyboards") as? [String] ?? []
+        let bundleIdPrefix = Bundle.main.bundleIdentifier ?? CueKeyConstants.defaultBundlePrefix
+        isKeyboardEnabled = modes.contains { $0.contains(bundleIdPrefix) || $0.localizedCaseInsensitiveContains("cuekey") }
+        keyboardHasFullAccess = sharedStore.lastRecordedKeyboardFullAccess()
+        latestScreenshotCache = sharedStore.loadScreenshotCache()
+        liveScreenSnapshot = sharedStore.loadLiveScreenSnapshot()
+    }
+
+    public func saveConfig() {
+        config = config.withNormalizedKeyboardHeight()
+        sharedStore.saveConfig(config)
+    }
+
+    public func saveSelfProfile() {
+        sharedStore.saveSelfProfile(selfProfile)
+    }
+
+    public func savePersonas() {
+        sharedStore.savePersonas(personas)
+        sharedStore.saveActivePersonaId(activePersonaId)
+    }
+
+    public func saveScenarioPacks() {
+        sharedStore.saveScenarioPacks(scenarioPacks)
+        sharedStore.saveActiveScenarioPackId(activeScenarioPackId)
+    }
+
+    public func saveSecrets() {
+        secretStore.savePrimaryApiKey(primaryApiKey)
+        secretStore.saveJevApiKey(jevApiKey)
+    }
+
+    public func applySiliconFlowPreset() {
+        config.baseUrl = AiConfig.defaultSiliconFlowBaseUrl
+        config.textModel = AiConfig.defaultTextModel
+        config.fallbackTextModel = AiConfig.defaultFallbackTextModel
+        config.visionModel = AiConfig.defaultVisionModel
+        config.asrModel = AiConfig.defaultAsrModel
+        config.disableThinking = true
+        saveConfig()
+    }
+
+    public func exportBackupJson() -> String {
+        saveConfig()
+        saveSelfProfile()
+        savePersonas()
+        saveScenarioPacks()
+        return LocalBackupCodec.exportToJson(sharedStore.exportBackupBundle())
+    }
+
+    public func importBackupJson(_ rawJson: String) -> Result<String, Error> {
+        switch LocalBackupCodec.parseFromJson(rawJson) {
+        case .success(let bundle):
+            sharedStore.applyBackupBundle(bundle)
+            self.config = sharedStore.loadConfig()
+            self.selfProfile = sharedStore.loadSelfProfile()
+            self.personas = sharedStore.loadPersonas()
+            self.activePersonaId = sharedStore.loadActivePersonaId()
+            self.scenarioPacks = sharedStore.loadScenarioPacks()
+            self.activeScenarioPackId = sharedStore.loadActiveScenarioPackId()
+            return .success("已成功导入 \(bundle.personas.count) 个对象档案与 \(bundle.scenarioPacks.count) 套场景能力包（API Key 未被覆盖）。")
+        case .failure(let err):
+            return .failure(err)
+        }
+    }
+
+    public func handleIncomingURL(_ url: URL) {
+        guard url.scheme?.lowercased() == CueKeyConstants.urlScheme else { return }
+        let host = url.host?.lowercased() ?? ""
+        if host == "voice" {
+            let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            let modeStr = comps?.queryItems?.first(where: { $0.name == "mode" })?.value?.lowercased()
+            activeVoiceRelayMode = (modeStr == "direct") ? .direct : .polish
+        } else if host == "settings" {
+            selectedTab = 2
+        }
+    }
+}
