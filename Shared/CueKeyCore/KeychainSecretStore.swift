@@ -45,23 +45,32 @@ public final class KeychainSecretStore: @unchecked Sendable {
         return saveSecret(trimmed, account: Self.jevApiKeyAccount)
     }
 
-    public func readSecret(account: String) -> String? {
-        // Try shared access group first; gracefully fall back to app-local Keychain when unsigned or in tests.
-        if let group = accessGroup, let val = readInternal(account: account, group: group) {
+    public func readData(account: String) -> Data? {
+        if let group = accessGroup, let val = readDataInternal(account: account, group: group) {
             return val
         }
-        return readInternal(account: account, group: nil)
+        return readDataInternal(account: account, group: nil)
     }
 
     @discardableResult
-    public func saveSecret(_ value: String, account: String) -> Bool {
-        guard let data = value.data(using: .utf8) else { return false }
+    public func saveData(_ data: Data, account: String) -> Bool {
         if let group = accessGroup {
             if saveInternal(data: data, account: account, group: group) {
                 return true
             }
         }
         return saveInternal(data: data, account: account, group: nil)
+    }
+
+    public func readSecret(account: String) -> String? {
+        guard let data = readData(account: account) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    @discardableResult
+    public func saveSecret(_ value: String, account: String) -> Bool {
+        guard let data = value.data(using: .utf8) else { return false }
+        return saveData(data, account: account)
     }
 
     @discardableResult
@@ -86,7 +95,7 @@ public final class KeychainSecretStore: @unchecked Sendable {
         return query
     }
 
-    private func readInternal(account: String, group: String?) -> String? {
+    private func readDataInternal(account: String, group: String?) -> Data? {
         var query = baseQuery(account: account, group: group)
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
@@ -96,7 +105,7 @@ public final class KeychainSecretStore: @unchecked Sendable {
         guard status == errSecSuccess, let data = item as? Data else {
             return nil
         }
-        return String(data: data, encoding: .utf8)
+        return data
     }
 
     private func saveInternal(data: Data, account: String, group: String?) -> Bool {

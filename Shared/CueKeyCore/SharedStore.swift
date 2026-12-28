@@ -154,8 +154,12 @@ public struct VoiceRelayPayload: Codable, Equatable, Sendable {
 
 // MARK: - App Group Shared Store
 
-/// Non-secret shared state store backed by App Group UserDefaults.
-/// All API keys are strictly isolated in `KeychainSecretStore`.
+/// Non-secret shared state store with automatic dual-backend support:
+/// 1. Paid Apple Developer Team (App Groups enabled): uses App Group `UserDefaults(suiteName:)`.
+/// 2. Free Personal Team (App Groups unavailable): automatically mirrors and reads cross-process
+///    state via shared Keychain (`keychain-access-groups`), enabling full App ↔ Keyboard ↔ LiveBroadcast
+///    sync without requiring a paid Developer account.
+/// All API keys remain strictly isolated in `KeychainSecretStore` under a separate service namespace.
 public final class CueKeySharedStore: @unchecked Sendable {
     private enum Keys {
         static let config = "cuekey.v1.config"
@@ -171,22 +175,73 @@ public final class CueKeySharedStore: @unchecked Sendable {
         static let keyboardLastSeenEpochMs = "cuekey.v1.keyboardLastSeenEpochMs"
     }
 
+    public static let sharedStateKeychainService = "com.shaojiaqi.cuekey.ios.sharedstate"
+
     private let defaults: UserDefaults
+    private let hasAppGroupAccess: Bool
+    private let keychainFallback: KeychainSecretStore?
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
 
     public init(suiteName: String = CueKeyConstants.appGroupId()) {
-        self.defaults = UserDefaults(suiteName: suiteName) ?? .standard
+        let groupAvailable = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: suiteName) != nil
+        self.hasAppGroupAccess = groupAvailable
+        if groupAvailable, let suiteDefaults = UserDefaults(suiteName: suiteName) {
+            self.defaults = suiteDefaults
+            self.keychainFallback = nil
+        } else {
+            self.defaults = .standard
+            self.keychainFallback = KeychainSecretStore(service: Self.sharedStateKeychainService)
+        }
     }
 
-    public init(userDefaults: UserDefaults) {
+    public init(userDefaults: UserDefaults, keychainFallback: KeychainSecretStore? = nil) {
         self.defaults = userDefaults
+        self.hasAppGroupAccess = (keychainFallback == nil)
+        self.keychainFallback = keychainFallback
+    }
+
+    public var isUsingKeychainFallback: Bool {
+        !hasAppGroupAccess && keychainFallback != nil
+    }
+
+    private func writeData(_ data: Data, forKey key: String) {
+        defaults.set(data, forKey: key)
+        if let fallback = keychainFallback {
+            fallback.saveData(data, account: key)
+        }
+    }
+
+    private func readData(forKey key: String) -> Data? {
+        if let fallback = keychainFallback, let kcData = fallback.readData(account: key) {
+            return kcData
+        }
+        return defaults.data(forKey: key)
+    }
+
+    private func writeString(_ value: String, forKey key: String) {
+        defaults.set(value, forKey: key)
+        if let fallback = keychainFallback {
+            fallback.saveSecret(value, account: key)
+        }
+    }
+
+    private func readString(forKey key: String) -> String? {
+        if let fallback = keychainFallback, let kcStr = fallback.readSecret(account: key) {
+            return kcStr
+        }
+        return defaults.string(forKey: key)
+    }
+
+    private func removeValue(forKey key: String) {
+        defaults.removeObject(forKey: key)
+        keychainFallback?.deleteSecret(account: key)
     }
 
     // MARK: Config & Profiles
 
     public func loadConfig() -> AiConfig {
-        guard let data = defaults.data(forKey: Keys.config),
+        guard let data = readData(forKey: Keys.config),
               let cfg = try? decoder.decode(AiConfig.self, from: data) else {
             return AiConfig()
         }
@@ -195,12 +250,12 @@ public final class CueKeySharedStore: @unchecked Sendable {
 
     public func saveConfig(_ config: AiConfig) {
         if let data = try? encoder.encode(config.withNormalizedKeyboardHeight()) {
-            defaults.set(data, forKey: Keys.config)
+            writeData(data, forKey: Keys.config)
         }
     }
 
     public func loadSelfProfile() -> SelfProfile {
-        guard let data = defaults.data(forKey: Keys.selfProfile),
+        guard let data = readData(forKey: Keys.selfProfile),
               let profile = try? decoder.decode(SelfProfile.self, from: data) else {
             return SelfProfile()
         }
@@ -209,12 +264,12 @@ public final class CueKeySharedStore: @unchecked Sendable {
 
     public func saveSelfProfile(_ profile: SelfProfile) {
         if let data = try? encoder.encode(profile) {
-            defaults.set(data, forKey: Keys.selfProfile)
+            writeData(data, forKey: Keys.selfProfile)
         }
     }
 
     public func loadPersonas() -> [PersonaProfile] {
-        guard let data = defaults.data(forKey: Keys.personas),
+        guard let data = readData(forKey: Keys.personas),
               let list = try? decoder.decode([PersonaProfile].self, from: data),
               !list.isEmpty else {
             return PersonaProfile.defaults()
@@ -224,16 +279,16 @@ public final class CueKeySharedStore: @unchecked Sendable {
 
     public func savePersonas(_ personas: [PersonaProfile]) {
         if let data = try? encoder.encode(personas) {
-            defaults.set(data, forKey: Keys.personas)
+            writeData(data, forKey: Keys.personas)
         }
     }
 
     public func loadActivePersonaId() -> String {
-        defaults.string(forKey: Keys.activePersonaId) ?? PersonaProfile.genericId
+        readString(forKey: Keys.activePersonaId) ?? PersonaProfile.genericId
     }
 
     public func saveActivePersonaId(_ id: String) {
-        defaults.set(id, forKey: Keys.activePersonaId)
+        writeString(id, forKey: Keys.activePersonaId)
     }
 
     public func activePersona() -> PersonaProfile {
@@ -243,7 +298,7 @@ public final class CueKeySharedStore: @unchecked Sendable {
     }
 
     public func loadScenarioPacks() -> [ScenarioPack] {
-        guard let data = defaults.data(forKey: Keys.scenarioPacks),
+        guard let data = readData(forKey: Keys.scenarioPacks),
               let stored = try? decoder.decode([ScenarioPack].self, from: data),
               !stored.isEmpty else {
             return BuiltInScenarioPacks.all()
@@ -260,16 +315,16 @@ public final class CueKeySharedStore: @unchecked Sendable {
 
     public func saveScenarioPacks(_ packs: [ScenarioPack]) {
         if let data = try? encoder.encode(packs) {
-            defaults.set(data, forKey: Keys.scenarioPacks)
+            writeData(data, forKey: Keys.scenarioPacks)
         }
     }
 
     public func loadActiveScenarioPackId() -> String {
-        defaults.string(forKey: Keys.activeScenarioPackId) ?? BuiltInScenarioPacks.idFriends
+        readString(forKey: Keys.activeScenarioPackId) ?? BuiltInScenarioPacks.idFriends
     }
 
     public func saveActiveScenarioPackId(_ id: String) {
-        defaults.set(id, forKey: Keys.activeScenarioPackId)
+        writeString(id, forKey: Keys.activeScenarioPackId)
     }
 
     public func activeScenarioPack() -> ScenarioPack {
@@ -303,29 +358,29 @@ public final class CueKeySharedStore: @unchecked Sendable {
 
     public func saveScreenshotCache(_ cache: SharedScreenshotCache) {
         if let data = try? encoder.encode(cache) {
-            defaults.set(data, forKey: Keys.screenshotCache)
+            writeData(data, forKey: Keys.screenshotCache)
         }
     }
 
     public func loadScreenshotCache() -> SharedScreenshotCache? {
-        guard let data = defaults.data(forKey: Keys.screenshotCache) else { return nil }
+        guard let data = readData(forKey: Keys.screenshotCache) else { return nil }
         return try? decoder.decode(SharedScreenshotCache.self, from: data)
     }
 
     public func clearScreenshotCache() {
-        defaults.removeObject(forKey: Keys.screenshotCache)
+        removeValue(forKey: Keys.screenshotCache)
     }
 
     // MARK: ReplayKit Live Screen Snapshot
 
     public func saveLiveScreenSnapshot(_ snapshot: LiveScreenSnapshot) {
         if let data = try? encoder.encode(snapshot) {
-            defaults.set(data, forKey: Keys.liveScreenSnapshot)
+            writeData(data, forKey: Keys.liveScreenSnapshot)
         }
     }
 
     public func loadLiveScreenSnapshot() -> LiveScreenSnapshot? {
-        guard let data = defaults.data(forKey: Keys.liveScreenSnapshot) else { return nil }
+        guard let data = readData(forKey: Keys.liveScreenSnapshot) else { return nil }
         return try? decoder.decode(LiveScreenSnapshot.self, from: data)
     }
 
@@ -333,12 +388,12 @@ public final class CueKeySharedStore: @unchecked Sendable {
 
     public func saveVoiceRelayPayload(_ payload: VoiceRelayPayload) {
         if let data = try? encoder.encode(payload) {
-            defaults.set(data, forKey: Keys.voiceRelayPayload)
+            writeData(data, forKey: Keys.voiceRelayPayload)
         }
     }
 
     public func loadVoiceRelayPayload() -> VoiceRelayPayload? {
-        guard let data = defaults.data(forKey: Keys.voiceRelayPayload) else { return nil }
+        guard let data = readData(forKey: Keys.voiceRelayPayload) else { return nil }
         return try? decoder.decode(VoiceRelayPayload.self, from: data)
     }
 
@@ -351,15 +406,21 @@ public final class CueKeySharedStore: @unchecked Sendable {
     // MARK: Keyboard Status Diagnostics
 
     public func recordKeyboardStatus(hasFullAccess: Bool) {
-        defaults.set(hasFullAccess, forKey: Keys.keyboardHasFullAccess)
-        defaults.set(Int64(Date().timeIntervalSince1970 * 1000), forKey: Keys.keyboardLastSeenEpochMs)
+        writeString(hasFullAccess ? "1" : "0", forKey: Keys.keyboardHasFullAccess)
+        writeString(String(Int64(Date().timeIntervalSince1970 * 1000)), forKey: Keys.keyboardLastSeenEpochMs)
     }
 
     public func lastRecordedKeyboardFullAccess() -> Bool {
-        defaults.bool(forKey: Keys.keyboardHasFullAccess)
+        if let str = readString(forKey: Keys.keyboardHasFullAccess) {
+            return str == "1"
+        }
+        return defaults.bool(forKey: Keys.keyboardHasFullAccess)
     }
 
     public func lastRecordedKeyboardSeenEpochMs() -> Int64 {
-        Int64(defaults.double(forKey: Keys.keyboardLastSeenEpochMs))
+        if let str = readString(forKey: Keys.keyboardLastSeenEpochMs), let val = Int64(str) {
+            return val
+        }
+        return Int64(defaults.double(forKey: Keys.keyboardLastSeenEpochMs))
     }
 }

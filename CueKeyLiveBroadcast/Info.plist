@@ -22,6 +22,8 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>CueKeyAppGroupId</key>
 	<string>$(CUEKEY_APP_GROUP)</string>
+	<key>CueKeyKeychainAccessGroup</key>
+	<string>$(AppIdentifierPrefix)$(CUEKEY_KEYCHAIN_GROUP_SUFFIX)</string>
 	<key>NSExtension</key>
 	<dict>
 		<key>NSExtensionPointIdentifier</key>

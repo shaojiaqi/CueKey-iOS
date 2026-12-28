@@ -44,6 +44,7 @@
 		8FED4ACB5BA95F83ECCA734D /* TimeContextProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = EFAB2B0D91065B94DC655023 /* TimeContextProvider.swift */; };
 		93D744E2A29910D170189488 /* ModelsVoiceTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3ED9E658337B802FE52895C9 /* ModelsVoiceTabView.swift */; };
 		A8120E0212EFCCDF30E43C2F /* ContactPersonaMatcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAAE5BF92C250B2CF26C59DB /* ContactPersonaMatcher.swift */; };
+		A97892F7937B90E202761DB7 /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F720DEF5CD4C365301EDB65B /* Security.framework */; };
 		B548893AFD84643CD04ADC87 /* VoiceAudioUtils.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2F442289414D46C7961590C /* VoiceAudioUtils.swift */; };
 		B75EBB8E3BF60FAD6E0A03A7 /* ScenarioPacks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26B6F7D13F431D34628285AF /* ScenarioPacks.swift */; };
 		C14D4D70D2E3D11B686078E4 /* VoiceRelayManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81EF8C5AA7E7647FDF7412B8 /* VoiceRelayManager.swift */; };
@@ -198,6 +199,7 @@
 				5771550BA7217C3BB8928D99 /* ReplayKit.framework in Frameworks */,
 				828C6EA86EFB1FC7AAFE6A5E /* Vision.framework in Frameworks */,
 				64CB14338B39A05E21ADE660 /* CoreImage.framework in Frameworks */,
+				A97892F7937B90E202761DB7 /* Security.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

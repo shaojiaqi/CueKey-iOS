@@ -433,6 +433,41 @@ final class CueKeyCoreTests: XCTestCase {
         XCTAssertEqual(resp2.activeTone, "轻松调侃")
         XCTAssertEqual(mockGateway.callCount, 3)
     }
+
+    // MARK: - 9. SharedStore Dual-Backend Persistence (App Groups + Personal Team Fallback)
+
+    func testSharedStorePersistenceRoundTrip() {
+        let suiteName = "com.shaojiaqi.cuekey.tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = CueKeySharedStore(userDefaults: defaults, keychainFallback: nil)
+        XCTAssertFalse(store.isUsingKeychainFallback)
+
+        var cfg = AiConfig()
+        cfg.appLanguage = .zhHK
+        cfg.keyboardHeightPercent = 52
+        store.saveConfig(cfg)
+        XCTAssertEqual(store.loadConfig().appLanguage, .zhHK)
+        XCTAssertEqual(store.loadConfig().keyboardHeightPercent, 52)
+
+        let shot = SharedScreenshotCache(transcript: "[对方] 今晚吃什么", detectedContactName: "林晚", totalCharCount: 5)
+        store.saveScreenshotCache(shot)
+        XCTAssertEqual(store.loadScreenshotCache()?.detectedContactName, "林晚")
+
+        let live = LiveScreenSnapshot(isBroadcasting: true, detectedContactName: "林晚", formattedTranscript: "[对方] 到哪了", recentOtherMessages: ["到哪了"])
+        store.saveLiveScreenSnapshot(live)
+        XCTAssertEqual(store.loadLiveScreenSnapshot()?.latestOtherMessage, "到哪了")
+
+        let relay = VoiceRelayPayload(mode: .direct, rawTranscript: "马上就到")
+        store.saveVoiceRelayPayload(relay)
+        XCTAssertTrue(store.loadVoiceRelayPayload()?.isFresh() == true)
+        store.markVoiceRelayConsumed(id: relay.id)
+        XCTAssertEqual(store.loadVoiceRelayPayload()?.consumed, true)
+
+        store.recordKeyboardStatus(hasFullAccess: true)
+        XCTAssertTrue(store.lastRecordedKeyboardFullAccess())
+    }
 }
 
 private final class MockLlmGateway: LlmGateway, @unchecked Sendable {

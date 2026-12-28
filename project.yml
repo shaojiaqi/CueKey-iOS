@@ -62,6 +62,7 @@ targets:
       - sdk: ReplayKit.framework
       - sdk: Vision.framework
       - sdk: CoreImage.framework
+      - sdk: Security.framework
     settings:
       base:
         PRODUCT_NAME: CueKeyLiveBroadcast
