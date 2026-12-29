@@ -33,6 +33,7 @@ public final class KeyboardViewController: UIInputViewController {
     private let askAiSession = AskAiSession()
 
     private let lightHaptic = UIImpactFeedbackGenerator(style: .light)
+    private let mediumHaptic = UIImpactFeedbackGenerator(style: .medium)
     private let notifyHaptic = UINotificationFeedbackGenerator()
 
     // MARK: - Darwin IPC Tokens
@@ -95,13 +96,15 @@ public final class KeyboardViewController: UIInputViewController {
     private let contentScrollView = UIScrollView()
     private let contentStack = UIStackView()
 
-    // Bottom Utility Bar (fixed 40pt, fillEqually)
+    // Bottom Utility Bar (fixed 40pt: equal-width icon keys + rightmost blue Return/Send key)
     private let bottomBar = UIStackView()
+    private let bottomIconStack = UIStackView()
     private let undoButton = UIButton(type: .system)
     private let backspaceButton = UIButton(type: .system)
     private let clearInputButton = UIButton(type: .system)
-    private let dynamicMiddleButton = UIButton(type: .system) // "换一批" in result state, else "切键盘" if needsInputModeSwitchKey
+    private let nextKeyboardButton = UIButton(type: .system)
     private let settingsButton = UIButton(type: .system)
+    private let returnButton = UIButton(type: .system)
 
     // MARK: - Lifecycle
 
@@ -138,14 +141,14 @@ public final class KeyboardViewController: UIInputViewController {
 
     public override func viewWillLayoutSubviews() {
         super.viewWillLayoutSubviews()
-        updateDynamicBottomBarVisibility()
+        updateBottomBarControls()
     }
 
     public override func textDidChange(_ textInput: UITextInput?) {
         super.textDidChange(textInput)
         let wasSecure = isSecureFieldActive
         refreshSecurityState()
-        updateDynamicBottomBarVisibility()
+        updateBottomBarControls()
         if wasSecure != isSecureFieldActive {
             if isSecureFieldActive {
                 activeTask?.cancel()
@@ -541,28 +544,52 @@ public final class KeyboardViewController: UIInputViewController {
 
     private func setupBottomBar() {
         bottomBar.axis = .horizontal
-        bottomBar.distribution = .fillEqually
+        bottomBar.distribution = .fill
         bottomBar.alignment = .center
         bottomBar.spacing = CueKeyMetrics.bottomBarSpacing
         bottomBar.heightAnchor.constraint(equalToConstant: CueKeyMetrics.bottomBarHeight).isActive = true
 
-        let buttons = [undoButton, backspaceButton, clearInputButton, dynamicMiddleButton, settingsButton]
-        for btn in buttons {
-            configureBottomBarButton(btn)
-            bottomBar.addArrangedSubview(btn)
+        bottomIconStack.axis = .horizontal
+        bottomIconStack.distribution = .fillEqually
+        bottomIconStack.alignment = .center
+        bottomIconStack.spacing = CueKeyMetrics.bottomBarSpacing
+
+        let iconButtons = [undoButton, backspaceButton, clearInputButton, nextKeyboardButton, settingsButton]
+        for btn in iconButtons {
+            configureBottomIconButton(btn)
+            bottomIconStack.addArrangedSubview(btn)
         }
+
+        // Rightmost primary blue Return / Send key (wider than icon keys, native iOS keyboard style)
+        var retCfg = UIButton.Configuration.filled()
+        retCfg.cornerStyle = .fixed
+        retCfg.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 10)
+        returnButton.configuration = retCfg
+        returnButton.layer.cornerRadius = CueKeyMetrics.bottomButtonCornerRadius
+        returnButton.clipsToBounds = true
+        returnButton.setContentHuggingPriority(.required, for: .horizontal)
+        returnButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let returnWidth: CGFloat = isCompactScreen ? 74 : 84
+        NSLayoutConstraint.activate([
+            returnButton.heightAnchor.constraint(equalToConstant: CueKeyMetrics.bottomButtonHeight),
+            returnButton.widthAnchor.constraint(equalToConstant: returnWidth)
+        ])
+
+        bottomBar.addArrangedSubview(bottomIconStack)
+        bottomBar.addArrangedSubview(returnButton)
 
         undoButton.addTarget(self, action: #selector(handleUndo), for: .touchUpInside)
         backspaceButton.addTarget(self, action: #selector(handleBackspace), for: .touchUpInside)
         clearInputButton.addTarget(self, action: #selector(handleClearInput), for: .touchUpInside)
-        dynamicMiddleButton.addTarget(self, action: #selector(handleDynamicMiddleButtonTap), for: .touchUpInside)
+        nextKeyboardButton.addTarget(self, action: #selector(handleInputModeList(from:with:)), for: .allTouchEvents)
+        nextKeyboardButton.addTarget(self, action: #selector(handleNextKeyboardTap), for: .touchUpInside)
         settingsButton.addTarget(self, action: #selector(handleOpenSettings), for: .touchUpInside)
+        returnButton.addTarget(self, action: #selector(handleReturnKeyTap), for: .touchUpInside)
     }
 
-    private func configureBottomBarButton(_ button: UIButton) {
+    private func configureBottomIconButton(_ button: UIButton) {
         var cfg = UIButton.Configuration.plain()
-        cfg.imagePadding = 4
-        cfg.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4)
+        cfg.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 2, bottom: 0, trailing: 2)
         button.configuration = cfg
         button.layer.cornerRadius = CueKeyMetrics.bottomButtonCornerRadius
         button.layer.borderWidth = CueKeyMetrics.hairlineBorderWidth
@@ -570,35 +597,37 @@ public final class KeyboardViewController: UIInputViewController {
         button.heightAnchor.constraint(equalToConstant: CueKeyMetrics.bottomButtonHeight).isActive = true
     }
 
-    private func setBottomButtonStyle(_ button: UIButton, symbol: String, title: String, highlighted: Bool = false) {
+    private func setBottomIconButtonStyle(_ button: UIButton, symbol: String, accessibilityLabel: String) {
         var cfg = button.configuration ?? UIButton.Configuration.plain()
-        cfg.image = symbolImage(symbol, size: 12, weight: .medium)
-        var attrTitle = AttributedString(title)
-        attrTitle.font = .systemFont(ofSize: 12, weight: .medium)
-        cfg.attributedTitle = attrTitle
-        cfg.baseForegroundColor = highlighted ? theme.accent : theme.primaryText
+        cfg.image = symbolImage(symbol, size: 15, weight: .medium)
+        cfg.baseForegroundColor = theme.primaryText
         button.configuration = cfg
-        button.backgroundColor = highlighted ? theme.accentSoft : theme.cardBackground
-        button.layer.borderColor = (highlighted ? theme.accent.withAlphaComponent(0.4) : theme.border).cgColor
+        button.accessibilityLabel = accessibilityLabel
+        button.backgroundColor = theme.cardBackground
+        button.layer.borderColor = theme.border.cgColor
     }
 
-    private func updateDynamicBottomBarVisibility() {
-        let inResult: Bool
-        if case .result = panelState, currentTab == .reply, !isSecureFieldActive {
-            inResult = true
-        } else {
-            inResult = false
-        }
+    private func updateBottomBarControls() {
+        // On non-notch / Home-button devices (iPhone SE, needsInputModeSwitchKey == true),
+        // the globe switch-keyboard key MUST ALWAYS remain visible in EVERY state!
+        let showGlobe = KeyboardSecurityGuard.shouldShowInKeyboardSwitchKey(
+            needsInputModeSwitchKey: needsInputModeSwitchKey
+        )
+        nextKeyboardButton.isHidden = !showGlobe
 
-        if inResult {
-            dynamicMiddleButton.isHidden = false
-            setBottomButtonStyle(dynamicMiddleButton, symbol: CueKeySymbols.refresh, title: strings.btnRefreshBatch, highlighted: true)
-        } else if KeyboardSecurityGuard.shouldShowInKeyboardSwitchKey(needsInputModeSwitchKey: needsInputModeSwitchKey) {
-            dynamicMiddleButton.isHidden = false
-            setBottomButtonStyle(dynamicMiddleButton, symbol: CueKeySymbols.globe, title: strings.btnSwitchKeyboard)
-        } else {
-            dynamicMiddleButton.isHidden = true
-        }
+        let returnRaw = (textDocumentProxy.returnKeyType ?? .default).rawValue
+        let returnTitle = CueKeyFormatter.returnKeyTitle(
+            forReturnKeyTypeRawValue: returnRaw,
+            language: config.appLanguage
+        )
+        var retCfg = returnButton.configuration ?? UIButton.Configuration.filled()
+        var attrTitle = AttributedString(returnTitle)
+        attrTitle.font = .systemFont(ofSize: 14, weight: .semibold)
+        retCfg.attributedTitle = attrTitle
+        retCfg.baseBackgroundColor = theme.accent
+        retCfg.baseForegroundColor = .white
+        returnButton.configuration = retCfg
+        returnButton.accessibilityLabel = returnTitle
     }
 
     private func applyThemeAndStrings() {
@@ -635,11 +664,12 @@ public final class KeyboardViewController: UIInputViewController {
             iconBtn.layer.borderColor = theme.border.cgColor
         }
 
-        setBottomButtonStyle(undoButton, symbol: CueKeySymbols.undo, title: strings.btnUndo)
-        setBottomButtonStyle(backspaceButton, symbol: CueKeySymbols.backspace, title: strings.btnBackspace)
-        setBottomButtonStyle(clearInputButton, symbol: CueKeySymbols.clearInput, title: strings.btnClearInput)
-        setBottomButtonStyle(settingsButton, symbol: CueKeySymbols.settings, title: strings.btnSettings)
-        updateDynamicBottomBarVisibility()
+        setBottomIconButtonStyle(undoButton, symbol: CueKeySymbols.undo, accessibilityLabel: strings.btnUndo)
+        setBottomIconButtonStyle(backspaceButton, symbol: CueKeySymbols.backspace, accessibilityLabel: strings.btnBackspace)
+        setBottomIconButtonStyle(clearInputButton, symbol: CueKeySymbols.clearInput, accessibilityLabel: strings.btnClearInput)
+        setBottomIconButtonStyle(nextKeyboardButton, symbol: CueKeySymbols.globe, accessibilityLabel: strings.btnSwitchKeyboard)
+        setBottomIconButtonStyle(settingsButton, symbol: CueKeySymbols.settings, accessibilityLabel: strings.btnSettings)
+        updateBottomBarControls()
     }
 
     private func symbolImage(_ name: String, size: CGFloat, weight: UIImage.SymbolWeight = .medium) -> UIImage? {
@@ -660,7 +690,7 @@ public final class KeyboardViewController: UIInputViewController {
             topBar.isUserInteractionEnabled = false
             topBar.alpha = 0.45
             contentStack.addArrangedSubview(makePasswordProtectionCard())
-            updateDynamicBottomBarVisibility()
+            updateBottomBarControls()
             return
         }
 
@@ -673,7 +703,7 @@ public final class KeyboardViewController: UIInputViewController {
 
         if isPickerVisible {
             contentStack.addArrangedSubview(makeScenarioPersonaPickerCard())
-            updateDynamicBottomBarVisibility()
+            updateBottomBarControls()
             return
         }
 
@@ -683,7 +713,7 @@ public final class KeyboardViewController: UIInputViewController {
         case .reply:
             renderReplyPanel()
         }
-        updateDynamicBottomBarVisibility()
+        updateBottomBarControls()
     }
 
     private func renderReplyPanel() {
@@ -1354,6 +1384,12 @@ public final class KeyboardViewController: UIInputViewController {
     }
 
     private func makeToneSwitcherRow(activeTone: String, recommended: [String]) -> UIView {
+        let container = UIStackView()
+        container.axis = .horizontal
+        container.alignment = .center
+        container.spacing = 6
+        container.heightAnchor.constraint(equalToConstant: CueKeyMetrics.chipHeight).isActive = true
+
         let scroll = UIScrollView()
         scroll.showsHorizontalScrollIndicator = false
         let stack = UIStackView()
@@ -1383,7 +1419,20 @@ public final class KeyboardViewController: UIInputViewController {
             btn.accessibilityLabel = tone.name
             stack.addArrangedSubview(btn)
         }
-        return scroll
+
+        // Fixed right-aligned "换一批" 30pt capsule so it never replaces the bottom globe key
+        let refreshBtn = makeUniformChipButton(
+            symbol: CueKeySymbols.refresh,
+            title: strings.btnRefreshBatch,
+            highlighted: false,
+            action: #selector(handleRefreshBatch)
+        )
+        refreshBtn.setContentHuggingPriority(.required, for: .horizontal)
+        refreshBtn.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        container.addArrangedSubview(scroll)
+        container.addArrangedSubview(refreshBtn)
+        return container
     }
 
     private func makeCandidateCard(candidate: ReplyCandidate, index: Int) -> UIView {
@@ -1393,38 +1442,65 @@ public final class KeyboardViewController: UIInputViewController {
         card.layer.borderWidth = CueKeyMetrics.hairlineBorderWidth
         card.layer.borderColor = theme.border.cgColor
 
-        let stack = UIStackView()
-        stack.axis = .vertical
-        stack.spacing = 6
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        card.addSubview(stack)
+        let rootVStack = UIStackView()
+        rootVStack.axis = .vertical
+        rootVStack.spacing = 6
+        rootVStack.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(rootVStack)
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: card.topAnchor, constant: 10),
-            stack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -10),
-            stack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 12),
-            stack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -10)
+            rootVStack.topAnchor.constraint(equalTo: card.topAnchor, constant: 10),
+            rootVStack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -10),
+            rootVStack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 12),
+            rootVStack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -10)
         ])
 
-        // Top row: Candidate text + compact top-right Refine pill
-        let textBtn = UIButton(type: .system)
-        textBtn.contentHorizontalAlignment = .left
-        textBtn.titleLabel?.numberOfLines = 0
-        textBtn.tag = index
-        textBtn.addTarget(self, action: #selector(handleInsertCandidate(_:)), for: .touchUpInside)
+        // Tappable text column built with real UILabels inside vertical UIStackView -> ZERO vertical overlap!
+        let tapControl = UIControl()
+        tapControl.tag = index
+        tapControl.addTarget(self, action: #selector(handleInsertCandidate(_:)), for: .touchUpInside)
+        tapControl.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        let titleAttr = NSMutableAttributedString(
-            string: candidate.text,
-            attributes: [.font: UIFont.systemFont(ofSize: 15, weight: .medium), .foregroundColor: theme.primaryText]
-        )
+        let textColumn = UIStackView()
+        textColumn.axis = .vertical
+        textColumn.spacing = 4
+        textColumn.isUserInteractionEnabled = false
+        textColumn.translatesAutoresizingMaskIntoConstraints = false
+        tapControl.addSubview(textColumn)
+        NSLayoutConstraint.activate([
+            textColumn.topAnchor.constraint(equalTo: tapControl.topAnchor),
+            textColumn.bottomAnchor.constraint(equalTo: tapControl.bottomAnchor),
+            textColumn.leadingAnchor.constraint(equalTo: tapControl.leadingAnchor),
+            textColumn.trailingAnchor.constraint(equalTo: tapControl.trailingAnchor)
+        ])
+
+        let primaryLabel = UILabel()
+        primaryLabel.font = .systemFont(ofSize: 15, weight: .medium)
+        primaryLabel.textColor = theme.primaryText
+        primaryLabel.text = candidate.text
+        primaryLabel.numberOfLines = 0
+        primaryLabel.setContentCompressionResistancePriority(.required, for: .vertical)
+        textColumn.addArrangedSubview(primaryLabel)
+
         if !candidate.backTranslation.isEmpty {
-            titleAttr.append(NSAttributedString(
-                string: "\n\(strings.backTransPrefix)\(candidate.backTranslation)",
-                attributes: [.font: UIFont.systemFont(ofSize: 12, weight: .regular), .foregroundColor: theme.secondaryText]
-            ))
+            let backLabel = UILabel()
+            backLabel.font = .systemFont(ofSize: 12, weight: .regular)
+            backLabel.textColor = theme.secondaryText
+            backLabel.text = "\(strings.backTransPrefix)\(candidate.backTranslation)"
+            backLabel.numberOfLines = 0
+            backLabel.setContentCompressionResistancePriority(.required, for: .vertical)
+            textColumn.addArrangedSubview(backLabel)
         }
-        textBtn.setAttributedTitle(titleAttr, for: .normal)
-        textBtn.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
+        let metaLabel = UILabel()
+        metaLabel.font = .systemFont(ofSize: 11, weight: .regular)
+        metaLabel.textColor = theme.secondaryText
+        metaLabel.text = candidate.angle.isEmpty ? "适配 \(candidate.fitScore)%" : "\(candidate.angle) · \(candidate.fitScore)%"
+        metaLabel.numberOfLines = 1
+        metaLabel.lineBreakMode = .byTruncatingTail
+        metaLabel.setContentCompressionResistancePriority(.required, for: .vertical)
+        textColumn.addArrangedSubview(metaLabel)
+
+        // Right fixed-width "微调" pill
         let refineToggle = makeUniformChipButton(
             symbol: CueKeySymbols.sliders,
             title: "微调",
@@ -1434,35 +1510,28 @@ public final class KeyboardViewController: UIInputViewController {
         refineToggle.tag = index
         refineToggle.setContentHuggingPriority(.required, for: .horizontal)
         refineToggle.setContentCompressionResistancePriority(.required, for: .horizontal)
+        refineToggle.widthAnchor.constraint(greaterThanOrEqualToConstant: 60).isActive = true
 
-        let topRow = UIStackView(arrangedSubviews: [textBtn, refineToggle])
-        topRow.axis = .horizontal
-        topRow.alignment = .top
-        topRow.spacing = 8
-        stack.addArrangedSubview(topRow)
+        let mainHRow = UIStackView(arrangedSubviews: [tapControl, refineToggle])
+        mainHRow.axis = .horizontal
+        mainHRow.alignment = .top
+        mainHRow.spacing = 8
+        rootVStack.addArrangedSubview(mainHRow)
 
-        // Optional metadata & split-two actions
-        if !candidate.angle.isEmpty || candidate.segments.count == 2 {
-            let metaRow = UIStackView()
-            metaRow.axis = .horizontal
-            metaRow.spacing = 6
-            metaRow.alignment = .center
-
-            let badge = UILabel()
-            badge.font = .systemFont(ofSize: 11)
-            badge.textColor = theme.secondaryText
-            badge.text = candidate.angle.isEmpty ? "适配 \(candidate.fitScore)%" : "\(candidate.angle) · \(candidate.fitScore)%"
-            metaRow.addArrangedSubview(badge)
-
-            if candidate.segments.count == 2 {
-                let p1 = makeUniformChipButton(symbol: nil, title: strings.btnSendPart1, action: #selector(handleInsertSegment1(_:)))
-                p1.tag = index
-                let p2 = makeUniformChipButton(symbol: nil, title: strings.btnSendPart2, action: #selector(handleInsertSegment2(_:)))
-                p2.tag = index
-                metaRow.addArrangedSubview(p1)
-                metaRow.addArrangedSubview(p2)
-            }
-            stack.addArrangedSubview(metaRow)
+        // Optional split-two buttons row
+        if candidate.segments.count == 2 {
+            let splitRow = UIStackView()
+            splitRow.axis = .horizontal
+            splitRow.spacing = 6
+            splitRow.alignment = .center
+            let p1 = makeUniformChipButton(symbol: nil, title: strings.btnSendPart1, action: #selector(handleInsertSegment1(_:)))
+            p1.tag = index
+            let p2 = makeUniformChipButton(symbol: nil, title: strings.btnSendPart2, action: #selector(handleInsertSegment2(_:)))
+            p2.tag = index
+            splitRow.addArrangedSubview(p1)
+            splitRow.addArrangedSubview(p2)
+            splitRow.addArrangedSubview(UIView())
+            rootVStack.addArrangedSubview(splitRow)
         }
 
         // Collapsible refine drawer (uniform 30pt height, 15pt radius pills)
@@ -1487,7 +1556,7 @@ public final class KeyboardViewController: UIInputViewController {
                 chip.tag = index * 100 + rIdx
                 refineStack.addArrangedSubview(chip)
             }
-            stack.addArrangedSubview(refineScroll)
+            rootVStack.addArrangedSubview(refineScroll)
         }
 
         return card
@@ -1983,7 +2052,7 @@ public final class KeyboardViewController: UIInputViewController {
         }
     }
 
-    @objc private func handleInsertCandidate(_ sender: UIButton) {
+    @objc private func handleInsertCandidate(_ sender: UIControl) {
         guard case .result(let resp) = panelState, sender.tag < resp.candidates.count else { return }
         let candidate = resp.candidates[sender.tag]
         // Strict cross-lingual safety invariant: NEVER insert backTranslation!
@@ -2115,12 +2184,9 @@ public final class KeyboardViewController: UIInputViewController {
         }
     }
 
-    @objc private func handleDynamicMiddleButtonTap() {
-        if case .result = panelState, currentTab == .reply, !isSecureFieldActive {
-            handleRefreshBatch()
-        } else {
-            handleNextKeyboardTap()
-        }
+    @objc private func handleReturnKeyTap() {
+        mediumHaptic.impactOccurred()
+        textDocumentProxy.insertText("\n")
     }
 
     @objc private func handleNextKeyboardTap() {

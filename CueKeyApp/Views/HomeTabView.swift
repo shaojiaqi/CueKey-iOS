@@ -363,7 +363,7 @@ private struct BackgroundVoiceStatusCard: View {
                             .foregroundStyle(.green)
                     }
 
-                    Text("后续在键盘内点击语音按钮将全程免跳转自动录音、本地 20ms 静音拦截并直接上屏。空闲约 \(max(1, (bridge.idleRemainingSeconds + 59) / 60)) 分钟后自动休眠省电。")
+                    Text("空闲期间仅静音保活不占麦克风，仅在说话瞬间开麦。空闲约 \(max(1, (bridge.idleRemainingSeconds + 59) / 60)) 分钟后自动休眠省电。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
 
@@ -381,7 +381,7 @@ private struct BackgroundVoiceStatusCard: View {
                     }
                     .buttonStyle(.bordered)
                 } else {
-                    Text("只需在此激活 1 次后台静音音频通道，切回微信/WhatsApp 后点击键盘语音即可全程免跳转录音并上屏（10 分钟无操作自动休眠省电）。")
+                    Text("只需在此激活 1 次静音保活通道（空闲不亮橙色麦克风条），切回微信/WhatsApp 后点语音全程免跳转，3 分钟无操作自动休眠省电。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
 

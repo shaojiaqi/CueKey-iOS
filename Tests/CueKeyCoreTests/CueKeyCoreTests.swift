@@ -647,6 +647,73 @@ final class CueKeyCoreTests: XCTestCase {
             "恋爱社交 · 通用"
         )
     }
+
+    // MARK: - 14. v1.1.2 Return/Send Key Mapping, 3-Min Idle Timeout & Silent WAV Keep-Alive
+
+    func testReturnKeyTypeLocalizedTitles() {
+        // zh-Hans
+        XCTAssertEqual(CueKeyFormatter.returnKeyTitle(forReturnKeyTypeRawValue: 7, language: .zhCN), "发送")
+        XCTAssertEqual(CueKeyFormatter.returnKeyTitle(forReturnKeyTypeRawValue: 6, language: .zhCN), "搜索")
+        XCTAssertEqual(CueKeyFormatter.returnKeyTitle(forReturnKeyTypeRawValue: 1, language: .zhCN), "前往")
+        XCTAssertEqual(CueKeyFormatter.returnKeyTitle(forReturnKeyTypeRawValue: 9, language: .zhCN), "完成")
+        XCTAssertEqual(CueKeyFormatter.returnKeyTitle(forReturnKeyTypeRawValue: 4, language: .zhCN), "下一项")
+        XCTAssertEqual(CueKeyFormatter.returnKeyTitle(forReturnKeyTypeRawValue: 0, language: .zhCN), "换行")
+
+        // zh-HK
+        XCTAssertEqual(CueKeyFormatter.returnKeyTitle(forReturnKeyTypeRawValue: 7, language: .zhHK), "傳送")
+        XCTAssertEqual(CueKeyFormatter.returnKeyTitle(forReturnKeyTypeRawValue: 0, language: .zhHK), "換行")
+
+        // en
+        XCTAssertEqual(CueKeyFormatter.returnKeyTitle(forReturnKeyTypeRawValue: 7, language: .en), "Send")
+        XCTAssertEqual(CueKeyFormatter.returnKeyTitle(forReturnKeyTypeRawValue: 6, language: .en), "Search")
+        XCTAssertEqual(CueKeyFormatter.returnKeyTitle(forReturnKeyTypeRawValue: 1, language: .en), "Go")
+        XCTAssertEqual(CueKeyFormatter.returnKeyTitle(forReturnKeyTypeRawValue: 9, language: .en), "Done")
+        XCTAssertEqual(CueKeyFormatter.returnKeyTitle(forReturnKeyTypeRawValue: 4, language: .en), "Next")
+        XCTAssertEqual(CueKeyFormatter.returnKeyTitle(forReturnKeyTypeRawValue: 0, language: .en), "Return")
+    }
+
+    func testBackgroundVoiceThreeMinuteIdleThreshold() {
+        XCTAssertEqual(BackgroundVoiceHeartbeat.defaultIdleTimeoutSeconds, 180)
+        let hb = BackgroundVoiceHeartbeat(isActive: true)
+        XCTAssertEqual(hb.idleTimeoutSeconds, 180)
+    }
+
+    func testSilentWavGenerationAndDataChunkExtraction() {
+        let silentWav = WavEncoder.generateSilentWav(durationSeconds: 0.1, sampleRate: 16_000)
+        // 0.1s * 16000 samples * 2 bytes = 3200 PCM bytes + 44 header bytes = 3244 bytes
+        XCTAssertEqual(silentWav.count, 3244)
+        XCTAssertEqual(String(data: silentWav.subdata(in: 0..<4), encoding: .ascii), "RIFF")
+        XCTAssertEqual(String(data: silentWav.subdata(in: 8..<12), encoding: .ascii), "WAVE")
+
+        let extractedSilent = WavEncoder.extractPcm16FromWav(silentWav)
+        XCTAssertEqual(extractedSilent.count, 3200)
+        XCTAssertTrue(extractedSilent.allSatisfy { $0 == 0 })
+        XCTAssertFalse(VoiceActivityDetector.analyzePcmSpeechEnergy(pcmBytes: extractedSilent).hasEffectiveSpeech)
+
+        // Simulate AVAudioRecorder WAV with an extra FLLR chunk before "data"
+        var customWav = Data()
+        let payload = Data([0x10, 0x00, 0x20, 0x00, 0x30, 0x00, 0x40, 0x00])
+        let filler = Data(repeating: 0xAA, count: 16)
+        let totalSize = UInt32(4 + (8 + 16) + (8 + filler.count) + (8 + payload.count))
+        customWav.append(contentsOf: "RIFF".utf8)
+        var leTotal = totalSize.littleEndian
+        Swift.withUnsafeBytes(of: &leTotal) { customWav.append(contentsOf: $0) }
+        customWav.append(contentsOf: "WAVE".utf8)
+        customWav.append(contentsOf: "fmt ".utf8)
+        var fmtLen = UInt32(16).littleEndian
+        Swift.withUnsafeBytes(of: &fmtLen) { customWav.append(contentsOf: $0) }
+        customWav.append(Data(count: 16))
+        customWav.append(contentsOf: "FLLR".utf8)
+        var fllrLen = UInt32(filler.count).littleEndian
+        Swift.withUnsafeBytes(of: &fllrLen) { customWav.append(contentsOf: $0) }
+        customWav.append(filler)
+        customWav.append(contentsOf: "data".utf8)
+        var dataLen = UInt32(payload.count).littleEndian
+        Swift.withUnsafeBytes(of: &dataLen) { customWav.append(contentsOf: $0) }
+        customWav.append(payload)
+
+        XCTAssertEqual(WavEncoder.extractPcm16FromWav(customWav), payload)
+    }
 }
 
 private final class MockLlmGateway: LlmGateway, @unchecked Sendable {

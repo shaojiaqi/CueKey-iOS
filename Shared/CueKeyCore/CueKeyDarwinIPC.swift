@@ -287,6 +287,8 @@ public struct BackgroundVoiceState: Codable, Equatable, Sendable {
 
 /// Written periodically by `BackgroundVoiceBridge` while the silent audio keep-alive channel is active.
 public struct BackgroundVoiceHeartbeat: Codable, Equatable, Sendable {
+    public static let defaultIdleTimeoutSeconds: TimeInterval = 180 // 3 minutes
+
     public let isActive: Bool
     public let heartbeatAtEpochMs: Int64
     public let idleTimeoutSeconds: TimeInterval
@@ -294,7 +296,7 @@ public struct BackgroundVoiceHeartbeat: Codable, Equatable, Sendable {
     public init(
         isActive: Bool,
         heartbeatAtEpochMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000),
-        idleTimeoutSeconds: TimeInterval = 600
+        idleTimeoutSeconds: TimeInterval = BackgroundVoiceHeartbeat.defaultIdleTimeoutSeconds
     ) {
         self.isActive = isActive
         self.heartbeatAtEpochMs = heartbeatAtEpochMs
@@ -400,5 +402,42 @@ public enum CueKeyFormatter {
             return basePack
         }
         return "\(basePack) · \(personaShort)"
+    }
+
+    /// Maps `UIReturnKeyType.rawValue` to localized Return/Send button label across `zh-Hans`, `zh-HK`, and `en`.
+    /// Stable UIKit raw values: .go=1, .next=4, .search=6, .send=7, .done=9.
+    public static func returnKeyTitle(
+        forReturnKeyTypeRawValue rawValue: Int,
+        language: AppLanguage
+    ) -> String {
+        switch language {
+        case .zhCN:
+            switch rawValue {
+            case 7: return "发送"
+            case 6: return "搜索"
+            case 1: return "前往"
+            case 9: return "完成"
+            case 4: return "下一项"
+            default: return "换行"
+            }
+        case .zhHK:
+            switch rawValue {
+            case 7: return "傳送"
+            case 6: return "搜尋"
+            case 1: return "前往"
+            case 9: return "完成"
+            case 4: return "下一項"
+            default: return "換行"
+            }
+        case .en:
+            switch rawValue {
+            case 7: return "Send"
+            case 6: return "Search"
+            case 1: return "Go"
+            case 9: return "Done"
+            case 4: return "Next"
+            default: return "Return"
+            }
+        }
     }
 }

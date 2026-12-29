@@ -168,6 +168,54 @@ public enum WavEncoder {
         out.append(pcmBytes)
         return out
     }
+
+    /// Generates an in-memory all-zero silent 16kHz 16-bit mono WAV for background audio keep-alive
+    /// (`AVAudioPlayer` looping playback without engaging microphone hardware).
+    public static func generateSilentWav(
+        durationSeconds: Double = 0.1,
+        sampleRate: Int = defaultSampleRate
+    ) -> Data {
+        let clampedDuration = max(durationSeconds, 0.02)
+        let sampleCount = max(Int((Double(sampleRate) * clampedDuration).rounded()), 1)
+        let silentPcm = Data(count: sampleCount * (bitsPerSample / 8) * channelsMono)
+        return encodePcm16MonoToWav(pcmBytes: silentPcm, sampleRate: sampleRate)
+    }
+
+    /// Extracts raw PCM payload from a RIFF/WAVE file by walking chunks until `"data"`,
+    /// safely handling `AVAudioRecorder` files that insert `FLLR` / `JUNK` padding chunks before `data`.
+    public static func extractPcm16FromWav(_ wavData: Data) -> Data {
+        guard wavData.count >= 12,
+              String(data: wavData.subdata(in: 0..<4), encoding: .ascii) == "RIFF",
+              String(data: wavData.subdata(in: 8..<12), encoding: .ascii) == "WAVE" else {
+            return wavData.count > headerSizeBytes ? wavData.subdata(in: headerSizeBytes..<wavData.count) : Data()
+        }
+
+        var offset = 12
+        while offset + 8 <= wavData.count {
+            let chunkId = String(data: wavData.subdata(in: offset..<(offset + 4)), encoding: .ascii) ?? ""
+            let b0 = UInt32(wavData[offset + 4])
+            let b1 = UInt32(wavData[offset + 5]) << 8
+            let b2 = UInt32(wavData[offset + 6]) << 16
+            let b3 = UInt32(wavData[offset + 7]) << 24
+            let chunkSize = Int(b0 | b1 | b2 | b3)
+            let payloadStart = offset + 8
+
+            if chunkId == "data" {
+                let payloadEnd = min(payloadStart + max(chunkSize, 0), wavData.count)
+                if payloadEnd > payloadStart {
+                    return wavData.subdata(in: payloadStart..<payloadEnd)
+                }
+                return Data()
+            }
+
+            let paddedSize = chunkSize + (chunkSize % 2)
+            let nextOffset = payloadStart + paddedSize
+            if nextOffset <= offset { break }
+            offset = nextOffset
+        }
+
+        return wavData.count > headerSizeBytes ? wavData.subdata(in: headerSizeBytes..<wavData.count) : Data()
+    }
 }
 
 private extension Data {
