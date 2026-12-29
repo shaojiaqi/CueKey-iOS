@@ -58,6 +58,8 @@ public final class KeyboardViewController: UIInputViewController {
     private var selectedVoiceMode: VoiceRelayMode = .polish
     private var latestVoiceState: BackgroundVoiceState?
     private var voicePollTimer: Timer?
+    private var keyboardDisappearShutdownWorkItem: DispatchWorkItem?
+    private var keyboardHiddenAt: Date?
     private var lastContextText: String = ""
     private var lastDetectedContactName: String?
     private var clipboardBuffer: [String] = []
@@ -123,12 +125,17 @@ public final class KeyboardViewController: UIInputViewController {
         screenshotObserver?.invalidate()
         liveSnapshotObserver?.invalidate()
         voicePollTimer?.invalidate()
+        keyboardDisappearShutdownWorkItem?.cancel()
         toastHideWorkItem?.cancel()
         activeTask?.cancel()
     }
 
     public override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        keyboardDisappearShutdownWorkItem?.cancel()
+        keyboardDisappearShutdownWorkItem = nil
+        keyboardHiddenAt = nil
+        sharedStore.saveKeyboardHiddenAtEpochMs(nil)
         reloadSharedState()
         sharedStore.recordKeyboardStatus(hasFullAccess: hasFullAccess)
         updateKeyboardHeightConstraint()
@@ -137,6 +144,31 @@ public final class KeyboardViewController: UIInputViewController {
         applyThemeAndStrings()
         consumePendingVoiceResultsIfAvailable()
         renderPanel()
+    }
+
+    public override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        scheduleKeepAliveShutdownOnKeyboardHideIfNeeded()
+    }
+
+    private func scheduleKeepAliveShutdownOnKeyboardHideIfNeeded() {
+        let isRecording = latestVoiceState?.status == .recording && (latestVoiceState?.isFresh(maxAgeSeconds: 15) == true)
+        guard !isRecording, sharedStore.loadBackgroundVoiceHeartbeat()?.isAlive() == true else { return }
+
+        let hiddenAt = Date()
+        keyboardHiddenAt = hiddenAt
+        sharedStore.saveKeyboardHiddenAtEpochMs(Int64(hiddenAt.timeIntervalSince1970 * 1000))
+
+        keyboardDisappearShutdownWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, let recorded = self.keyboardHiddenAt else { return }
+            if Date().timeIntervalSince(recorded) >= BackgroundVoiceHeartbeat.keyboardHideShutdownSeconds - 0.5 {
+                self.sharedStore.saveBackgroundVoiceHeartbeat(BackgroundVoiceHeartbeat(isActive: false))
+                CueKeyDarwinNotifier.shared.post(.voiceRequestShutdown)
+            }
+        }
+        keyboardDisappearShutdownWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + BackgroundVoiceHeartbeat.keyboardHideShutdownSeconds, execute: work)
     }
 
     public override func viewWillLayoutSubviews() {
@@ -1163,9 +1195,11 @@ public final class KeyboardViewController: UIInputViewController {
         } else if isProcessing {
             subLabel.text = "完成后自动回传，无需切 App"
         } else if heartbeatAlive {
-            subLabel.text = "免跳转就绪 · 60秒自动关麦"
+            subLabel.text = "免跳转就绪 · 30秒自动关麦"
+        } else if config.enableBackgroundVoiceKeepAlive {
+            subLabel.text = "点此开启免跳转语音（30秒自动关麦）"
         } else {
-            subLabel.text = "点此激活免跳转语音（首次跳一下主 App）"
+            subLabel.text = "用完即刻释放麦克风 · 零后台占麦"
         }
 
         let subRow = UIStackView(arrangedSubviews: [statusDot, subLabel])
@@ -1904,17 +1938,23 @@ public final class KeyboardViewController: UIInputViewController {
 
     @objc private func handleDeactivateBackgroundMic() {
         lightHaptic.impactOccurred()
+        keyboardDisappearShutdownWorkItem?.cancel()
+        keyboardDisappearShutdownWorkItem = nil
+        keyboardHiddenAt = nil
+        sharedStore.saveKeyboardHiddenAtEpochMs(nil)
         sharedStore.saveBackgroundVoiceHeartbeat(BackgroundVoiceHeartbeat(isActive: false))
+        CueKeyDarwinNotifier.shared.post(.voiceRequestShutdown)
         CueKeyDarwinNotifier.shared.post(.voiceRequestDeactivate)
         latestVoiceState = BackgroundVoiceState(status: .idle, mode: selectedVoiceMode, consumed: true)
         syncVoicePollTimerIfNeeded()
         renderPanel()
-        showToast("已关闭后台麦克风，橙色状态条将自动消失", isError: false)
+        showToast("已立即释放麦克风，顶部橙色条将自动消失", isError: false)
     }
 
     @objc private func handleVoicePrimaryTap() {
         lightHaptic.impactOccurred()
         guard !isSecureFieldActive else { return }
+        config = sharedStore.loadConfig()
 
         // If currently recording in background -> send Darwin stop (ZERO jump!)
         if let state = latestVoiceState, state.status == .recording, state.isFresh(maxAgeSeconds: 15) {
@@ -1931,7 +1971,7 @@ public final class KeyboardViewController: UIInputViewController {
             return
         }
 
-        // If background audio keep-alive channel is alive -> send Darwin start (ZERO jump!)
+        // If optional 30s background keep-alive channel is alive -> send Darwin start (ZERO jump!)
         if sharedStore.loadBackgroundVoiceHeartbeat()?.isAlive() == true {
             let sessionId = UUID().uuidString
             let startCmd = BackgroundVoiceCommand(id: sessionId, action: .start, mode: selectedVoiceMode)
@@ -1948,9 +1988,14 @@ public final class KeyboardViewController: UIInputViewController {
             return
         }
 
-        // First-time / idle-slept fallback: briefly open Main App once to activate background keep-alive channel
         let modeParam = (selectedVoiceMode == .direct) ? "direct" : "polish"
-        openContainingAppURL("cuekey://voice-activate?mode=\(modeParam)")
+        if config.enableBackgroundVoiceKeepAlive {
+            // Opt-in 30s keep-alive mode: activate background channel once
+            openContainingAppURL("cuekey://voice-activate?mode=\(modeParam)")
+        } else {
+            // Default zero-keep-alive mode: single-shot recording with immediate mic release on stop!
+            openContainingAppURL("cuekey://voice?mode=\(modeParam)")
+        }
     }
 
     private func consumePendingVoiceResultsIfAvailable() {

@@ -709,6 +709,7 @@ public struct AiConfig: Codable, Equatable, Sendable {
     public var localAsrModelType: LocalAsrModelType
     public var voiceAutoCleanFillers: Bool
     public var voiceHotwordsAndReplacements: String
+    public var enableBackgroundVoiceKeepAlive: Bool
     public var disableThinking: Bool
     public var enableJevTrackB: Bool
     public var jevBaseUrl: String
@@ -732,6 +733,7 @@ public struct AiConfig: Codable, Equatable, Sendable {
         localAsrModelType: LocalAsrModelType = .senseVoiceMulti,
         voiceAutoCleanFillers: Bool = true,
         voiceHotwordsAndReplacements: String = "",
+        enableBackgroundVoiceKeepAlive: Bool = false,
         disableThinking: Bool = true,
         enableJevTrackB: Bool = false,
         jevBaseUrl: String = "",
@@ -754,6 +756,7 @@ public struct AiConfig: Codable, Equatable, Sendable {
         self.localAsrModelType = localAsrModelType
         self.voiceAutoCleanFillers = voiceAutoCleanFillers
         self.voiceHotwordsAndReplacements = voiceHotwordsAndReplacements
+        self.enableBackgroundVoiceKeepAlive = enableBackgroundVoiceKeepAlive
         self.disableThinking = disableThinking
         self.enableJevTrackB = enableJevTrackB
         self.jevBaseUrl = jevBaseUrl
@@ -779,6 +782,7 @@ public struct AiConfig: Codable, Equatable, Sendable {
         self.localAsrModelType = try c.decodeIfPresent(LocalAsrModelType.self, forKey: .localAsrModelType) ?? .senseVoiceMulti
         self.voiceAutoCleanFillers = try c.decodeIfPresent(Bool.self, forKey: .voiceAutoCleanFillers) ?? true
         self.voiceHotwordsAndReplacements = try c.decodeIfPresent(String.self, forKey: .voiceHotwordsAndReplacements) ?? ""
+        self.enableBackgroundVoiceKeepAlive = try c.decodeIfPresent(Bool.self, forKey: .enableBackgroundVoiceKeepAlive) ?? false
         self.disableThinking = try c.decodeIfPresent(Bool.self, forKey: .disableThinking) ?? true
         self.enableJevTrackB = try c.decodeIfPresent(Bool.self, forKey: .enableJevTrackB) ?? false
         self.jevBaseUrl = try c.decodeIfPresent(String.self, forKey: .jevBaseUrl) ?? ""

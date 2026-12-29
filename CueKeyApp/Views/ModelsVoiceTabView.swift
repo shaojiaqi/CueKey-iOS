@@ -140,6 +140,14 @@ struct ModelsVoiceTabView: View {
 
             Toggle("自动去除语气口癖（嗯、呃、那个…）", isOn: $appState.config.voiceAutoCleanFillers)
 
+            Toggle("连聊免跳转保活（30秒，开启时顶部会显示橙色麦克风）", isOn: $appState.config.enableBackgroundVoiceKeepAlive)
+                .onChange(of: appState.config.enableBackgroundVoiceKeepAlive) { _, enabled in
+                    appState.saveConfig()
+                    if !enabled {
+                        appState.backgroundVoiceBridge.deactivateChannel(reason: "已关闭连聊保活并立即释放麦克风")
+                    }
+                }
+
             VStack(alignment: .leading, spacing: 4) {
                 Text("个人常用词与同音纠错表（如：分词=分寸, CueKey）")
                     .font(.caption)

@@ -174,6 +174,7 @@ public final class CueKeySharedStore: @unchecked Sendable {
         static let voiceCommand = "cuekey.v1.voiceCommand"
         static let backgroundVoiceState = "cuekey.v1.backgroundVoiceState"
         static let backgroundVoiceHeartbeat = "cuekey.v1.backgroundVoiceHeartbeat"
+        static let keyboardHiddenAtEpochMs = "cuekey.v1.keyboardHiddenAtEpochMs"
         static let ipcDiagnostics = "cuekey.v1.ipcDiagnostics"
         static let keyboardHasFullAccess = "cuekey.v1.keyboardHasFullAccess"
         static let keyboardLastSeenEpochMs = "cuekey.v1.keyboardLastSeenEpochMs"
@@ -186,6 +187,7 @@ public final class CueKeySharedStore: @unchecked Sendable {
         static let voiceCommand = "voice_command.json"
         static let backgroundVoiceState = "voice_state.json"
         static let backgroundVoiceHeartbeat = "voice_heartbeat.json"
+        static let keyboardHiddenAt = "keyboard_hidden_at.json"
         static let ipcDiagnostics = "ipc_diagnostics.json"
     }
 
@@ -518,6 +520,27 @@ public final class CueKeySharedStore: @unchecked Sendable {
         }
         guard let data = readData(forKey: Keys.backgroundVoiceHeartbeat) else { return nil }
         return try? decoder.decode(BackgroundVoiceHeartbeat.self, from: data)
+    }
+
+    public func saveKeyboardHiddenAtEpochMs(_ epochMs: Int64?) {
+        if let epochMs {
+            if let atomicStore {
+                atomicStore.write(epochMs, fileName: AtomicFiles.keyboardHiddenAt)
+            } else {
+                writeString(String(epochMs), forKey: Keys.keyboardHiddenAtEpochMs)
+            }
+        } else {
+            atomicStore?.remove(fileName: AtomicFiles.keyboardHiddenAt)
+            removeValue(forKey: Keys.keyboardHiddenAtEpochMs)
+        }
+    }
+
+    public func loadKeyboardHiddenAtEpochMs() -> Int64? {
+        if let atomicStore {
+            return atomicStore.read(Int64.self, fileName: AtomicFiles.keyboardHiddenAt)
+        }
+        guard let str = readString(forKey: Keys.keyboardHiddenAtEpochMs) else { return nil }
+        return Int64(str)
     }
 
     // MARK: Cross-Process Diagnostics (Atomic File)

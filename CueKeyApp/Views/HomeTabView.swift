@@ -43,7 +43,12 @@ struct HomeTabView: View {
     }
 
     private var backgroundVoiceCard: some View {
-        BackgroundVoiceStatusCard(bridge: appState.backgroundVoiceBridge)
+        BackgroundVoiceStatusCard(
+            bridge: appState.backgroundVoiceBridge,
+            keepAliveEnabled: appState.config.enableBackgroundVoiceKeepAlive,
+            onOpenVoiceSettings: { appState.selectedTab = 2 },
+            onStartSingleShotVoice: { appState.activeVoiceRelayMode = .polish }
+        )
     }
 
     private var ipcDiagnosticStrip: some View {
@@ -350,6 +355,9 @@ struct HomeTabView: View {
 
 private struct BackgroundVoiceStatusCard: View {
     @ObservedObject var bridge: BackgroundVoiceBridge
+    let keepAliveEnabled: Bool
+    let onOpenVoiceSettings: () -> Void
+    let onStartSingleShotVoice: () -> Void
 
     var body: some View {
         GroupBox {
@@ -358,12 +366,12 @@ private struct BackgroundVoiceStatusCard: View {
                     HStack(spacing: 8) {
                         Image(systemName: "checkmark.circle.fill")
                             .foregroundStyle(.green)
-                        Text("后台语音通道已就绪 · 请点左上角返回微信")
+                        Text("连聊免跳转保活中 · 请点左上角返回微信")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.green)
                     }
 
-                    Text("后台免跳转语音就绪，说最后一句话 60 秒后自动关麦释放，也可在键盘里点「关麦」立即关闭（剩余约 \(max(1, bridge.idleRemainingSeconds)) 秒）。")
+                    Text("剩余约 \(max(1, bridge.idleRemainingSeconds)) 秒（最长 30 秒，或收起键盘 10 秒自动关麦），也可点下方按钮或键盘内「关麦」立即释放。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
 
@@ -374,14 +382,49 @@ private struct BackgroundVoiceStatusCard: View {
                     }
 
                     Button(role: .destructive) {
-                        bridge.deactivateChannel()
+                        bridge.deactivateChannel(reason: "已手动立即释放麦克风")
                     } label: {
-                        Label("停止后台语音", systemImage: CueKeySymbols.stopMic)
+                        Label("立即释放麦克风", systemImage: CueKeySymbols.micSlash)
                             .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.borderedProminent)
+                    .tint(.red)
+                } else if !keepAliveEnabled {
+                    HStack(spacing: 8) {
+                        Image(systemName: "checkmark.shield.fill")
+                            .foregroundStyle(.green)
+                        Text("零后台占麦模式（默认）")
+                            .font(.subheadline.weight(.semibold))
+                    }
+
+                    Text("日常待机与快捷指令 100% 不碰麦克风；语音录完即刻销毁音频引擎并释放麦克风，顶部绝不常驻橙色条。如需连聊免跳转，可在「模型与语音」开启 30 秒保活。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
+                    if !bridge.statusBannerMessage.isEmpty {
+                        Text(bridge.statusBannerMessage)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    HStack(spacing: 8) {
+                        Button {
+                            onStartSingleShotVoice()
+                        } label: {
+                            Label("单次语音润色", systemImage: CueKeySymbols.mic)
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+
+                        Button {
+                            onOpenVoiceSettings()
+                        } label: {
+                            Label("保活开关", systemImage: CueKeySymbols.settings)
+                        }
+                        .buttonStyle(.bordered)
+                    }
                 } else {
-                    Text("只需在此激活 1 次后台语音通道，切回微信/WhatsApp 后点语音全程免跳转；60 秒无操作自动关麦，也可在键盘内一键「关麦」关闭顶部橙色条。")
+                    Text("已开启 30 秒连聊免跳转保活：切回微信后点语音无需跳转，30 秒到期或收起键盘 10 秒自动彻底释放麦克风。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
 
@@ -391,17 +434,26 @@ private struct BackgroundVoiceStatusCard: View {
                             .foregroundStyle(.orange)
                     }
 
-                    Button {
-                        bridge.activateChannel(preferredMode: .polish)
-                    } label: {
-                        Label("激活免跳转后台语音通道", systemImage: CueKeySymbols.mic)
-                            .frame(maxWidth: .infinity)
+                    HStack(spacing: 8) {
+                        Button {
+                            bridge.activateChannel(preferredMode: .polish)
+                        } label: {
+                            Label("开启 30 秒免跳转通道", systemImage: CueKeySymbols.mic)
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+
+                        Button(role: .destructive) {
+                            bridge.deactivateChannel(reason: "已手动立即释放麦克风")
+                        } label: {
+                            Label("立即释放麦克风", systemImage: CueKeySymbols.micSlash)
+                        }
+                        .buttonStyle(.bordered)
                     }
-                    .buttonStyle(.borderedProminent)
                 }
             }
         } label: {
-            Label("免跳转后台语音通道", systemImage: CueKeySymbols.waveform)
+            Label("语音与麦克风释放", systemImage: CueKeySymbols.waveform)
                 .font(.subheadline.bold())
         }
     }

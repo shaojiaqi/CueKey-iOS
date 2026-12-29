@@ -10,6 +10,7 @@ public enum CueKeyDarwinEvent: String, CaseIterable, Sendable {
     case voiceRequestStart = "chat.jiaqi.cuekey.ipc.voiceRequestStart"
     case voiceRequestStop = "chat.jiaqi.cuekey.ipc.voiceRequestStop"
     case voiceRequestDeactivate = "chat.jiaqi.cuekey.ipc.voiceRequestDeactivate"
+    case voiceRequestShutdown = "chat.jiaqi.cuekey.ipc.voiceRequestShutdown"
     case voiceStateChanged = "chat.jiaqi.cuekey.ipc.voiceStateChanged"
     case screenshotUpdated = "chat.jiaqi.cuekey.ipc.screenshotUpdated"
     case liveSnapshotUpdated = "chat.jiaqi.cuekey.ipc.liveSnapshotUpdated"
@@ -286,9 +287,10 @@ public struct BackgroundVoiceState: Codable, Equatable, Sendable {
     }
 }
 
-/// Written periodically by `BackgroundVoiceBridge` while the silent audio keep-alive channel is active.
+/// Written periodically by `BackgroundVoiceBridge` while the optional 30s keep-alive channel is active.
 public struct BackgroundVoiceHeartbeat: Codable, Equatable, Sendable {
-    public static let defaultIdleTimeoutSeconds: TimeInterval = 60 // 60 seconds auto mic-off
+    public static let defaultIdleTimeoutSeconds: TimeInterval = 30 // 30 seconds absolute auto mic-off
+    public static let keyboardHideShutdownSeconds: TimeInterval = 10 // Auto-shutdown within 10s after keyboard hides
 
     public let isActive: Bool
     public let heartbeatAtEpochMs: Int64
@@ -308,6 +310,114 @@ public struct BackgroundVoiceHeartbeat: Codable, Equatable, Sendable {
         guard isActive else { return false }
         let age = now.timeIntervalSince1970 - Double(heartbeatAtEpochMs) / 1000.0
         return age >= -5 && age <= maxAgeSeconds
+    }
+}
+
+/// Pure Foundation state machine governing background microphone keep-alive deadlines and release.
+/// Heartbeat ticks (`evaluateTick`) are non-mutating and can NEVER reset or extend `idleDeadline`.
+public struct BackgroundVoiceLifecycleMachine: Equatable, Sendable {
+    public enum TickDecision: Equatable, Sendable {
+        case inactive
+        case keepAlive(remainingSeconds: Int)
+        case stopStuckRecording
+        case shutdown(reason: String)
+    }
+
+    public private(set) var isActive: Bool = false
+    public private(set) var isRecording: Bool = false
+    public private(set) var keepAliveEnabled: Bool = false
+    public private(set) var idleDeadline: Date?
+    public private(set) var recordingDeadline: Date?
+    public private(set) var keyboardHiddenAt: Date?
+
+    public init() {}
+
+    public mutating func activate(
+        now: Date = Date(),
+        keepAliveEnabled: Bool,
+        idleTimeoutSeconds: TimeInterval = BackgroundVoiceHeartbeat.defaultIdleTimeoutSeconds
+    ) {
+        self.isActive = true
+        self.isRecording = false
+        self.keepAliveEnabled = keepAliveEnabled
+        self.idleDeadline = now.addingTimeInterval(max(1, idleTimeoutSeconds))
+        self.recordingDeadline = nil
+        self.keyboardHiddenAt = nil
+    }
+
+    public mutating func beginRecording(
+        now: Date = Date(),
+        maxRecordingSeconds: TimeInterval = 60
+    ) {
+        guard isActive else { return }
+        self.isRecording = true
+        self.recordingDeadline = now.addingTimeInterval(max(5, maxRecordingSeconds))
+        self.keyboardHiddenAt = nil
+    }
+
+    /// Transitions out of recording. Returns `true` when hardware MUST be torn down immediately
+    /// (default zero-keep-alive mode), or `false` when optional 30s keep-alive continues.
+    @discardableResult
+    public mutating func finishRecording(
+        now: Date = Date(),
+        keepAliveEnabled: Bool,
+        idleTimeoutSeconds: TimeInterval = BackgroundVoiceHeartbeat.defaultIdleTimeoutSeconds
+    ) -> Bool {
+        self.isRecording = false
+        self.recordingDeadline = nil
+        self.keepAliveEnabled = keepAliveEnabled
+        if !keepAliveEnabled {
+            shutdown()
+            return true
+        }
+        self.idleDeadline = now.addingTimeInterval(max(1, idleTimeoutSeconds))
+        return false
+    }
+
+    public mutating func setKeyboardHiddenAt(_ date: Date?) {
+        self.keyboardHiddenAt = date
+    }
+
+    /// Non-mutating watchdog check: NEVER resets or extends `idleDeadline`.
+    public func evaluateTick(
+        now: Date = Date(),
+        keyboardHideGraceSeconds: TimeInterval = BackgroundVoiceHeartbeat.keyboardHideShutdownSeconds
+    ) -> TickDecision {
+        guard isActive else { return .inactive }
+
+        if isRecording {
+            if let recDeadline = recordingDeadline, now >= recDeadline {
+                return .stopStuckRecording
+            }
+            let remaining = idleDeadline.map { max(0, Int(ceil($0.timeIntervalSince(now)))) } ?? 0
+            return .keepAlive(remainingSeconds: remaining)
+        }
+
+        if !keepAliveEnabled {
+            return .shutdown(reason: "默认零占麦模式已释放麦克风")
+        }
+
+        if let hiddenAt = keyboardHiddenAt, now.timeIntervalSince(hiddenAt) >= keyboardHideGraceSeconds {
+            return .shutdown(reason: "键盘已收起满 10 秒，自动释放麦克风")
+        }
+
+        guard let deadline = idleDeadline else {
+            return .shutdown(reason: "保活截止时间已失效，自动释放麦克风")
+        }
+
+        let remaining = deadline.timeIntervalSince(now)
+        if remaining <= 0 {
+            return .shutdown(reason: "30 秒保活已到期，自动彻底释放麦克风")
+        }
+        return .keepAlive(remainingSeconds: Int(ceil(remaining)))
+    }
+
+    public mutating func shutdown() {
+        self.isActive = false
+        self.isRecording = false
+        self.idleDeadline = nil
+        self.recordingDeadline = nil
+        self.keyboardHiddenAt = nil
     }
 }
 

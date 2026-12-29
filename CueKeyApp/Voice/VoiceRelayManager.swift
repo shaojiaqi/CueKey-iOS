@@ -3,11 +3,13 @@ import AVFoundation
 import Speech
 import CueKeyCore
 
-/// Handles Main-App Voice Relay (`cuekey://voice?mode=direct|polish`) with:
-/// - `AVAudioSession` `.playAndRecord` + `.mixWithOthers` + short background keep-alive
-/// - 16kHz 16-bit mono PCM capture via `AVAudioEngine`
+/// Handles Main-App Single-Shot Voice Relay (`cuekey://voice?mode=direct|polish`) with:
+/// - Zero `AVAudioSession` / `AVAudioEngine` initialization until recording actually begins
+/// - Immediate, strict audio hardware teardown (`removeTap` -> `stop` -> `reset` -> `nil` ->
+///   `setCategory(.ambient)` -> `setActive(false, options: .notifyOthersOnDeactivation)`)
+///   synchronously on `stopAndProcess` / `cancel` so the iOS orange mic indicator disappears in <1s
 /// - Local 20ms PCM Voice Activity Detection (`VoiceActivityDetector`) blocking silent/noise uploads
-/// - Dual ASR engine: SiliconFlow Cloud ASR (`/v1/audio/transcriptions`) or Apple `SFSpeechRecognizer` on-device offline ASR
+/// - Dual ASR engine: SiliconFlow Cloud ASR (`/v1/audio/transcriptions`) or on-device offline ASR
 /// - Optional First-Person Voice Polish (`JudgeDraftPipeline.executeVoicePolish`)
 @MainActor
 public final class VoiceRelayManager: ObservableObject {
@@ -19,23 +21,61 @@ public final class VoiceRelayManager: ObservableObject {
         case failed(String)
     }
 
+    private final class CaptureBuffer: @unchecked Sendable {
+        private let lock = NSLock()
+        private var data = Data()
+        private var level: Float = 0
+        private var dbfs: Int = -60
+
+        func reset() {
+            lock.lock()
+            data.removeAll(keepingCapacity: false)
+            level = 0
+            dbfs = -60
+            lock.unlock()
+        }
+
+        func append(_ chunk: Data, level: Float, dbfs: Int) {
+            lock.lock()
+            data.append(chunk)
+            self.level = level
+            self.dbfs = dbfs
+            lock.unlock()
+        }
+
+        func drain() -> Data {
+            lock.lock()
+            let out = data
+            data.removeAll(keepingCapacity: false)
+            level = 0
+            dbfs = -60
+            lock.unlock()
+            return out
+        }
+
+        func levelSnapshot() -> (Float, Int) {
+            lock.lock()
+            let snap = (level, dbfs)
+            lock.unlock()
+            return snap
+        }
+    }
+
     @Published public var stage: Stage = .idle
 
-    private let audioEngine = AVAudioEngine()
-    private var pcmBuffer = Data()
-    private let pcmLock = NSLock()
+    // Allocated lazily ONLY while recording; nilled immediately after stop so CoreAudio releases the mic.
+    private var audioEngine: AVAudioEngine?
+    private var tapInstalled = false
+    private var didActivateAudioSession = false
+    private let captureBuffer = CaptureBuffer()
     private var recordingStartDate: Date?
     private var timer: Timer?
-    private var latestLevel: Float = 0
-    private var latestDbfs: Int = -60
 
     public init() {}
 
     public func startRecording() {
-        stopEngineIfRunning()
-        pcmLock.lock()
-        pcmBuffer.removeAll(keepingCapacity: false)
-        pcmLock.unlock()
+        teardownAudioHardwareAndDeactivateSession()
+        captureBuffer.reset()
 
         AVAudioApplication.requestRecordPermission { [weak self] granted in
             Task { @MainActor in
@@ -50,12 +90,10 @@ public final class VoiceRelayManager: ObservableObject {
     }
 
     public func stopAndProcess(mode: VoiceRelayMode, appState: AppStateStore) {
-        stopEngineIfRunning()
-
-        pcmLock.lock()
-        let capturedPcm = pcmBuffer
-        pcmBuffer.removeAll(keepingCapacity: false)
-        pcmLock.unlock()
+        // 1. Drain PCM and IMMEDIATELY destroy AVAudioEngine + deactivate AVAudioSession
+        // BEFORE any network ASR/polish runs so the orange mic bar disappears in <1 second!
+        let capturedPcm = captureBuffer.drain()
+        teardownAudioHardwareAndDeactivateSession()
 
         let energy = VoiceActivityDetector.analyzePcmSpeechEnergy(
             pcmBytes: capturedPcm,
@@ -67,13 +105,13 @@ public final class VoiceRelayManager: ObservableObject {
         }
 
         let wavData = WavEncoder.encodePcm16MonoToWav(pcmBytes: capturedPcm)
-        stage = .processing(appState.config.voiceEngineType == .systemOnDevice ? "正在使用 Apple 端侧离线识别…" : "正在使用云端 ASR 转写…")
+        stage = .processing(appState.config.voiceEngineType == .systemOnDevice ? "正在使用端侧离线识别…" : "正在使用云端 ASR 转写…")
 
         Task {
             do {
                 let rawTranscript: String
                 if appState.config.voiceEngineType == .systemOnDevice {
-                    rawTranscript = try await transcribeWithAppleSpeech(
+                    rawTranscript = try await transcribeOnDevice(
                         wavData: wavData,
                         appLanguage: appState.config.appLanguage,
                         autoCleanFillers: appState.config.voiceAutoCleanFillers
@@ -124,7 +162,8 @@ public final class VoiceRelayManager: ObservableObject {
     }
 
     public func cancel() {
-        stopEngineIfRunning()
+        captureBuffer.reset()
+        teardownAudioHardwareAndDeactivateSession()
         stage = .idle
     }
 
@@ -136,24 +175,28 @@ public final class VoiceRelayManager: ObservableObject {
                 mode: .measurement,
                 options: [.mixWithOthers, .defaultToSpeaker, .allowBluetoothHFP]
             )
-            try session.setActive(true, options: .notifyOthersOnDeactivation)
+            try session.setActive(true, options: [])
+            didActivateAudioSession = true
 
-            let inputNode = audioEngine.inputNode
+            let engine = AVAudioEngine()
+            let inputNode = engine.inputNode
             let inputFormat = inputNode.outputFormat(forBus: 0)
-            guard let targetFormat = AVAudioFormat(
-                commonFormat: .pcmFormatInt16,
-                sampleRate: Double(WavEncoder.defaultSampleRate),
-                channels: 1,
-                interleaved: true
-            ) else {
+            guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0,
+                  let targetFormat = AVAudioFormat(
+                    commonFormat: .pcmFormatInt16,
+                    sampleRate: Double(WavEncoder.defaultSampleRate),
+                    channels: 1,
+                    interleaved: true
+                  ),
+                  let converter = AVAudioConverter(from: inputFormat, to: targetFormat) else {
+                teardownAudioHardwareAndDeactivateSession()
                 stage = .failed("无法初始化 16kHz PCM 音频格式。")
                 return
             }
 
-            let converter = AVAudioConverter(from: inputFormat, to: targetFormat)
+            let box = captureBuffer
             inputNode.removeTap(onBus: 0)
-            inputNode.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { [weak self] buffer, _ in
-                guard let self, let converter else { return }
+            inputNode.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { buffer, _ in
                 let ratio = targetFormat.sampleRate / max(inputFormat.sampleRate, 1)
                 let outCapacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio + 64)
                 guard let converted = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: outCapacity) else { return }
@@ -171,47 +214,64 @@ public final class VoiceRelayManager: ObservableObject {
                 }
                 guard error == nil, let ch = converted.int16ChannelData else { return }
                 let byteCount = Int(converted.frameLength) * MemoryLayout<Int16>.size
+                guard byteCount > 0 else { return }
                 let chunk = Data(bytes: ch[0], count: byteCount)
                 let (lvl, db) = VoiceActivityDetector.computeChunkLevel(pcmBytes: chunk)
-
-                self.pcmLock.lock()
-                self.pcmBuffer.append(chunk)
-                self.pcmLock.unlock()
-
-                Task { @MainActor in
-                    self.latestLevel = lvl
-                    self.latestDbfs = db
-                }
+                box.append(chunk, level: lvl, dbfs: db)
             }
+            tapInstalled = true
 
-            audioEngine.prepare()
-            try audioEngine.start()
+            engine.prepare()
+            try engine.start()
+            audioEngine = engine
             recordingStartDate = Date()
             stage = .recording(elapsedSeconds: 0, level01: 0, dbfs: -60)
 
             timer?.invalidate()
             timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
-                Task { @MainActor in
+                Task { @MainActor [weak self] in
                     guard let self, let start = self.recordingStartDate else { return }
                     let elapsed = Date().timeIntervalSince(start)
-                    self.stage = .recording(elapsedSeconds: elapsed, level01: self.latestLevel, dbfs: self.latestDbfs)
+                    let (lvl, db) = self.captureBuffer.levelSnapshot()
+                    self.stage = .recording(elapsedSeconds: elapsed, level01: lvl, dbfs: db)
                 }
             }
         } catch {
+            teardownAudioHardwareAndDeactivateSession()
             stage = .failed("启动录音失败：\(error.localizedDescription)")
         }
     }
 
-    private func stopEngineIfRunning() {
+    /// Strict iOS audio teardown sequence to guarantee the orange mic bar disappears immediately:
+    /// `removeTap` -> `engine.stop()` -> `engine.reset()` -> `audioEngine = nil` ->
+    /// `AVAudioSession.setCategory(.ambient)` -> `AVAudioSession.setActive(false, options: .notifyOthersOnDeactivation)`.
+    private func teardownAudioHardwareAndDeactivateSession() {
         timer?.invalidate()
         timer = nil
-        if audioEngine.isRunning {
-            audioEngine.inputNode.removeTap(onBus: 0)
-            audioEngine.stop()
+        recordingStartDate = nil
+
+        if let engine = audioEngine {
+            if tapInstalled {
+                engine.inputNode.removeTap(onBus: 0)
+                tapInstalled = false
+            }
+            if engine.isRunning {
+                engine.stop()
+            }
+            engine.reset()
+        }
+        audioEngine = nil
+        tapInstalled = false
+
+        if didActivateAudioSession {
+            didActivateAudioSession = false
+            let session = AVAudioSession.sharedInstance()
+            try? session.setCategory(.ambient, options: [.mixWithOthers])
+            try? session.setActive(false, options: .notifyOthersOnDeactivation)
         }
     }
 
-    private func transcribeWithAppleSpeech(
+    private func transcribeOnDevice(
         wavData: Data,
         appLanguage: AppLanguage,
         autoCleanFillers: Bool
@@ -222,7 +282,7 @@ public final class VoiceRelayManager: ObservableObject {
             }
         }
         guard authStatus == .authorized else {
-            throw ApiCallError(httpCode: nil, isRetryable: false, friendlyMessage: "未授权 Apple 语音识别权限，请在系统设置中开启。")
+            throw ApiCallError(httpCode: nil, isRetryable: false, friendlyMessage: "未授权系统语音识别权限，请在设置中开启。")
         }
 
         let localeId: String
@@ -232,7 +292,7 @@ public final class VoiceRelayManager: ObservableObject {
         case .en: localeId = "en-US"
         }
         guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: localeId)), recognizer.isAvailable else {
-            throw ApiCallError(httpCode: nil, isRetryable: false, friendlyMessage: "Apple 端侧语音识别当前不可用，请切换云端 ASR 重试。")
+            throw ApiCallError(httpCode: nil, isRetryable: false, friendlyMessage: "端侧离线语音识别当前不可用，请切换云端 ASR 重试。")
         }
 
         let tempUrl = FileManager.default.temporaryDirectory.appendingPathComponent("cuekey-voice-\(UUID().uuidString).wav")

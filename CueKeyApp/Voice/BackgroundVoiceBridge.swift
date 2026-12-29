@@ -3,38 +3,40 @@ import AVFoundation
 import Speech
 import CueKeyCore
 
-/// Persistent single-engine background voice bridge (verified 100% reliable on physical iOS devices):
-/// - Starts ONE unified `AVAudioEngine` in foreground with both a silent looping `AVAudioPlayerNode`
-///   and a lightweight persistent `inputNode` tap guarded by `PcmCaptureBox`.
-/// - When the keyboard posts Darwin `.voiceRequestStart`, capturing flips on immediately with ZERO
-///   background `AVAudioEngine` restarts (fully compliant with iOS hardware mic privacy rules).
-/// - Automatically stops `AVAudioEngine` and calls `setActive(false, options: .notifyOthersOnDeactivation)`
-///   after **60 seconds** of idle time so the orange mic indicator disappears automatically.
-/// - Also listens to Darwin `.voiceRequestDeactivate` so tapping the keyboard's one-tap "关麦" button
-///   releases the microphone and clears the orange status bar in <1 second without leaving WeChat.
+/// Optional 30-second background voice bridge (OFF by default via `AiConfig.enableBackgroundVoiceKeepAlive`):
+/// - On app launch, Shortcuts runs, or standby: ZERO `AVAudioSession` or `AVAudioEngine` initialization.
+/// - When `enableBackgroundVoiceKeepAlive == false` (default): immediately destroys `AVAudioEngine`
+///   and deactivates `AVAudioSession` right when recording stops so the orange mic bar disappears in <1s.
+/// - When `enableBackgroundVoiceKeepAlive == true` (opt-in): enforces an absolute 30-second deadline via
+///   `DispatchSourceTimer` + `BackgroundVoiceLifecycleMachine` (NEVER extended by heartbeats), plus
+///   automatic shutdown within 10s after keyboard `viewWillDisappear` (`voiceRequestShutdown`), plus
+///   one-tap keyboard "关麦" and Main App "立即释放麦克风".
+/// - Hardware teardown strictly executes:
+///   `inputNode.removeTap(onBus: 0)` -> `silentPlayer.stop()` -> `engine.stop()` -> `engine.reset()` ->
+///   release `AVAudioEngine` (`nil`) -> `setCategory(.ambient)` -> `setActive(false, options: .notifyOthersOnDeactivation)`.
 @MainActor
 public final class BackgroundVoiceBridge: ObservableObject {
-    public static let idleAutoSleepSeconds: TimeInterval = BackgroundVoiceHeartbeat.defaultIdleTimeoutSeconds // 60s
-    private static let heartbeatIntervalSeconds: TimeInterval = 3.0
+    public static let idleAutoSleepSeconds: TimeInterval = BackgroundVoiceHeartbeat.defaultIdleTimeoutSeconds // 30s
+    private static let heartbeatPublishEveryTicks: Int = 3
 
     @Published public private(set) var isChannelActive: Bool = false
     @Published public private(set) var activeSessionStatus: BackgroundVoiceStatus = .idle
     @Published public private(set) var statusBannerMessage: String = ""
-    @Published public private(set) var idleRemainingSeconds: Int = Int(idleAutoSleepSeconds)
+    @Published public private(set) var idleRemainingSeconds: Int = 0
     @Published public private(set) var lastActivationMode: VoiceRelayMode?
 
     private weak var appState: AppStateStore?
     private let sharedStore: CueKeySharedStore
 
-    // Single unified audio engine for both silent keep-alive playback and background mic capture
-    private let audioEngine = AVAudioEngine()
-    private let silentPlayer = AVAudioPlayerNode()
-    private var audioGraphConfigured = false
+    // Lazily allocated ONLY when the user activates keep-alive; completely nilled on teardown.
+    private var audioEngine: AVAudioEngine?
+    private var silentPlayer: AVAudioPlayerNode?
     private var tapInstalled = false
+    private var didActivateAudioSession = false
     private var audioConverter: AVAudioConverter?
     private var targetPcmFormat: AVAudioFormat?
 
-    // Thread-safe real-time audio capture box (accessed from CoreAudio render/tap thread & MainActor)
+    // Thread-safe real-time audio capture box (accessed from CoreAudio tap thread & MainActor)
     private final class PcmCaptureBox: @unchecked Sendable {
         private let lock = NSLock()
         private var capturing = false
@@ -90,23 +92,27 @@ public final class BackgroundVoiceBridge: ObservableObject {
     }
 
     private let captureBox = PcmCaptureBox()
+    private var lifecycle = BackgroundVoiceLifecycleMachine()
 
     private var activeSessionId: String?
     private var activeMode: VoiceRelayMode = .direct
     private var recordingStartDate: Date?
 
-    private var heartbeatTimer: Timer?
-    private var levelTimer: Timer?
-    private var lastActivityDate: Date = Date()
+    // GCD DispatchSourceTimer (independent of RunLoop modes; checks absolute deadline every 1s)
+    private var watchdogTimer: DispatchSourceTimer?
+    private var watchdogTickCounter: Int = 0
+    private var levelTimer: DispatchSourceTimer?
+
     private var startObserver: CueKeyDarwinObserverToken?
     private var stopObserver: CueKeyDarwinObserverToken?
     private var deactivateObserver: CueKeyDarwinObserverToken?
+    private var shutdownObserver: CueKeyDarwinObserverToken?
     private var interruptionObserver: NSObjectProtocol?
 
     public init(sharedStore: CueKeySharedStore) {
         self.sharedStore = sharedStore
+        // IMPORTANT: Do NOT touch AVAudioSession or allocate AVAudioEngine in init!
         registerDarwinObservers()
-        registerAudioInterruptionObserver()
     }
 
     public func attach(appState: AppStateStore) {
@@ -117,6 +123,9 @@ public final class BackgroundVoiceBridge: ObservableObject {
         startObserver?.invalidate()
         stopObserver?.invalidate()
         deactivateObserver?.invalidate()
+        shutdownObserver?.invalidate()
+        watchdogTimer?.cancel()
+        levelTimer?.cancel()
         if let interruptionObserver {
             NotificationCenter.default.removeObserver(interruptionObserver)
         }
@@ -124,9 +133,15 @@ public final class BackgroundVoiceBridge: ObservableObject {
 
     // MARK: - Public Controls
 
-    /// Activates the single-engine silent audio + mic-ready channel (requires 1-time foreground activation).
+    /// Activates the optional 30-second keep-alive audio channel (only when `enableBackgroundVoiceKeepAlive == true`).
     public func activateChannel(preferredMode: VoiceRelayMode? = nil) {
         lastActivationMode = preferredMode
+        let keepAliveEnabled = sharedStore.loadConfig().enableBackgroundVoiceKeepAlive
+        guard keepAliveEnabled else {
+            deactivateChannel(reason: "当前为默认零占麦模式，请先在「模型与语音」开启连聊保活")
+            return
+        }
+
         AVAudioApplication.requestRecordPermission { [weak self] granted in
             Task { @MainActor in
                 guard let self else { return }
@@ -149,30 +164,22 @@ public final class BackgroundVoiceBridge: ObservableObject {
         }
     }
 
-    /// Immediately stops the audio engine, removes mic tap, and deactivates `AVAudioSession`
-    /// so the iOS orange microphone indicator disappears in <1 second.
-    public func deactivateChannel(reason: String = "已关麦释放麦克风，下次点语音再激活即可") {
+    /// Immediately tears down `AVAudioEngine`, resets it, releases the instance, switches
+    /// `AVAudioSession` back to `.ambient`, and deactivates the session so the orange bar disappears in <1s.
+    public func deactivateChannel(reason: String = "已彻底释放麦克风，零后台占麦") {
         setCapturing(false, clearBuffer: true)
-        levelTimer?.invalidate()
-        levelTimer = nil
-        heartbeatTimer?.invalidate()
-        heartbeatTimer = nil
+        stopWatchdogTimer()
+        stopLevelTimer()
+        lifecycle.shutdown()
+        sharedStore.saveKeyboardHiddenAtEpochMs(nil)
 
-        if tapInstalled {
-            audioEngine.inputNode.removeTap(onBus: 0)
-            tapInstalled = false
-        }
-        silentPlayer.stop()
-        if audioEngine.isRunning {
-            audioEngine.stop()
-        }
+        teardownAudioHardwareAndDeactivateSession(forceSessionDeactivate: true)
 
         isChannelActive = false
         activeSessionStatus = .idle
         statusBannerMessage = reason
         idleRemainingSeconds = 0
 
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         publishHeartbeat(isActive: false)
         sharedStore.saveBackgroundVoiceState(BackgroundVoiceState(
             status: .idle,
@@ -182,7 +189,40 @@ public final class BackgroundVoiceBridge: ObservableObject {
         ))
     }
 
-    // MARK: - Darwin IPC & Audio Session Interruption Observers
+    // MARK: - Strict Hardware Teardown
+
+    private func teardownAudioHardwareAndDeactivateSession(forceSessionDeactivate: Bool) {
+        if let interruptionObserver {
+            NotificationCenter.default.removeObserver(interruptionObserver)
+            self.interruptionObserver = nil
+        }
+
+        if let engine = audioEngine {
+            if tapInstalled {
+                engine.inputNode.removeTap(onBus: 0)
+                tapInstalled = false
+            }
+            silentPlayer?.stop()
+            if engine.isRunning {
+                engine.stop()
+            }
+            engine.reset()
+        }
+        audioEngine = nil
+        silentPlayer = nil
+        audioConverter = nil
+        targetPcmFormat = nil
+        tapInstalled = false
+
+        if didActivateAudioSession || forceSessionDeactivate {
+            didActivateAudioSession = false
+            let session = AVAudioSession.sharedInstance()
+            try? session.setCategory(.ambient, options: [.mixWithOthers])
+            try? session.setActive(false, options: .notifyOthersOnDeactivation)
+        }
+    }
+
+    // MARK: - Darwin IPC & Lazy Audio Interruption Observers
 
     private func registerDarwinObservers() {
         startObserver = CueKeyDarwinNotifier.shared.observe(.voiceRequestStart) { [weak self] in
@@ -200,9 +240,15 @@ public final class BackgroundVoiceBridge: ObservableObject {
                 self?.deactivateChannel(reason: "已在键盘一键关麦")
             }
         }
+        shutdownObserver = CueKeyDarwinNotifier.shared.observe(.voiceRequestShutdown) { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.deactivateChannel(reason: "键盘已收起，已自动彻底释放麦克风")
+            }
+        }
     }
 
-    private func registerAudioInterruptionObserver() {
+    private func registerAudioInterruptionObserverLazily() {
+        guard interruptionObserver == nil else { return }
         interruptionObserver = NotificationCenter.default.addObserver(
             forName: AVAudioSession.interruptionNotification,
             object: AVAudioSession.sharedInstance(),
@@ -225,14 +271,23 @@ public final class BackgroundVoiceBridge: ObservableObject {
                 finishRecordingAndProcess()
             }
         case .ended:
+            // Never revive an expired or disabled channel after interruption!
+            guard sharedStore.loadConfig().enableBackgroundVoiceKeepAlive else {
+                deactivateChannel(reason: "中断结束后已释放麦克风")
+                return
+            }
+            if case .shutdown(let reason) = lifecycle.evaluateTick(now: Date()) {
+                deactivateChannel(reason: reason)
+                return
+            }
             let opts = AVAudioSession.InterruptionOptions(rawValue: optionsRaw ?? 0)
-            if opts.contains(.shouldResume) {
+            if opts.contains(.shouldResume), let engine = audioEngine {
                 try? AVAudioSession.sharedInstance().setActive(true, options: [])
-                if !audioEngine.isRunning {
-                    try? audioEngine.start()
+                if !engine.isRunning {
+                    try? engine.start()
                 }
-                if !silentPlayer.isPlaying {
-                    silentPlayer.play()
+                if let player = silentPlayer, !player.isPlaying {
+                    player.play()
                 }
             }
         @unknown default:
@@ -245,31 +300,35 @@ public final class BackgroundVoiceBridge: ObservableObject {
         let sessionId = cmd?.id ?? UUID().uuidString
         let mode = cmd?.mode ?? .direct
 
-        guard isChannelActive else {
+        guard isChannelActive, audioEngine != nil else {
             publishHeartbeat(isActive: false)
             recordVoiceFailure(
                 sessionId: sessionId,
                 mode: mode,
                 shortStatus: "通道已关闭",
-                errorMessage: "后台语音已自动关麦，请再点一次语音按钮重新激活。"
+                errorMessage: "后台麦克风已释放，请再点一次语音按钮开始说话。"
             )
             return
         }
         guard activeSessionStatus != .recording && activeSessionStatus != .processing else { return }
 
-        lastActivityDate = Date()
+        sharedStore.saveKeyboardHiddenAtEpochMs(nil)
+        lifecycle.beginRecording(now: Date())
         beginBackgroundCapture(sessionId: sessionId, mode: mode)
     }
 
     private func handleDarwinStopRequest() {
         guard activeSessionStatus == .recording else { return }
-        lastActivityDate = Date()
         finishRecordingAndProcess()
     }
 
-    // MARK: - Single Unified Audio Engine (Silent Keep-Alive + Persistent Mic Tap)
+    // MARK: - Single Unified Audio Engine (Allocated Lazily, Destroyed Completely on Teardown)
 
     private func startUnifiedAudioEngine() {
+        // Always start from a clean slate
+        teardownAudioHardwareAndDeactivateSession(forceSessionDeactivate: false)
+        sharedStore.saveKeyboardHiddenAtEpochMs(nil)
+
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(
@@ -278,17 +337,18 @@ public final class BackgroundVoiceBridge: ObservableObject {
                 options: [.mixWithOthers, .defaultToSpeaker, .allowBluetoothHFP]
             )
             try session.setActive(true, options: [])
+            didActivateAudioSession = true
+            registerAudioInterruptionObserverLazily()
 
-            if !audioGraphConfigured {
-                audioEngine.attach(silentPlayer)
-                audioGraphConfigured = true
-            }
+            let engine = AVAudioEngine()
+            let player = AVAudioPlayerNode()
+            engine.attach(player)
 
             let playbackFormat = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)!
-            audioEngine.connect(silentPlayer, to: audioEngine.mainMixerNode, format: playbackFormat)
-            audioEngine.mainMixerNode.outputVolume = 0.0
+            engine.connect(player, to: engine.mainMixerNode, format: playbackFormat)
+            engine.mainMixerNode.outputVolume = 0.0
 
-            let inputNode = audioEngine.inputNode
+            let inputNode = engine.inputNode
             let inputFormat = inputNode.outputFormat(forBus: 0)
             guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0,
                   let targetFormat = AVAudioFormat(
@@ -303,11 +363,8 @@ public final class BackgroundVoiceBridge: ObservableObject {
             self.targetPcmFormat = targetFormat
             self.audioConverter = converter
 
-            if tapInstalled {
-                inputNode.removeTap(onBus: 0)
-                tapInstalled = false
-            }
             let box = captureBox
+            inputNode.removeTap(onBus: 0)
             inputNode.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { buffer, _ in
                 Self.processIncomingAudioBuffer(
                     buffer,
@@ -329,20 +386,24 @@ public final class BackgroundVoiceBridge: ObservableObject {
                 memset(ch[0], 0, Int(frameCount) * MemoryLayout<Float>.size)
             }
 
-            if !audioEngine.isRunning {
-                audioEngine.prepare()
-                try audioEngine.start()
-            }
-            silentPlayer.stop()
-            silentPlayer.scheduleBuffer(silentBuffer, at: nil, options: [.loops], completionHandler: nil)
-            silentPlayer.play()
+            engine.prepare()
+            try engine.start()
+            player.scheduleBuffer(silentBuffer, at: nil, options: [.loops], completionHandler: nil)
+            player.play()
+
+            self.audioEngine = engine
+            self.silentPlayer = player
 
             setCapturing(false, clearBuffer: true)
-            lastActivityDate = Date()
+            lifecycle.activate(
+                now: Date(),
+                keepAliveEnabled: true,
+                idleTimeoutSeconds: Self.idleAutoSleepSeconds
+            )
             isChannelActive = true
             activeSessionStatus = .ready
             idleRemainingSeconds = Int(Self.idleAutoSleepSeconds)
-            statusBannerMessage = "后台语音通道已就绪 · 请点左上角返回原 App（60 秒无操作自动关麦）"
+            statusBannerMessage = "30 秒免跳转保活已开启 · 请点左上角返回原 App（到期或收起键盘 10 秒自动关麦）"
 
             publishHeartbeat(isActive: true)
             sharedStore.updateIpcDiagnostics { diag in
@@ -351,11 +412,13 @@ public final class BackgroundVoiceBridge: ObservableObject {
             sharedStore.saveBackgroundVoiceState(BackgroundVoiceState(
                 status: .ready,
                 mode: lastActivationMode ?? .direct,
-                statusMessage: "免跳转语音已就绪"
+                statusMessage: "免跳转语音已就绪（30秒自动关麦）"
             ))
 
-            startHeartbeatTimer()
+            startWatchdogTimer()
         } catch {
+            teardownAudioHardwareAndDeactivateSession(forceSessionDeactivate: true)
+            lifecycle.shutdown()
             let msg = "激活后台语音通道失败：\(error.localizedDescription)"
             isChannelActive = false
             activeSessionStatus = .failed
@@ -414,40 +477,83 @@ public final class BackgroundVoiceBridge: ObservableObject {
         captureBox.levelSnapshot()
     }
 
-    private func startHeartbeatTimer() {
-        heartbeatTimer?.invalidate()
-        heartbeatTimer = Timer.scheduledTimer(withTimeInterval: Self.heartbeatIntervalSeconds, repeats: true) { [weak self] _ in
+    // MARK: - Absolute Deadline DispatchSourceTimer Watchdog (NEVER Extends Deadline)
+
+    private func startWatchdogTimer() {
+        stopWatchdogTimer()
+        watchdogTickCounter = 0
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + 1.0, repeating: 1.0, leeway: .milliseconds(200))
+        timer.setEventHandler { [weak self] in
             Task { @MainActor [weak self] in
-                self?.tickHeartbeat()
+                self?.tickWatchdog()
             }
         }
+        watchdogTimer = timer
+        timer.resume()
     }
 
-    private func tickHeartbeat() {
-        guard isChannelActive else { return }
-        if activeSessionStatus == .recording || activeSessionStatus == .processing {
-            lastActivityDate = Date()
-        }
-        let idleElapsed = Date().timeIntervalSince(lastActivityDate)
-        idleRemainingSeconds = max(0, Int(Self.idleAutoSleepSeconds - idleElapsed))
+    private func stopWatchdogTimer() {
+        watchdogTimer?.setEventHandler {}
+        watchdogTimer?.cancel()
+        watchdogTimer = nil
+    }
 
-        if idleElapsed >= Self.idleAutoSleepSeconds {
-            deactivateChannel(reason: "空闲满 60 秒已自动关麦，下次点语音再激活即可")
+    private func stopLevelTimer() {
+        levelTimer?.setEventHandler {}
+        levelTimer?.cancel()
+        levelTimer = nil
+    }
+
+    private func tickWatchdog() {
+        guard isChannelActive else {
+            stopWatchdogTimer()
             return
         }
 
-        if !audioEngine.isRunning {
-            do {
-                try audioEngine.start()
-                if !silentPlayer.isPlaying {
-                    silentPlayer.play()
+        // Sync optional keyboard-hidden timestamp written by KeyboardViewController.viewWillDisappear
+        if let hiddenMs = sharedStore.loadKeyboardHiddenAtEpochMs(), hiddenMs > 0 {
+            lifecycle.setKeyboardHiddenAt(Date(timeIntervalSince1970: Double(hiddenMs) / 1000.0))
+        } else {
+            lifecycle.setKeyboardHiddenAt(nil)
+        }
+
+        let now = Date()
+        switch lifecycle.evaluateTick(now: now) {
+        case .inactive:
+            stopWatchdogTimer()
+            return
+
+        case .stopStuckRecording:
+            // Safety guard: prevent a missed stop signal from keeping the mic open indefinitely
+            finishRecordingAndProcess()
+            return
+
+        case .shutdown(let reason):
+            deactivateChannel(reason: reason)
+            return
+
+        case .keepAlive(let remainingSeconds):
+            idleRemainingSeconds = remainingSeconds
+            watchdogTickCounter += 1
+
+            if let engine = audioEngine, !engine.isRunning {
+                do {
+                    try engine.start()
+                    if let player = silentPlayer, !player.isPlaying {
+                        player.play()
+                    }
+                } catch {
+                    deactivateChannel(reason: "音频通道被系统中断，已释放麦克风")
+                    return
                 }
-            } catch {
-                deactivateChannel(reason: "音频通道被系统中断，请重新激活")
-                return
+            }
+
+            // Heartbeat publication NEVER mutates or extends lifecycle.idleDeadline!
+            if watchdogTickCounter % Self.heartbeatPublishEveryTicks == 0 {
+                publishHeartbeat(isActive: true)
             }
         }
-        publishHeartbeat(isActive: true)
     }
 
     private func publishHeartbeat(isActive: Bool) {
@@ -458,22 +564,26 @@ public final class BackgroundVoiceBridge: ObservableObject {
         ))
     }
 
-    // MARK: - Zero-Jump Background Capture & ASR / Polish Pipeline
+    // MARK: - Background Capture & ASR / Polish Pipeline
 
     private func beginBackgroundCapture(sessionId: String, mode: VoiceRelayMode) {
-        if !audioEngine.isRunning {
+        guard let engine = audioEngine else {
+            deactivateChannel(reason: "后台音频引擎未就绪，已释放麦克风")
+            return
+        }
+        if !engine.isRunning {
             do {
-                try audioEngine.start()
-                if !silentPlayer.isPlaying {
-                    silentPlayer.play()
+                try engine.start()
+                if let player = silentPlayer, !player.isPlaying {
+                    player.play()
                 }
             } catch {
-                deactivateChannel(reason: "后台音频引擎已暂停，请重新激活")
+                deactivateChannel(reason: "后台音频引擎已暂停，请重新开启")
                 recordVoiceFailure(
                     sessionId: sessionId,
                     mode: mode,
                     shortStatus: "通道中断",
-                    errorMessage: "后台音频引擎已暂停（\(error.localizedDescription)），请再点一次语音重新激活。"
+                    errorMessage: "后台音频引擎已暂停（\(error.localizedDescription)），请再点一次语音。"
                 )
                 return
             }
@@ -496,8 +606,10 @@ public final class BackgroundVoiceBridge: ObservableObject {
             statusMessage: "正在聆听…"
         ))
 
-        levelTimer?.invalidate()
-        levelTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+        stopLevelTimer()
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + 0.25, repeating: 0.25, leeway: .milliseconds(50))
+        timer.setEventHandler { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self,
                       self.activeSessionStatus == .recording,
@@ -516,38 +628,53 @@ public final class BackgroundVoiceBridge: ObservableObject {
                 ))
             }
         }
+        levelTimer = timer
+        timer.resume()
     }
 
     private func finishRecordingAndProcess() {
-        levelTimer?.invalidate()
-        levelTimer = nil
+        stopLevelTimer()
 
         let sessionId = activeSessionId ?? UUID().uuidString
         let mode = activeMode
         let capturedPcm = drainCapturedPcm()
+        let config = sharedStore.loadConfig()
+
+        // Evaluate immediate-release vs optional 30s keep-alive synchronously BEFORE network ASR!
+        let shouldReleaseImmediately = lifecycle.finishRecording(
+            now: Date(),
+            keepAliveEnabled: config.enableBackgroundVoiceKeepAlive,
+            idleTimeoutSeconds: Self.idleAutoSleepSeconds
+        )
+        if shouldReleaseImmediately {
+            stopWatchdogTimer()
+            teardownAudioHardwareAndDeactivateSession(forceSessionDeactivate: true)
+            isChannelActive = false
+            idleRemainingSeconds = 0
+            publishHeartbeat(isActive: false)
+        } else {
+            idleRemainingSeconds = Int(Self.idleAutoSleepSeconds)
+        }
 
         let energy = VoiceActivityDetector.analyzePcmSpeechEnergy(
             pcmBytes: capturedPcm,
             sampleRate: WavEncoder.defaultSampleRate
         )
         guard energy.hasEffectiveSpeech else {
-            lastActivityDate = Date()
-            activeSessionStatus = .ready
+            activeSessionStatus = isChannelActive ? .ready : .idle
             let msg = capturedPcm.isEmpty
-                ? "未采集到音频数据，请确认麦克风权限或重新激活通道。"
+                ? "未采集到音频数据，请确认麦克风权限或重新说话。"
                 : "未检测到有效人声（本地 20ms VAD 已拦截，零 Token 消耗），请靠近麦克风重试。"
             statusBannerMessage = msg
             recordVoiceFailure(sessionId: sessionId, mode: mode, shortStatus: "静音已拦截", errorMessage: msg)
             return
         }
 
-        let config = sharedStore.loadConfig()
         let apiKey = (appState?.primaryApiKey.isEmpty == false ? appState?.primaryApiKey : nil)
             ?? KeychainSecretStore().readPrimaryApiKey()
 
         if (config.voiceEngineType == .cloudASR || mode == .polish) && apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            lastActivityDate = Date()
-            activeSessionStatus = .ready
+            activeSessionStatus = isChannelActive ? .ready : .idle
             let msg = "尚未配置 API Key，请前往 CueKey 主 App → 模型与语音填入密钥。"
             statusBannerMessage = msg
             recordVoiceFailure(sessionId: sessionId, mode: mode, shortStatus: "缺少 API Key", errorMessage: msg)
@@ -619,9 +746,10 @@ public final class BackgroundVoiceBridge: ObservableObject {
                     candidates = response.candidates
                 }
 
-                self.lastActivityDate = Date()
-                self.activeSessionStatus = .ready
-                self.statusBannerMessage = "语音已完成（\(hotwordFixed.prefix(12))），60 秒无操作自动关麦"
+                self.activeSessionStatus = self.isChannelActive ? .ready : .idle
+                self.statusBannerMessage = self.isChannelActive
+                    ? "语音已完成（\(hotwordFixed.prefix(12))），剩余约 \(self.idleRemainingSeconds) 秒自动关麦"
+                    : "语音已完成（\(hotwordFixed.prefix(12))），麦克风已彻底释放"
                 self.sharedStore.updateIpcDiagnostics { diag in
                     diag.lastVoiceError = nil
                 }
@@ -635,8 +763,7 @@ public final class BackgroundVoiceBridge: ObservableObject {
                     consumed: false
                 ))
             } catch {
-                self.lastActivityDate = Date()
-                self.activeSessionStatus = .ready
+                self.activeSessionStatus = self.isChannelActive ? .ready : .idle
                 let msg = "转写/润色失败：\(error.localizedDescription)"
                 self.statusBannerMessage = msg
                 self.recordVoiceFailure(sessionId: sessionId, mode: mode, shortStatus: "转写失败", errorMessage: msg)

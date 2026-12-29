@@ -94,6 +94,7 @@ final class CueKeyCoreTests: XCTestCase {
         XCTAssertTrue(bundle.apiKeysExcluded)
         XCTAssertEqual(bundle.config.themeMode, .dark)
         XCTAssertEqual(bundle.config.appLanguage, .zhHK)
+        XCTAssertEqual(bundle.config.enableBackgroundVoiceKeepAlive, false)
         XCTAssertEqual(bundle.config.keyboardHeightPercent, AiConfig.maxKeyboardHeightPercent) // Clamped from 90 -> 62
         XCTAssertEqual(bundle.selfProfile.facts, "住在上海，喜欢手冲咖啡和骑行")
         XCTAssertEqual(bundle.personas.first?.extraFields["stage"], "见过一次")
@@ -672,18 +673,90 @@ final class CueKeyCoreTests: XCTestCase {
         XCTAssertEqual(CueKeyFormatter.returnKeyTitle(forReturnKeyTypeRawValue: 0, language: .en), "Return")
     }
 
-    func testBackgroundVoiceSixtySecondIdleThresholdAndDeactivateEvent() {
-        XCTAssertEqual(BackgroundVoiceHeartbeat.defaultIdleTimeoutSeconds, 60)
+    func testBackgroundVoiceThirtySecondThresholdAndShutdownEvent() {
+        XCTAssertFalse(AiConfig().enableBackgroundVoiceKeepAlive)
+        XCTAssertEqual(BackgroundVoiceHeartbeat.defaultIdleTimeoutSeconds, 30)
+        XCTAssertEqual(BackgroundVoiceHeartbeat.keyboardHideShutdownSeconds, 10)
         let hb = BackgroundVoiceHeartbeat(isActive: true)
-        XCTAssertEqual(hb.idleTimeoutSeconds, 60)
+        XCTAssertEqual(hb.idleTimeoutSeconds, 30)
 
-        let exp = expectation(description: "Darwin voiceRequestDeactivate delivered")
-        let token = CueKeyDarwinNotifier.shared.observe(.voiceRequestDeactivate) {
+        let exp = expectation(description: "Darwin voiceRequestShutdown delivered")
+        let token = CueKeyDarwinNotifier.shared.observe(.voiceRequestShutdown) {
             exp.fulfill()
         }
         defer { token.invalidate() }
-        CueKeyDarwinNotifier.shared.post(.voiceRequestDeactivate)
+        CueKeyDarwinNotifier.shared.post(.voiceRequestShutdown)
         wait(for: [exp], timeout: 2.0)
+    }
+
+    func testBackgroundVoiceLifecycleDeadlineNeverExtendedByHeartbeatsAndImmediateRelease() {
+        let t0 = Date(timeIntervalSince1970: 1_767_100_000)
+        var machine = BackgroundVoiceLifecycleMachine()
+        XCTAssertEqual(machine.evaluateTick(now: t0), .inactive)
+
+        // 1. Activate optional 30s keep-alive -> absolute deadline is t0 + 30s
+        machine.activate(now: t0, keepAliveEnabled: true, idleTimeoutSeconds: 30)
+        let originalDeadline = machine.idleDeadline
+        XCTAssertEqual(originalDeadline, t0.addingTimeInterval(30))
+
+        // Heartbeat ticks at +5s, +15s, +29s MUST NEVER extend or mutate idleDeadline
+        XCTAssertEqual(machine.evaluateTick(now: t0.addingTimeInterval(5)), .keepAlive(remainingSeconds: 25))
+        XCTAssertEqual(machine.idleDeadline, originalDeadline)
+        XCTAssertEqual(machine.evaluateTick(now: t0.addingTimeInterval(15)), .keepAlive(remainingSeconds: 15))
+        XCTAssertEqual(machine.idleDeadline, originalDeadline)
+        XCTAssertEqual(machine.evaluateTick(now: t0.addingTimeInterval(29)), .keepAlive(remainingSeconds: 1))
+        XCTAssertEqual(machine.idleDeadline, originalDeadline)
+
+        // At +30s absolute deadline -> unconditional shutdown!
+        if case .shutdown = machine.evaluateTick(now: t0.addingTimeInterval(30)) {
+            // Expected
+        } else {
+            XCTFail("Expected unconditional .shutdown when absolute 30s deadline expires")
+        }
+
+        // 2. Keyboard hidden for 10s -> unconditional shutdown even before 30s deadline
+        machine.activate(now: t0, keepAliveEnabled: true, idleTimeoutSeconds: 30)
+        machine.setKeyboardHiddenAt(t0.addingTimeInterval(4))
+        XCTAssertEqual(machine.evaluateTick(now: t0.addingTimeInterval(13)), .keepAlive(remainingSeconds: 17))
+        if case .shutdown = machine.evaluateTick(now: t0.addingTimeInterval(14)) {
+            // Expected: 10s after keyboard hid at t0+4
+        } else {
+            XCTFail("Expected .shutdown 10s after keyboard hidden")
+        }
+        // Re-opening keyboard clears hidden marker
+        machine.setKeyboardHiddenAt(nil)
+        XCTAssertEqual(machine.evaluateTick(now: t0.addingTimeInterval(14)), .keepAlive(remainingSeconds: 16))
+
+        // 3. Default zero-keep-alive mode: finishRecording MUST immediately release mic hardware
+        machine.beginRecording(now: t0.addingTimeInterval(15), maxRecordingSeconds: 60)
+        XCTAssertTrue(machine.isRecording)
+        let shouldReleaseNow = machine.finishRecording(now: t0.addingTimeInterval(18), keepAliveEnabled: false)
+        XCTAssertTrue(shouldReleaseNow)
+        XCTAssertFalse(machine.isActive)
+        XCTAssertNil(machine.idleDeadline)
+        XCTAssertEqual(machine.evaluateTick(now: t0.addingTimeInterval(19)), .inactive)
+
+        // 4. Stuck recording past maxRecordingSeconds -> forces stopStuckRecording
+        machine.activate(now: t0, keepAliveEnabled: true, idleTimeoutSeconds: 30)
+        machine.beginRecording(now: t0.addingTimeInterval(2), maxRecordingSeconds: 60)
+        XCTAssertEqual(machine.evaluateTick(now: t0.addingTimeInterval(62)), .stopStuckRecording)
+    }
+
+    func testSharedStoreKeyboardHiddenMarkerRoundTrip() {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CueKeyHideTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let suite = "chat.jiaqi.cuekey.hide.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let store = CueKeySharedStore(userDefaults: defaults, keychainFallback: nil, ipcDirectory: tempDir)
+        XCTAssertNil(store.loadKeyboardHiddenAtEpochMs())
+        store.saveKeyboardHiddenAtEpochMs(1_767_100_005_000)
+        XCTAssertEqual(store.loadKeyboardHiddenAtEpochMs(), 1_767_100_005_000)
+        store.saveKeyboardHiddenAtEpochMs(nil)
+        XCTAssertNil(store.loadKeyboardHiddenAtEpochMs())
     }
 
     func testSilentWavGenerationAndDataChunkExtraction() {

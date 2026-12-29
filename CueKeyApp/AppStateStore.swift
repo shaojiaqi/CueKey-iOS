@@ -148,9 +148,17 @@ public final class AppStateStore: ObservableObject {
         let mode: VoiceRelayMode = (modeStr == "direct") ? .direct : .polish
 
         if host == "voice-activate" {
-            selectedTab = 0
-            activeVoiceRelayMode = nil
-            backgroundVoiceBridge.activateChannel(preferredMode: mode)
+            let latestConfig = sharedStore.loadConfig()
+            self.config = latestConfig
+            if latestConfig.enableBackgroundVoiceKeepAlive {
+                selectedTab = 0
+                activeVoiceRelayMode = nil
+                backgroundVoiceBridge.activateChannel(preferredMode: mode)
+            } else {
+                // Default zero-keep-alive mode: single-shot recording that immediately releases mic on stop
+                backgroundVoiceBridge.deactivateChannel(reason: "已切回单次录音模式，用完即刻释放麦克风")
+                activeVoiceRelayMode = mode
+            }
         } else if host == "voice" {
             activeVoiceRelayMode = mode
         } else if host == "settings" {
