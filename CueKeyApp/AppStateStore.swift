@@ -49,8 +49,48 @@ public final class AppStateStore: ObservableObject {
         self.jevApiKey = secretStore.readJevApiKey()
 
         self.backgroundVoiceBridge.attach(appState: self)
+        #if DEBUG
+        applyDebugLaunchArgumentsIfPresent()
+        #endif
         refreshDiagnostics()
     }
+
+    #if DEBUG
+    private func applyDebugLaunchArgumentsIfPresent() {
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("-cuekey-qa-reset") {
+            let clean = AiConfig()
+            self.config = clean
+            self.sharedStore.saveConfig(clean)
+            self.activePersonaId = PersonaProfile.genericId
+            self.activeScenarioPackId = BuiltInScenarioPacks.idFriends
+            self.sharedStore.saveActivePersonaId(PersonaProfile.genericId)
+            self.sharedStore.saveActiveScenarioPackId(BuiltInScenarioPacks.idFriends)
+        }
+        if let idx = args.firstIndex(of: "-cuekey-qa-tab"), idx + 1 < args.count,
+           let tab = Int(args[idx + 1]), (0...3).contains(tab) {
+            self.selectedTab = tab
+        }
+        if let idx = args.firstIndex(of: "-cuekey-qa-lang"), idx + 1 < args.count {
+            switch args[idx + 1] {
+            case "zhCN": self.config.appLanguage = .zhCN
+            case "zhHK": self.config.appLanguage = .zhHK
+            case "en": self.config.appLanguage = .en
+            default: break
+            }
+            self.sharedStore.saveConfig(self.config)
+        }
+        if let idx = args.firstIndex(of: "-cuekey-qa-theme"), idx + 1 < args.count {
+            switch args[idx + 1] {
+            case "light": self.config.themeMode = .light
+            case "dark": self.config.themeMode = .dark
+            case "system": self.config.themeMode = .system
+            default: break
+            }
+            self.sharedStore.saveConfig(self.config)
+        }
+    }
+    #endif
 
     public var strings: CueKeyStrings.Pack {
         CueKeyStrings.forLanguage(config.appLanguage)

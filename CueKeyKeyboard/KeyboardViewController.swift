@@ -71,6 +71,33 @@ public final class KeyboardViewController: UIInputViewController {
     private var isSecureFieldActive: Bool = false
     private var clipboardHasTextHint: Bool = false
 
+    #if DEBUG
+    var debugHasFullAccessOverride: Bool?
+    var debugNeedsInputModeSwitchKeyOverride: Bool?
+    var debugTextDocumentProxyOverride: UITextDocumentProxy?
+
+    public override var hasFullAccess: Bool {
+        if let overrideVal = debugHasFullAccessOverride {
+            return overrideVal
+        }
+        return super.hasFullAccess
+    }
+
+    public override var needsInputModeSwitchKey: Bool {
+        if let overrideVal = debugNeedsInputModeSwitchKeyOverride {
+            return overrideVal
+        }
+        return super.needsInputModeSwitchKey
+    }
+
+    public override var textDocumentProxy: UITextDocumentProxy {
+        if let overrideProxy = debugTextDocumentProxyOverride {
+            return overrideProxy
+        }
+        return super.textDocumentProxy
+    }
+    #endif
+
     private var isCompactScreen: Bool {
         UIScreen.main.bounds.height <= 700
     }
@@ -443,8 +470,9 @@ public final class KeyboardViewController: UIInputViewController {
         ])
     }
 
-    private func showToast(_ message: String, isError: Bool = true) {
+    private func showToast(_ message: String, isError: Bool = true, animated: Bool = true) {
         toastHideWorkItem?.cancel()
+        toastContainer.layer.removeAllAnimations()
         // 100% opaque high-contrast background + pure white text (never translucent, never red-on-red!)
         toastContainer.backgroundColor = isError
             ? UIColor(red: 0.78, green: 0.16, blue: 0.16, alpha: 1.0)
@@ -456,29 +484,39 @@ public final class KeyboardViewController: UIInputViewController {
         toastContainer.isHidden = false
         view.bringSubviewToFront(toastContainer)
 
-        UIView.animate(withDuration: 0.18) {
-            self.toastContainer.alpha = 1
+        if animated {
+            UIView.animate(withDuration: 0.18) {
+                self.toastContainer.alpha = 1
+            }
+        } else {
+            toastContainer.alpha = 1
         }
 
         let work = DispatchWorkItem { [weak self] in
-            self?.hideToast()
+            self?.hideToast(animated: true)
         }
         toastHideWorkItem = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 3.5, execute: work)
     }
 
     @objc private func handleDismissToast() {
-        hideToast()
+        hideToast(animated: true)
     }
 
-    private func hideToast() {
+    private func hideToast(animated: Bool = true) {
         toastHideWorkItem?.cancel()
         toastHideWorkItem = nil
-        UIView.animate(withDuration: 0.18, animations: {
-            self.toastContainer.alpha = 0
-        }, completion: { _ in
-            self.toastContainer.isHidden = true
-        })
+        toastContainer.layer.removeAllAnimations()
+        if animated && !toastContainer.isHidden && toastContainer.alpha > 0.01 {
+            UIView.animate(withDuration: 0.18, animations: {
+                self.toastContainer.alpha = 0
+            }, completion: { _ in
+                self.toastContainer.isHidden = true
+            })
+        } else {
+            toastContainer.alpha = 0
+            toastContainer.isHidden = true
+        }
     }
 
     private func setupTopBar() {
@@ -670,6 +708,7 @@ public final class KeyboardViewController: UIInputViewController {
 
         modeSegment.setTitle(strings.modeReply, forSegmentAt: 0)
         modeSegment.setTitle(strings.modeAskAi, forSegmentAt: 1)
+        styleSegmentedControl(modeSegment)
 
         let pillText = CueKeyFormatter.formatContextPillTitle(
             packName: activePack.name,
@@ -711,6 +750,21 @@ public final class KeyboardViewController: UIInputViewController {
         return UIImage(systemName: name, withConfiguration: cfg)
     }
 
+    /// Explicit Light & Dark contrast styling for UISegmentedControl so unselected text is
+    /// always crisp and legible in Dark Mode across iOS 17–26+.
+    private func styleSegmentedControl(_ control: UISegmentedControl) {
+        control.backgroundColor = theme.surface
+        control.selectedSegmentTintColor = theme.accent
+        control.setTitleTextAttributes([
+            .foregroundColor: theme.primaryText,
+            .font: UIFont.systemFont(ofSize: 12, weight: .medium)
+        ], for: .normal)
+        control.setTitleTextAttributes([
+            .foregroundColor: UIColor.white,
+            .font: UIFont.systemFont(ofSize: 12, weight: .semibold)
+        ], for: .selected)
+    }
+
     // MARK: - Panel Rendering
 
     private func renderPanel() {
@@ -721,6 +775,7 @@ public final class KeyboardViewController: UIInputViewController {
 
         // Guideline 4.4.1 Strict Password Guard: hide all AI / Clipboard / Voice controls
         if isSecureFieldActive {
+            hideToast(animated: false)
             topBar.isUserInteractionEnabled = false
             topBar.alpha = 0.45
             contentStack.addArrangedSubview(makePasswordProtectionCard())
@@ -755,11 +810,13 @@ public final class KeyboardViewController: UIInputViewController {
         case .idle:
             renderReplyIdle()
         case .loading(let status, let stagedJudge):
+            hideToast(animated: false)
             contentStack.addArrangedSubview(makeLoadingRow(status: status))
             if let stagedJudge {
                 contentStack.addArrangedSubview(makeJudgeCard(stagedJudge))
             }
         case .result(let response):
+            hideToast(animated: false)
             if let notice = response.fallbackUsedNotice, !notice.isEmpty {
                 contentStack.addArrangedSubview(makeBannerCard(
                     symbol: CueKeySymbols.tip,
@@ -963,8 +1020,9 @@ public final class KeyboardViewController: UIInputViewController {
         let label = UILabel()
         label.font = .systemFont(ofSize: 11.5, weight: .medium)
         label.textColor = theme.cautionText
-        label.text = "未开启「允许完全访问」，基础退格/切键盘可用；开启后解锁 AI 研判。"
-        label.numberOfLines = 2
+        label.text = "未开「允许完全访问」，开启后解锁 AI 研判"
+        label.numberOfLines = 1
+        label.lineBreakMode = .byTruncatingTail
 
         let openBtn = makeUniformChipButton(
             symbol: CueKeySymbols.settings,
@@ -973,18 +1031,19 @@ public final class KeyboardViewController: UIInputViewController {
             action: #selector(handleOpenSettings)
         )
         openBtn.setContentHuggingPriority(.required, for: .horizontal)
+        openBtn.setContentCompressionResistancePriority(.required, for: .horizontal)
 
         let row = UIStackView(arrangedSubviews: [icon, label, openBtn])
         row.axis = .horizontal
         row.alignment = .center
-        row.spacing = 8
+        row.spacing = 6
         row.translatesAutoresizingMaskIntoConstraints = false
         card.addSubview(row)
         NSLayoutConstraint.activate([
-            row.topAnchor.constraint(equalTo: card.topAnchor, constant: 8),
-            row.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -8),
+            row.topAnchor.constraint(equalTo: card.topAnchor, constant: 6),
+            row.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -6),
             row.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 10),
-            row.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -10)
+            row.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -8)
         ])
         return card
     }
@@ -995,7 +1054,7 @@ public final class KeyboardViewController: UIInputViewController {
         btn.layer.cornerRadius = CueKeyMetrics.idleTileCornerRadius
         btn.layer.borderWidth = CueKeyMetrics.hairlineBorderWidth
         btn.layer.borderColor = (highlighted ? theme.accent.withAlphaComponent(0.5) : theme.border).cgColor
-        let tileH: CGFloat = isCompactScreen ? 50 : CueKeyMetrics.idleTileHeight
+        let tileH: CGFloat = isCompactScreen ? (hasFullAccess ? 50 : 44) : CueKeyMetrics.idleTileHeight
         btn.heightAnchor.constraint(equalToConstant: tileH).isActive = true
         btn.addTarget(self, action: action, for: .touchUpInside)
 
@@ -1051,7 +1110,7 @@ public final class KeyboardViewController: UIInputViewController {
         container.layer.borderWidth = CueKeyMetrics.hairlineBorderWidth
         container.layer.borderColor = (clipboardHasTextHint ? theme.accent.withAlphaComponent(0.45) : theme.border).cgColor
         container.clipsToBounds = true
-        let tileH: CGFloat = isCompactScreen ? 50 : CueKeyMetrics.idleTileHeight
+        let tileH: CGFloat = isCompactScreen ? (hasFullAccess ? 50 : 44) : CueKeyMetrics.idleTileHeight
         container.heightAnchor.constraint(equalToConstant: tileH).isActive = true
 
         let titleLabel = UILabel()
@@ -1128,13 +1187,14 @@ public final class KeyboardViewController: UIInputViewController {
         panel.layer.cornerRadius = CueKeyMetrics.voicePanelCornerRadius
         panel.layer.borderWidth = CueKeyMetrics.hairlineBorderWidth
         panel.layer.borderColor = (isRecording ? theme.riskHigh : theme.border).cgColor
-        let panelMinH: CGFloat = isCompactScreen ? 60 : CueKeyMetrics.voicePanelMinHeight
-        let voiceBtnH: CGFloat = isCompactScreen ? 46 : 52
+        let panelMinH: CGFloat = isCompactScreen ? (hasFullAccess ? 60 : 54) : CueKeyMetrics.voicePanelMinHeight
+        let voiceBtnH: CGFloat = isCompactScreen ? (hasFullAccess ? 46 : 42) : 52
         panel.heightAnchor.constraint(greaterThanOrEqualToConstant: panelMinH).isActive = true
 
         // Left: compact 32pt Direct / Polish segmented switch
         let modeControl = UISegmentedControl(items: ["直出", "润色"])
         modeControl.selectedSegmentIndex = (selectedVoiceMode == .direct) ? 0 : 1
+        styleSegmentedControl(modeControl)
         modeControl.addTarget(self, action: #selector(handleVoiceModeSegmentChanged(_:)), for: .valueChanged)
         modeControl.heightAnchor.constraint(equalToConstant: CueKeyMetrics.voiceModeSegmentHeight).isActive = true
         modeControl.widthAnchor.constraint(equalToConstant: isCompactScreen ? 88 : 96).isActive = true
@@ -1796,6 +1856,7 @@ public final class KeyboardViewController: UIInputViewController {
 
     @objc private func handleModeChange() {
         lightHaptic.impactOccurred()
+        hideToast(animated: false)
         currentTab = modeSegment.selectedSegmentIndex == 0 ? .reply : .askAi
         isPickerVisible = false
         renderPanel()
@@ -1840,6 +1901,7 @@ public final class KeyboardViewController: UIInputViewController {
 
     @objc private func handleClearPanel() {
         lightHaptic.impactOccurred()
+        hideToast(animated: false)
         activeTask?.cancel()
         panelState = .idle
         expandedRefineIndex = nil
@@ -2392,4 +2454,127 @@ public final class KeyboardViewController: UIInputViewController {
         }
         extensionContext?.open(url, completionHandler: nil)
     }
+
+    #if DEBUG
+    // MARK: - Debug-Only Simulator QA Hooks (Compiled out of Release builds)
+
+    var debugToastContainerView: UIView { toastContainer }
+    var debugToastTextLabel: UILabel { toastLabel }
+    var debugContentStackView: UIStackView { contentStack }
+    var debugContentScrollView: UIScrollView { contentScrollView }
+    var debugBottomBarView: UIStackView { bottomBar }
+    var debugTopBarView: UIView { topBar }
+    var debugNextKeyboardButton: UIButton { nextKeyboardButton }
+    var debugReturnButton: UIButton { returnButton }
+    var debugContextPickerButton: UIButton { contextPickerButton }
+
+    var debugContextPillTitle: String {
+        if let attr = contextPickerButton.configuration?.attributedTitle {
+            return String(attr.characters)
+        }
+        return contextPickerButton.currentTitle ?? ""
+    }
+
+    var debugReturnButtonTitle: String {
+        if let attr = returnButton.configuration?.attributedTitle {
+            return String(attr.characters)
+        }
+        return returnButton.currentTitle ?? ""
+    }
+
+    func debugRefreshAll() {
+        reloadSharedState()
+        refreshSecurityState()
+        updateKeyboardHeightConstraint()
+        applyThemeAndStrings()
+        renderPanel()
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
+    }
+
+    func debugSetIdle(hideToast: Bool = true) {
+        currentTab = .reply
+        UIView.performWithoutAnimation {
+            modeSegment.selectedSegmentIndex = 0
+            modeSegment.layoutIfNeeded()
+        }
+        isPickerVisible = false
+        panelState = .idle
+        if hideToast {
+            self.hideToast(animated: false)
+        }
+        debugRefreshAll()
+    }
+
+    func debugTriggerToast(_ message: String, isError: Bool) {
+        debugSetIdle(hideToast: true)
+        showToast(message, isError: isError, animated: false)
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
+    }
+
+    func debugSetLoading(status: String, stagedJudge: JudgeResult? = nil) {
+        hideToast(animated: false)
+        currentTab = .reply
+        modeSegment.selectedSegmentIndex = 0
+        isPickerVisible = false
+        panelState = .loading(status: status, stagedJudge: stagedJudge)
+        debugRefreshAll()
+    }
+
+    func debugSetResult(_ response: PipelineResponse) {
+        hideToast(animated: false)
+        currentTab = .reply
+        modeSegment.selectedSegmentIndex = 0
+        isPickerVisible = false
+        panelState = .result(response)
+        debugRefreshAll()
+    }
+
+    func debugSetAskAi(turns: [(role: String, text: String)]) {
+        hideToast(animated: false)
+        currentTab = .askAi
+        UIView.performWithoutAnimation {
+            modeSegment.selectedSegmentIndex = 1
+            modeSegment.layoutIfNeeded()
+        }
+        isPickerVisible = false
+        panelState = .idle
+        askAiSession.clear()
+        for t in turns {
+            if t.role == AskAiSession.roleUser {
+                askAiSession.addUserTurn(t.text, sourceTag: "输入框")
+            } else {
+                askAiSession.addAssistantTurn(t.text)
+            }
+        }
+        debugRefreshAll()
+    }
+
+    func debugTapCandidate(at index: Int) {
+        let dummy = UIControl()
+        dummy.tag = index
+        handleInsertCandidate(dummy)
+    }
+
+    func debugTapReturnKey() {
+        handleReturnKeyTap()
+    }
+
+    func debugTapBackspace() {
+        handleBackspace()
+    }
+
+    func debugTapUndo() {
+        handleUndo()
+    }
+
+    func debugTapClearInput() {
+        handleClearInput()
+    }
+
+    func debugTapDeactivateMic() {
+        handleDeactivateBackgroundMic()
+    }
+    #endif
 }

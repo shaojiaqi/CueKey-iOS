@@ -10,11 +10,22 @@ struct ModelsVoiceTabView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                providerPresetSection
-                primaryModelSection
-                jevTrackBSection
-                voiceEngineSection
+            ScrollViewReader { proxy in
+                Form {
+                    providerPresetSection
+                    primaryModelSection
+                    jevTrackBSection
+                    voiceEngineSection
+                }
+                .onAppear {
+                    #if DEBUG
+                    if ProcessInfo.processInfo.arguments.contains("-cuekey-qa-scroll-voice") {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                            proxy.scrollTo("voiceEngineBottomRow", anchor: .bottom)
+                        }
+                    }
+                    #endif
+                }
             }
             .navigationTitle(appState.strings.tabModelsVoice)
             .toolbar {
@@ -162,10 +173,13 @@ struct ModelsVoiceTabView: View {
                     appState.saveSecrets()
                     appState.activeVoiceRelayMode = .direct
                 } label: {
-                    Label("试录直出", systemImage: CueKeySymbols.mic)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                        .frame(maxWidth: .infinity, minHeight: 36, maxHeight: 36)
+                    HStack(spacing: 6) {
+                        Image(systemName: CueKeySymbols.mic)
+                        Text("试录直出")
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 36, maxHeight: 36)
                 }
                 .buttonStyle(.bordered)
                 .frame(maxWidth: .infinity, minHeight: CueKeyMetrics.appButtonHeight, maxHeight: CueKeyMetrics.appButtonHeight)
@@ -175,14 +189,19 @@ struct ModelsVoiceTabView: View {
                     appState.saveSecrets()
                     appState.activeVoiceRelayMode = .polish
                 } label: {
-                    Label("试录润色", systemImage: CueKeySymbols.icebreaker)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                        .frame(maxWidth: .infinity, minHeight: 36, maxHeight: 36)
+                    HStack(spacing: 6) {
+                        Image(systemName: CueKeySymbols.icebreaker)
+                        Text("试录润色")
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                    }
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, minHeight: 36, maxHeight: 36)
                 }
                 .buttonStyle(.borderedProminent)
                 .frame(maxWidth: .infinity, minHeight: CueKeyMetrics.appButtonHeight, maxHeight: CueKeyMetrics.appButtonHeight)
             }
+            .id("voiceEngineBottomRow")
         } header: {
             Text("语音接力与 20ms 本地静音过滤")
         }

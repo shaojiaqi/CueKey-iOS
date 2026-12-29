@@ -1,0 +1,687 @@
+import XCTest
+import UIKit
+import ImageIO
+import UniformTypeIdentifiers
+import AppIntents
+import AVFoundation
+@testable import CueKeyCore
+@testable import CueKeyApp
+
+/// Comprehensive iOS Simulator runtime & visual regression test suite:
+/// 1. Renders and validates ALL 8 `KeyboardViewController` states at real 375pt iPhone SE width
+///    in BOTH Light and Dark appearance, asserting zero text overlap, zero horizontal/vertical clipping,
+///    100% opaque Toast contrast, permanent SE globe key, dynamic Return/Send key, Guideline 4.4.1
+///    password protection, no-full-access degradation, and target-language-only candidate insertion.
+/// 2. Saves rendered PNG screenshots for every state into the QA output directory for visual review.
+/// 3. Exercises real iOS Simulator runtime frameworks: App Group atomic IPC + Darwin Notification,
+///    real `Vision.framework` OCR + `AnalyzeScreenshotIntent` (PNG & HEIC + fileURL fallback),
+///    `BackgroundVoiceBridge` / `VoiceRelayManager` zero-mic-leak lifecycle, 20ms PCM VAD,
+///    and backward-compatible `LocalBackupCodec`.
+@MainActor
+final class CueKeySimulatorTests: XCTestCase {
+
+    private var screenshotOutputDir: URL {
+        let envPath = ProcessInfo.processInfo.environment["CUEKEY_QA_OUTPUT_DIR"]
+            ?? "/tmp/cuekey-sim-qa"
+        let url = URL(fileURLWithPath: envPath, isDirectory: true)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    // MARK: - Mock UITextDocumentProxy
+
+    private final class MockTextDocumentProxy: NSObject, UITextDocumentProxy {
+        var buffer: String = ""
+        var insertedTexts: [String] = []
+        var deleteBackwardCount: Int = 0
+
+        var documentContextBeforeInput: String? { buffer }
+        var documentContextAfterInput: String? { nil }
+        var selectedText: String? { nil }
+        var documentInputMode: UITextInputMode? { nil }
+        var documentIdentifier: UUID = UUID()
+        var hasText: Bool { !buffer.isEmpty }
+
+        var isSecureTextEntry: Bool = false
+        var returnKeyType: UIReturnKeyType = .default
+        var textContentType: UITextContentType? = nil
+        var keyboardType: UIKeyboardType = .default
+        var keyboardAppearance: UIKeyboardAppearance = .default
+        var autocapitalizationType: UITextAutocapitalizationType = .sentences
+        var autocorrectionType: UITextAutocorrectionType = .default
+        var spellCheckingType: UITextSpellCheckingType = .default
+        var smartQuotesType: UITextSmartQuotesType = .default
+        var smartDashesType: UITextSmartDashesType = .default
+        var smartInsertDeleteType: UITextSmartInsertDeleteType = .default
+        var enablesReturnKeyAutomatically: Bool = false
+
+        func adjustTextPosition(byCharacterOffset offset: Int) {}
+        func setMarkedText(_ markedText: String, selectedRange: NSRange) {}
+        func unmarkText() {}
+
+        func insertText(_ text: String) {
+            insertedTexts.append(text)
+            buffer.append(text)
+        }
+
+        func deleteBackward() {
+            deleteBackwardCount += 1
+            if !buffer.isEmpty {
+                buffer.removeLast()
+            }
+        }
+    }
+
+    // MARK: - Window Hosting & Snapshot Helper
+
+    private func makeHostedKeyboard(
+        width: CGFloat = 375,
+        screenHeight: CGFloat = 667,
+        style: UIUserInterfaceStyle = .light,
+        hasFullAccess: Bool = true,
+        needsSwitchKey: Bool = true,
+        proxy: MockTextDocumentProxy = MockTextDocumentProxy()
+    ) -> (UIWindow, KeyboardViewController, MockTextDocumentProxy) {
+        let store = CueKeySharedStore()
+        var cfg = AiConfig()
+        cfg.appLanguage = .zhCN
+        cfg.themeMode = (style == .dark) ? .dark : .light
+        cfg.keyboardHeightPercent = AiConfig.defaultKeyboardHeightPercent
+        cfg.enableBackgroundVoiceKeepAlive = false
+        store.saveConfig(cfg)
+        store.saveActivePersonaId(PersonaProfile.genericId)
+        store.saveActiveScenarioPackId(BuiltInScenarioPacks.idFriends)
+
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: width, height: screenHeight))
+        window.overrideUserInterfaceStyle = style
+        window.backgroundColor = (style == .dark) ? .black : .systemGroupedBackground
+
+        let hostVC = UIViewController()
+        hostVC.view.backgroundColor = (style == .dark) ? .black : .systemGroupedBackground
+        window.rootViewController = hostVC
+
+        let kb = KeyboardViewController()
+        kb.debugHasFullAccessOverride = hasFullAccess
+        kb.debugNeedsInputModeSwitchKeyOverride = needsSwitchKey
+        kb.debugTextDocumentProxyOverride = proxy
+
+        hostVC.addChild(kb)
+        kb.view.translatesAutoresizingMaskIntoConstraints = false
+        hostVC.view.addSubview(kb.view)
+        NSLayoutConstraint.activate([
+            kb.view.leadingAnchor.constraint(equalTo: hostVC.view.leadingAnchor),
+            kb.view.widthAnchor.constraint(equalToConstant: width),
+            kb.view.bottomAnchor.constraint(equalTo: hostVC.view.bottomAnchor)
+        ])
+        kb.didMove(toParent: hostVC)
+
+        window.makeKeyAndVisible()
+        window.layoutIfNeeded()
+        kb.debugRefreshAll()
+        window.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        window.layoutIfNeeded()
+
+        return (window, kb, proxy)
+    }
+
+    @discardableResult
+    private func captureKeyboardPNG(_ kb: KeyboardViewController, name: String) -> URL {
+        kb.view.setNeedsLayout()
+        kb.view.layoutIfNeeded()
+        let bounds = kb.view.bounds
+        XCTAssertGreaterThan(bounds.width, 300, "\(name): keyboard width must be > 300pt")
+        XCTAssertGreaterThanOrEqual(bounds.height, 290, "\(name): keyboard height must be >= 290pt")
+
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2.0
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(bounds: bounds, format: format)
+        let image = renderer.image { _ in
+            kb.view.drawHierarchy(in: bounds, afterScreenUpdates: true)
+        }
+        let fileURL = screenshotOutputDir.appendingPathComponent("\(name).png")
+        if let png = image.pngData() {
+            try? png.write(to: fileURL)
+            let attachment = XCTAttachment(image: image)
+            attachment.name = name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+        return fileURL
+    }
+
+    private func visibleFrame(of view: UIView, in container: UIView) -> CGRect {
+        var rect = view.convert(view.bounds, to: container)
+        var ancestor = view.superview
+        while let current = ancestor, current !== container {
+            if current.clipsToBounds {
+                let clipRect = current.convert(current.bounds, to: container)
+                rect = rect.intersection(clipRect)
+            }
+            ancestor = current.superview
+        }
+        return rect
+    }
+
+    private func assertNoLabelOverlap(in container: UIView, context: String) {
+        var labels: [UILabel] = []
+        func collect(_ v: UIView) {
+            guard !v.isHidden && v.alpha > 0.01 else { return }
+            if let lbl = v as? UILabel, let txt = lbl.text, !txt.isEmpty {
+                labels.append(lbl)
+            }
+            for sub in v.subviews {
+                collect(sub)
+            }
+        }
+        collect(container)
+
+        for i in 0..<labels.count {
+            let f1 = visibleFrame(of: labels[i], in: container)
+            guard !f1.isNull && f1.width > 1 && f1.height > 1 else { continue }
+            for j in (i + 1)..<labels.count {
+                let f2 = visibleFrame(of: labels[j], in: container)
+                guard !f2.isNull && f2.width > 1 && f2.height > 1 else { continue }
+                let inter = f1.intersection(f2)
+                if !inter.isNull && inter.width > 2 && inter.height > 2 {
+                    XCTFail("\(context): UILabel overlap detected between '\(labels[i].text ?? "")' (\(f1)) and '\(labels[j].text ?? "")' (\(f2)), intersection=\(inter)")
+                }
+            }
+        }
+    }
+
+    private func makeSampleResultResponse() -> PipelineResponse {
+        let judge = JudgeResult(
+            intent: "认真分享",
+            confidence: 0.92,
+            subtext: "对方在分享看展想法，带一点轻松试探你有没有兴趣同行",
+            risk: 2,
+            riskReason: "别过度追问行程，顺着聊氛围即可",
+            pacing: "顺势升温",
+            recommendedTones: ["自然接话", "温和推进"],
+            track: JudgeTrack.trackALLM.label,
+            fromCache: false,
+            riskLabel: "分寸风险",
+            cautionBanner: nil,
+            optionalNoReplyHint: nil,
+            extractedFacts: [],
+            detectedOtherLanguage: "EN",
+            originalGistInUiLang: "对方说周四晚上想顺路喝杯咖啡"
+        )
+        let candidates = [
+            ReplyCandidate(
+                text: "Sounds great, Thursday evening works well for me, any spot in mind?",
+                fitScore: 95,
+                angle: "自然口语，分句清楚且给对方留选择空间",
+                segments: ["Sounds great, Thursday evening works well for me", "Any spot in mind?"],
+                backTranslation: "听起来不错，我周四晚上有空，你有想去的店吗？"
+            ),
+            ReplyCandidate(
+                text: "周四晚上正好有空，顺路喝一杯挺舒服的，你偏好手冲还是拿铁？",
+                fitScore: 92,
+                angle: "松弛自然，顺手抛出低压力二选一",
+                segments: [],
+                backTranslation: ""
+            ),
+            ReplyCandidate(
+                text: "可以呀，我下班过去大概七点，看你那边方便几点",
+                fitScore: 89,
+                angle: "稳妥接话，交代节奏不显得急促",
+                segments: [],
+                backTranslation: ""
+            )
+        ]
+        return PipelineResponse(
+            mode: .screenshotReply,
+            contextSummary: "对方：Hey, wanna grab coffee Thursday evening?",
+            judge: judge,
+            activeTone: "自然接话",
+            candidates: candidates,
+            scenarioPackId: BuiltInScenarioPacks.idFriends
+        )
+    }
+
+    // MARK: - 1. Keyboard 8-State Visual & Interaction Regression (375pt iPhone SE, Light & Dark)
+
+    func testKeyboardAll8StatesLightAndDarkAt375pt() {
+        for style in [UIUserInterfaceStyle.light, UIUserInterfaceStyle.dark] {
+            let suffix = (style == .dark) ? "dark" : "light"
+            let proxy = MockTextDocumentProxy()
+            proxy.returnKeyType = .send
+            let (_, kb, _) = makeHostedKeyboard(
+                width: 375,
+                screenHeight: 667,
+                style: style,
+                hasFullAccess: true,
+                needsSwitchKey: true,
+                proxy: proxy
+            )
+
+            // --- State 1: Idle ---
+            kb.debugSetIdle()
+            let pill = kb.debugContextPillTitle
+            XCTAssertEqual(pill, "日常朋友 · 通用", "Context pill must NEVER duplicate 通用 (got '\(pill)')")
+            XCTAssertFalse(pill.contains("通用 · 通用"), "Context pill duplicated 通用: \(pill)")
+            XCTAssertFalse(kb.debugNextKeyboardButton.isHidden, "iPhone SE must ALWAYS show globe switch button in Idle")
+            XCTAssertEqual(kb.debugReturnButtonTitle, "发送", ".send returnKeyType must show 发送")
+            assertNoLabelOverlap(in: kb.view, context: "Idle-\(suffix)")
+
+            // Verify 2x2 grid & Voice panel are NOT clipped off the bottom of the scroll area
+            let scrollBottom = kb.debugContentScrollView.frame.maxY
+            let bottomBarTop = kb.debugBottomBarView.frame.minY
+            XCTAssertLessThanOrEqual(scrollBottom, bottomBarTop + 1, "Content scroll view must not overlap bottom bar")
+            let idleContentHeight = kb.debugContentStackView.frame.height
+            XCTAssertLessThanOrEqual(idleContentHeight, kb.debugContentScrollView.frame.height + 2,
+                                     "Idle 2x2 grid + Voice panel (\(idleContentHeight)pt) must fit without clipping in SE scroll area (\(kb.debugContentScrollView.frame.height)pt)")
+            captureKeyboardPNG(kb, name: "keyboard_01_idle_\(suffix)")
+
+            // --- State 2: Floating Toast (Error Red-on-White & Success Dark-on-White) ---
+            let contentFrameBeforeToast = kb.debugContentStackView.frame
+            kb.debugTriggerToast("暂未读取到截图或直播屏缓存，请先轻点背面截屏或点击右侧剪贴板。", isError: true)
+            XCTAssertFalse(kb.debugToastContainerView.isHidden)
+            XCTAssertEqual(kb.debugToastContainerView.alpha, 1.0, accuracy: 0.01)
+            let errorBgAlpha = kb.debugToastContainerView.backgroundColor?.cgColor.alpha ?? 0
+            XCTAssertEqual(errorBgAlpha, 1.0, accuracy: 0.01, "Error toast background MUST be 100% opaque")
+            XCTAssertEqual(kb.debugToastTextLabel.textColor, UIColor.white, "Error toast text MUST be pure white")
+            XCTAssertEqual(kb.debugContentStackView.frame, contentFrameBeforeToast,
+                           "Floating Toast MUST NOT push down 2x2 grid or Voice panel!")
+            captureKeyboardPNG(kb, name: "keyboard_02_toast_error_\(suffix)")
+
+            kb.debugTriggerToast("已立即释放麦克风，顶部橙色条将自动消失", isError: false)
+            let okBgAlpha = kb.debugToastContainerView.backgroundColor?.cgColor.alpha ?? 0
+            XCTAssertEqual(okBgAlpha, 1.0, accuracy: 0.01, "Success toast background MUST be 100% opaque")
+            XCTAssertEqual(kb.debugToastTextLabel.textColor, UIColor.white, "Success toast text MUST be pure white")
+            captureKeyboardPNG(kb, name: "keyboard_02b_toast_notice_\(suffix)")
+
+            // --- State 3: Loading ---
+            let sample = makeSampleResultResponse()
+            kb.debugSetLoading(status: "正在生成自然回复候选…", stagedJudge: sample.judge)
+            assertNoLabelOverlap(in: kb.view, context: "Loading-\(suffix)")
+            captureKeyboardPNG(kb, name: "keyboard_03_loading_\(suffix)")
+
+            // --- State 4: Result (Judge + Tone Switcher + Multi-line Candidate + BackTranslation + Refine) ---
+            kb.debugSetResult(sample)
+            XCTAssertFalse(kb.debugNextKeyboardButton.isHidden,
+                           "iPhone SE MUST keep globe switch button visible in Result state!")
+            assertNoLabelOverlap(in: kb.debugContentStackView, context: "Result-\(suffix)")
+            captureKeyboardPNG(kb, name: "keyboard_04_result_\(suffix)")
+
+            // Tap Candidate 0 -> MUST insert ONLY English text, NEVER Chinese backTranslation!
+            kb.debugTapCandidate(at: 0)
+            XCTAssertEqual(proxy.insertedTexts.last, sample.candidates[0].text)
+            XCTAssertFalse(proxy.buffer.contains("听起来不错"), "backTranslation MUST NEVER be inserted!")
+
+            // Verify Undo, Backspace, Return, Clear
+            kb.debugTapUndo()
+            XCTAssertEqual(proxy.buffer, "", "Undo must remove the entire inserted candidate")
+            kb.debugTapCandidate(at: 1)
+            XCTAssertEqual(proxy.buffer, sample.candidates[1].text)
+            kb.debugTapBackspace()
+            XCTAssertEqual(proxy.buffer.count, sample.candidates[1].text.count - 1)
+            kb.debugTapReturnKey()
+            XCTAssertTrue(proxy.buffer.hasSuffix("\n"), "Return/Send key must insert newline")
+            kb.debugTapClearInput()
+            XCTAssertEqual(proxy.buffer, "", "Clear input must erase all text before cursor")
+
+            // --- State 5: Ask AI ---
+            kb.debugSetAskAi(turns: [
+                (AskAiSession.roleUser, "对方说周四晚上想喝咖啡，怎么回显得自然不刻意？"),
+                (AskAiSession.roleAssistant, "直接给个轻松时间点加低压力二选一就行，比如「周四晚上正好有空，你偏手冲还是拿铁？」")
+            ])
+            assertNoLabelOverlap(in: kb.debugContentStackView, context: "AskAI-\(suffix)")
+            captureKeyboardPNG(kb, name: "keyboard_05_ask_ai_\(suffix)")
+
+            // --- State 6: Password Protection (isSecureTextEntry == true, Guideline 4.4.1) ---
+            proxy.isSecureTextEntry = true
+            kb.textDidChange(nil)
+            kb.debugRefreshAll()
+            XCTAssertFalse(kb.debugTopBarView.isUserInteractionEnabled, "Top bar must be disabled in password field")
+            assertNoLabelOverlap(in: kb.view, context: "Password-\(suffix)")
+            captureKeyboardPNG(kb, name: "keyboard_06_password_guard_\(suffix)")
+            proxy.isSecureTextEntry = false
+            kb.textDidChange(nil)
+
+            // --- State 7: No Full Access (hasFullAccess == false) ---
+            kb.debugHasFullAccessOverride = false
+            kb.debugSetIdle()
+            XCTAssertFalse(kb.debugNextKeyboardButton.isHidden, "Globe must stay visible when Full Access is off")
+            assertNoLabelOverlap(in: kb.view, context: "NoFullAccess-\(suffix)")
+            captureKeyboardPNG(kb, name: "keyboard_07_no_full_access_\(suffix)")
+            kb.debugHasFullAccessOverride = true
+
+            // --- State 8: Multiple returnKeyType Values ---
+            kb.debugSetIdle()
+            let expectedReturnMap: [(UIReturnKeyType, String)] = [
+                (.send, "发送"),
+                (.search, "搜索"),
+                (.go, "前往"),
+                (.default, "换行")
+            ]
+            for (keyType, expectedTitle) in expectedReturnMap {
+                proxy.returnKeyType = keyType
+                kb.textDidChange(nil)
+                kb.debugRefreshAll()
+                XCTAssertEqual(kb.debugReturnButtonTitle, expectedTitle,
+                               "returnKeyType \(keyType.rawValue) should display \(expectedTitle)")
+            }
+            captureKeyboardPNG(kb, name: "keyboard_08_return_default_\(suffix)")
+        }
+    }
+
+    func testKeyboardFullScreenDeviceHidesGlobeKey() {
+        let proxy = MockTextDocumentProxy()
+        let (_, kb, _) = makeHostedKeyboard(
+            width: 402,
+            screenHeight: 874,
+            style: .light,
+            hasFullAccess: true,
+            needsSwitchKey: false,
+            proxy: proxy
+        )
+        kb.debugSetIdle()
+        XCTAssertTrue(kb.debugNextKeyboardButton.isHidden, "Dynamic Island / Face ID devices must hide in-keyboard globe key")
+        captureKeyboardPNG(kb, name: "keyboard_09_fullscreen_402pt_light")
+    }
+
+    // MARK: - 2. Real iOS Simulator Runtime: App Group Atomic IPC + Darwin Notification
+
+    func testSimulatorAppGroupAtomicIPCAndDarwinNotifications() {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CueKeySimIPC-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let suite = "chat.jiaqi.cuekey.sim.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let store = CueKeySharedStore(userDefaults: defaults, keychainFallback: nil, ipcDirectory: tempDir)
+
+        // Concurrent atomic writes/reads
+        let group = DispatchGroup()
+        let q = DispatchQueue.global(qos: .userInitiated)
+        for i in 0..<50 {
+            group.enter()
+            q.async {
+                let cache = SharedScreenshotCache(transcript: "[对方] 并发消息 \(i)", detectedContactName: "林晚", totalCharCount: 8)
+                store.saveScreenshotCache(cache, notify: false)
+                _ = store.loadScreenshotCache()
+                group.leave()
+            }
+        }
+        XCTAssertEqual(group.wait(timeout: .now() + 5.0), .success)
+        XCTAssertNotNil(store.loadScreenshotCache())
+
+        // Darwin notification end-to-end delivery on iOS Simulator
+        for event in [CueKeyDarwinEvent.screenshotUpdated, .liveSnapshotUpdated, .voiceStateChanged, .voiceRequestShutdown] {
+            let exp = expectation(description: "Darwin \(event.rawValue)")
+            let token = CueKeyDarwinNotifier.shared.observe(event) { exp.fulfill() }
+            CueKeyDarwinNotifier.shared.post(event)
+            wait(for: [exp], timeout: 2.0)
+            token.invalidate()
+        }
+    }
+
+    // MARK: - 3. Real iOS Simulator Vision OCR + AnalyzeScreenshotIntent (PNG & HEIC + Single-Side Chat)
+
+    private func renderSyntheticChatScreenshot(formatUTI: CFString) -> Data {
+        let size = CGSize(width: 750, height: 1334)
+        let renderer = UIGraphicsImageRenderer(size: size)
+        let image = renderer.image { ctx in
+            UIColor(white: 0.94, alpha: 1.0).setFill()
+            ctx.fill(CGRect(origin: .zero, size: size))
+
+            // Top bar centered contact name
+            let titleAttrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.boldSystemFont(ofSize: 34),
+                .foregroundColor: UIColor.black
+            ]
+            "林晚".draw(at: CGPoint(x: 340, y: 80), withAttributes: titleAttrs)
+
+            // Left OTHER white chat bubble 1
+            UIColor.white.setFill()
+            UIBezierPath(roundedRect: CGRect(x: 90, y: 260, width: 460, height: 96), cornerRadius: 18).fill()
+            let msgAttrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 32, weight: .medium),
+                .foregroundColor: UIColor.black
+            ]
+            "周四晚上想去看展".draw(at: CGPoint(x: 118, y: 288), withAttributes: msgAttrs)
+
+            // Left OTHER white chat bubble 2 (single-side text; right side could be an image with no text)
+            UIColor.white.setFill()
+            UIBezierPath(roundedRect: CGRect(x: 90, y: 390, width: 490, height: 96), cornerRadius: 18).fill()
+            "你那边方便一起去吗".draw(at: CGPoint(x: 118, y: 418), withAttributes: msgAttrs)
+
+            // Bottom input bar hint
+            UIColor.white.setFill()
+            UIBezierPath(roundedRect: CGRect(x: 120, y: 1210, width: 500, height: 76), cornerRadius: 14).fill()
+            "按住 说话".draw(at: CGPoint(x: 295, y: 1228), withAttributes: [
+                .font: UIFont.systemFont(ofSize: 28),
+                .foregroundColor: UIColor.darkGray
+            ])
+        }
+
+        let mutableData = NSMutableData()
+        if let cgImage = image.cgImage,
+           let dest = CGImageDestinationCreateWithData(mutableData, formatUTI, 1, nil) {
+            CGImageDestinationAddImage(dest, cgImage, nil)
+            if CGImageDestinationFinalize(dest), mutableData.length > 0 {
+                return mutableData as Data
+            }
+        }
+        return image.pngData() ?? Data()
+    }
+
+    func testSimulatorVisionOcrAndAnalyzeScreenshotIntentPngAndHeic() async throws {
+        // 1. Test real Vision.framework OCR on synthesized PNG + single-side live chat gate
+        let pngData = renderSyntheticChatScreenshot(formatUTI: UTType.png.identifier as CFString)
+        XCTAssertFalse(pngData.isEmpty)
+
+        let ocrLines = try VisionChatOcrEngine.recognizeLines(imageData: pngData)
+        XCTAssertGreaterThanOrEqual(ocrLines.count, 2, "iOS Simulator Vision OCR must recognize chat lines")
+        let parsed = ChatScreenshotLayoutParser.parse(ocrLines)
+        XCTAssertTrue(parsed.hasLiveChatContent, "Single-sided chat screenshot MUST pass relaxed hasLiveChatContent gate")
+        XCTAssertFalse(parsed.formattedTranscript.isEmpty)
+
+        // 2. Test AnalyzeScreenshotIntent with IntentFile(data:) (PNG)
+        let store = CueKeySharedStore()
+        store.clearScreenshotCache()
+        var intentPng = AnalyzeScreenshotIntent()
+        intentPng.screenshot = IntentFile(data: pngData, filename: "chat.png", type: .png)
+        _ = try await intentPng.perform()
+        let savedFromPng = store.loadScreenshotCache()
+        XCTAssertNotNil(savedFromPng, "AnalyzeScreenshotIntent must write SharedScreenshotCache from PNG IntentFile")
+        XCTAssertGreaterThan(savedFromPng?.totalCharCount ?? 0, 4)
+
+        // 3. Test AnalyzeScreenshotIntent with fileURL fallback (HEIC / PNG file on disk)
+        let heicData = renderSyntheticChatScreenshot(formatUTI: UTType.heic.identifier as CFString)
+        let fileURL = FileManager.default.temporaryDirectory.appendingPathComponent("cuekey-sim-shot-\(UUID().uuidString).heic")
+        try heicData.write(to: fileURL)
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+
+        store.clearScreenshotCache()
+        var intentFileURL = AnalyzeScreenshotIntent()
+        intentFileURL.screenshot = IntentFile(fileURL: fileURL)
+        _ = try await intentFileURL.perform()
+        let savedFromURL = store.loadScreenshotCache()
+        XCTAssertNotNil(savedFromURL, "AnalyzeScreenshotIntent must decode IntentFile(fileURL:) fallback")
+        XCTAssertGreaterThan(savedFromURL?.totalCharCount ?? 0, 4)
+    }
+
+    // MARK: - 4. Real iOS Simulator BackgroundVoiceBridge, VoiceRelayManager & 20ms VAD
+
+    func testSimulatorVoiceZeroKeepAliveDefaultImmediateReleaseAndVad() {
+        let store = CueKeySharedStore()
+        let cfg = AiConfig()
+        XCTAssertFalse(cfg.enableBackgroundVoiceKeepAlive, "enableBackgroundVoiceKeepAlive MUST default to false")
+        store.saveConfig(cfg)
+
+        // Initializing BackgroundVoiceBridge & VoiceRelayManager must NOT activate keep-alive or leak mic
+        let bridge = BackgroundVoiceBridge(sharedStore: store)
+        XCTAssertFalse(bridge.isChannelActive)
+        XCTAssertEqual(bridge.activeSessionStatus, .idle)
+
+        // Attempting activateChannel while enableBackgroundVoiceKeepAlive == false must stay inactive!
+        bridge.activateChannel(preferredMode: .polish)
+        XCTAssertFalse(bridge.isChannelActive, "activateChannel must refuse to stay active when keep-alive is disabled")
+
+        // Deactivate & VoiceRelayManager cancel must be safe, idempotent, and leave session inactive
+        bridge.deactivateChannel(reason: "QA 释放校验")
+        XCTAssertFalse(bridge.isChannelActive)
+        XCTAssertEqual(bridge.idleRemainingSeconds, 0)
+
+        let relay = VoiceRelayManager()
+        XCTAssertEqual(relay.stage, .idle)
+        relay.cancel()
+        XCTAssertEqual(relay.stage, .idle)
+
+        // Verify 20ms PCM VAD silence gate on iOS runtime
+        let silencePcm = Data(count: 16_000)
+        XCTAssertFalse(VoiceActivityDetector.analyzePcmSpeechEnergy(pcmBytes: silencePcm).hasEffectiveSpeech)
+
+        // Verify absolute 30s deadline never extended by heartbeat + keyboard hide 10s shutdown
+        let t0 = Date(timeIntervalSince1970: 1_767_200_000)
+        var machine = BackgroundVoiceLifecycleMachine()
+        machine.activate(now: t0, keepAliveEnabled: true, idleTimeoutSeconds: 30)
+        let deadline = machine.idleDeadline
+        XCTAssertEqual(machine.evaluateTick(now: t0.addingTimeInterval(20)), .keepAlive(remainingSeconds: 10))
+        XCTAssertEqual(machine.idleDeadline, deadline)
+        if case .shutdown = machine.evaluateTick(now: t0.addingTimeInterval(30)) {
+            // Expected
+        } else {
+            XCTFail("30s absolute deadline must trigger .shutdown")
+        }
+
+        // Verify legacy backup JSON without enableBackgroundVoiceKeepAlive decodes cleanly as false
+        let legacyJson = #"{"schemaVersion":1,"apiKeysExcluded":true,"config":{"baseUrl":"https://api.siliconflow.cn/v1","appLanguage":"ZH_CN"},"selfProfile":{},"personas":[{"id":"p1","name":"朋友","relationshipStage":"熟人","preferencesAndTaboos":"","myPositioning":"自然"}],"activePersonaId":"__generic__","scenarioPacks":[{"id":"friends","name":"日常朋友"}],"activeScenarioPackId":"friends"}"#
+        let parsedBackup = try? LocalBackupCodec.parseFromJson(legacyJson).get()
+        XCTAssertNotNil(parsedBackup)
+        XCTAssertEqual(parsedBackup?.config.enableBackgroundVoiceKeepAlive, false)
+    }
+
+    // MARK: - 5. Live SiliconFlow End-to-End Integration (Only runs if local key file exists)
+
+    private func loadLocalSimulatorSiliconFlowKey() -> String? {
+        if let envKey = ProcessInfo.processInfo.environment["CUEKEY_SIM_SILICONFLOW_KEY"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !envKey.isEmpty {
+            return envKey
+        }
+        let path: String
+        if let envPath = ProcessInfo.processInfo.environment["CUEKEY_SIM_SILICONFLOW_KEY_FILE"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !envPath.isEmpty {
+            path = envPath
+        } else if let hostHome = ProcessInfo.processInfo.environment["SIMULATOR_HOST_HOME"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !hostHome.isEmpty {
+            path = URL(fileURLWithPath: hostHome).appendingPathComponent(".config/cuekey-sim/siliconflow.key").path
+        } else {
+            path = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".config/cuekey-sim/siliconflow.key").path
+        }
+        guard let raw = try? String(contentsOfFile: path, encoding: .utf8) else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    func testSimulatorLiveSiliconFlowEndToEndPipeline() async throws {
+        guard let apiKey = loadLocalSimulatorSiliconFlowKey() else {
+            throw XCTSkip("Local simulator SiliconFlow key not present; skipping live API E2E test.")
+        }
+
+        let client = AiApiClient()
+        let pipeline = JudgeDraftPipeline(gateway: client)
+        var config = AiConfig()
+        config.baseUrl = AiConfig.defaultSiliconFlowBaseUrl
+        // Use fast Qwen3-30B-A3B-Instruct-2507 (with DeepSeek fallback) for reliable low-latency Simulator E2E
+        config.textModel = AiConfig.defaultFallbackTextModel
+        config.fallbackTextModel = AiConfig.defaultTextModel
+        config.disableThinking = true
+        config.appLanguage = .zhCN
+        config.replyLanguage = .auto
+
+        // 1. Live Connectivity Check
+        let conn = await client.testConnection(config: config, apiKey: apiKey)
+        XCTAssertTrue(conn.success, "Live SiliconFlow connectivity check failed: \(conn.message)")
+
+        // 2. Real Screenshot PNG -> Vision OCR -> Live SiliconFlow Judge + Draft -> Real 375pt Keyboard Render
+        let pngData = renderSyntheticChatScreenshot(formatUTI: UTType.png.identifier as CFString)
+        let ocrLines = try VisionChatOcrEngine.recognizeLines(imageData: pngData)
+        let parsed = ChatScreenshotLayoutParser.parse(ocrLines)
+        XCTAssertFalse(parsed.formattedTranscript.isEmpty)
+
+        var judgeCallbackFired = false
+        let liveResponse = try await pipeline.execute(
+            mode: .screenshotReply,
+            contextText: parsed.formattedTranscript,
+            persona: .generic,
+            tones: BuiltInScenarioPacks.friends.tones,
+            config: config,
+            apiKey: apiKey,
+            selfProfile: SelfProfile(facts: "在上海工作，平时喜欢咖啡和看展", styleAndTaboos: "简短自然口语", strictNoFabrication: true),
+            scenarioPack: BuiltInScenarioPacks.friends,
+            onJudgeReady: { _ in judgeCallbackFired = true }
+        )
+        XCTAssertTrue(judgeCallbackFired)
+        XCTAssertFalse(liveResponse.judge.intent.isEmpty)
+        XCTAssertGreaterThanOrEqual(liveResponse.candidates.count, 1)
+        for cand in liveResponse.candidates {
+            XCTAssertFalse(cand.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            // De-AI check: informal friends scenario strips trailing Chinese full stop '。'
+            XCTAssertFalse(cand.text.hasSuffix("。"), "Friends candidate should not end with stiff Chinese period: \(cand.text)")
+        }
+
+        // Render REAL live SiliconFlow response inside 375pt KeyboardViewController and verify zero overlap!
+        let proxy = MockTextDocumentProxy()
+        proxy.returnKeyType = .send
+        let (_, kb, _) = makeHostedKeyboard(width: 375, screenHeight: 667, style: .light, hasFullAccess: true, needsSwitchKey: true, proxy: proxy)
+        kb.debugSetResult(liveResponse)
+        assertNoLabelOverlap(in: kb.debugContentStackView, context: "LiveSiliconFlowResult")
+        captureKeyboardPNG(kb, name: "keyboard_10_live_siliconflow_result_light")
+
+        kb.debugTapCandidate(at: 0)
+        XCTAssertEqual(proxy.buffer, liveResponse.candidates[0].text)
+
+        // 3. Live SiliconFlow Cloud ASR (if synthesized speech WAV exists) + First-Person Voice Polish
+        let speechWavURL = screenshotOutputDir.appendingPathComponent("test_speech.wav")
+        var spokenTextForPolish = "跟他说我明天下午三点以后都有空，看他方便几点喝杯咖啡"
+        if let speechWav = try? Data(contentsOf: speechWavURL), speechWav.count > WavEncoder.headerSizeBytes {
+            let pcmOnly = WavEncoder.extractPcm16FromWav(speechWav)
+            let vad = VoiceActivityDetector.analyzePcmSpeechEnergy(pcmBytes: pcmOnly)
+            XCTAssertTrue(vad.hasEffectiveSpeech, "Synthesized speech sample must pass 20ms PCM VAD")
+            let asrResult = await client.transcribeAudio(wavBytes: speechWav, config: config, apiKey: apiKey)
+            let transcript = try asrResult.get()
+            XCTAssertFalse(transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "Live SiliconFlow ASR returned empty transcript")
+            spokenTextForPolish = transcript
+        }
+
+        let polishResp = try await pipeline.executeVoicePolish(
+            spokenNativeThought: spokenTextForPolish,
+            chatContext: parsed.formattedTranscript,
+            existingJudge: liveResponse.judge,
+            persona: .generic,
+            tones: BuiltInScenarioPacks.friends.tones,
+            activeToneName: nil,
+            config: config,
+            apiKey: apiKey,
+            selfProfile: SelfProfile(),
+            scenarioPack: BuiltInScenarioPacks.friends
+        )
+        XCTAssertGreaterThanOrEqual(polishResp.candidates.count, 1)
+        XCTAssertFalse(polishResp.candidates[0].text.isEmpty)
+
+        // 4. Live SiliconFlow Ask AI Multi-turn
+        let askSession = AskAiSession()
+        askSession.addUserTurn("帮我想一句简短自然的看展约人开场白，不超过20字", sourceTag: "输入框")
+        let messages = askSession.buildRequestMessages(selfProfile: SelfProfile(), replyLanguage: .zh)
+        let answer = try await client.chatCompletionMessages(
+            config: config,
+            apiKey: apiKey,
+            messages: messages,
+            temperature: 0.4,
+            maxTokens: 200
+        )
+        XCTAssertFalse(answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        askSession.addAssistantTurn(answer)
+        kb.debugSetAskAi(turns: askSession.history().map { ($0.role, $0.content) })
+        assertNoLabelOverlap(in: kb.debugContentStackView, context: "LiveSiliconFlowAskAI")
+        captureKeyboardPNG(kb, name: "keyboard_11_live_siliconflow_ask_ai_light")
+    }
+}

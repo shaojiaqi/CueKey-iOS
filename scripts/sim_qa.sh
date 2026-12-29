@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+# CueKey-iOS Repeatable iOS Simulator QA & Visual Regression Gate
+# Runs:
+#   1. macOS SwiftPM `swift test` (CueKeyCore)
+#   2. Boots iPhone SE (3rd generation) (375x667) Simulator
+#   3. Runs `xcodebuild test` (CueKeyCoreTests + CueKeySimulatorTests):
+#      - All 8 KeyboardViewController states in Light & Dark at 375pt width + PNG snapshots
+#      - Real iOS App Group atomic IPC + Darwin Notification tests
+#      - Real iOS Vision OCR + AnalyzeScreenshotIntent (PNG & HEIC + fileURL)
+#      - Real iOS BackgroundVoiceBridge / VoiceRelayManager zero-keep-alive & 20ms VAD tests
+#   4. Launches CueKeyApp in Simulator across all 4 Tabs (Light + Dark + zh-HK + en)
+#      and captures real `xcrun simctl io screenshot` PNGs
+#   5. Registers CueKeyKeyboard in Simulator AppleKeyboards & verifies system keyboard presence
+#   6. Runs zero-secret audit & AppIntents trademark word audit
+
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+OUT_DIR="${CUEKEY_QA_OUTPUT_DIR:-/tmp/cuekey-sim-qa}"
+BUNDLE_ID="chat.jiaqi.cuekey"
+KB_BUNDLE_ID="chat.jiaqi.cuekey.keyboard"
+SIM_NAME="CueKey-iPhone-SE-3"
+
+mkdir -p "$OUT_DIR"
+rm -f "$OUT_DIR"/*.png
+
+echo "=== [1/6] Running SwiftPM Core Unit Tests ==="
+(cd "$REPO_ROOT" && swift test)
+
+echo "=== [2/6] Finding / Booting iPhone SE (3rd generation) Simulator ==="
+RUNTIME_ID="$(xcrun simctl list runtimes | grep -E "iOS [0-9]" | tail -n 1 | grep -oE 'com\.apple\.CoreSimulator\.SimRuntime\.iOS-[0-9-]+')"
+if [ -z "$RUNTIME_ID" ]; then
+  echo "ERROR: No iOS Simulator Runtime installed."
+  exit 1
+fi
+
+SE_UDID="$(xcrun simctl list devices available | grep "$SIM_NAME" | head -n 1 | grep -oE '[A-F0-9-]{36}' || true)"
+if [ -z "$SE_UDID" ]; then
+  SE_UDID="$(xcrun simctl create "$SIM_NAME" "com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation" "$RUNTIME_ID")"
+fi
+echo "Using Simulator: $SIM_NAME ($SE_UDID) on $RUNTIME_ID"
+xcrun simctl boot "$SE_UDID" 2>/dev/null || true
+xcrun simctl bootstatus "$SE_UDID" -b
+
+echo "=== [3/6] Running iOS Simulator XCTest Suite (CueKeyCoreTests + CueKeySimulatorTests) ==="
+export CUEKEY_QA_OUTPUT_DIR="$OUT_DIR"
+export TEST_RUNNER_CUEKEY_QA_OUTPUT_DIR="$OUT_DIR"
+SIM_KEY_FILE="$HOME/.config/cuekey-sim/siliconflow.key"
+if [ -f "$SIM_KEY_FILE" ]; then
+  export TEST_RUNNER_CUEKEY_SIM_SILICONFLOW_KEY="$(tr -d '\r\n' < "$SIM_KEY_FILE")"
+  echo "  Detected local simulator API key file (redacted); live E2E enabled."
+  # Synthesize a real 16kHz mono PCM16 Chinese speech sample for live cloud ASR E2E test
+  if command -v say >/dev/null 2>&1 && command -v afconvert >/dev/null 2>&1; then
+    say -v "Eddy (Chinese (China mainland))" -o "$OUT_DIR/test_speech.aiff" "明天下午三点一起喝咖啡" 2>/dev/null || say -o "$OUT_DIR/test_speech.aiff" "hello coffee tomorrow afternoon" 2>/dev/null || true
+    if [ -f "$OUT_DIR/test_speech.aiff" ]; then
+      afconvert -f WAVE -d LEI16@16000 -c 1 "$OUT_DIR/test_speech.aiff" "$OUT_DIR/test_speech.wav" 2>/dev/null || true
+      rm -f "$OUT_DIR/test_speech.aiff"
+    fi
+  fi
+else
+  echo "  No local simulator API key file; running offline/mock suite only."
+fi
+(cd "$REPO_ROOT" && xcodebuild test \
+  -project CueKey.xcodeproj \
+  -scheme CueKeyApp \
+  -destination "platform=iOS Simulator,id=$SE_UDID" \
+  -configuration Debug \
+  CODE_SIGNING_ALLOWED=NO)
+unset TEST_RUNNER_CUEKEY_SIM_SILICONFLOW_KEY
+
+echo "=== [4/6] Capturing Main App 4-Tab Screenshots (Light + Dark + zh-HK + en) ==="
+APP_PATH="$(find "$HOME/Library/Developer/Xcode/DerivedData" -path "*/Build/Products/Debug-iphonesimulator/CueKeyApp.app" -maxdepth 5 2>/dev/null | head -n 1)"
+if [ -z "$APP_PATH" ]; then
+  echo "ERROR: Built CueKeyApp.app for iphonesimulator not found in DerivedData."
+  exit 1
+fi
+xcrun simctl install "$SE_UDID" "$APP_PATH"
+
+capture_tab() {
+  local appearance="$1"
+  local tab="$2"
+  local lang="$3"
+  local name="$4"
+  local extra_arg="${5:-}"
+  xcrun simctl terminate "$SE_UDID" "$BUNDLE_ID" 2>/dev/null || true
+  xcrun simctl ui "$SE_UDID" appearance "$appearance"
+  if [ -n "$extra_arg" ]; then
+    xcrun simctl launch "$SE_UDID" "$BUNDLE_ID" -cuekey-qa-reset -cuekey-qa-tab "$tab" -cuekey-qa-lang "$lang" -cuekey-qa-theme "$appearance" "$extra_arg" >/dev/null
+  else
+    xcrun simctl launch "$SE_UDID" "$BUNDLE_ID" -cuekey-qa-reset -cuekey-qa-tab "$tab" -cuekey-qa-lang "$lang" -cuekey-qa-theme "$appearance" >/dev/null
+  fi
+  sleep 1.6
+  xcrun simctl io "$SE_UDID" screenshot "$OUT_DIR/${name}.png" >/dev/null
+  echo "  Captured ${name}.png"
+}
+
+for appearance in light dark; do
+  capture_tab "$appearance" 0 zhCN "app_tab0_home_${appearance}"
+  capture_tab "$appearance" 1 zhCN "app_tab1_profiles_${appearance}"
+  capture_tab "$appearance" 2 zhCN "app_tab2_models_voice_${appearance}"
+  capture_tab "$appearance" 2 zhCN "app_tab2_models_voice_bottom_${appearance}" "-cuekey-qa-scroll-voice"
+  capture_tab "$appearance" 3 zhCN "app_tab3_system_${appearance}"
+done
+
+# Trilingual spot-checks (zh-HK & en)
+capture_tab light 0 zhHK "app_tab0_home_zhHK"
+capture_tab light 2 en "app_tab2_models_voice_en"
+capture_tab light 3 en "app_tab3_system_en"
+
+echo "=== [5/6] Registering CueKeyKeyboard in Simulator & Verifying Detection ==="
+xcrun simctl spawn "$SE_UDID" defaults write -g AppleKeyboards -array "en_US@hw=Automatic;sw=QWERTY" "zh_Hans-Pinyin@sw=Pinyin-Simplified;hw=Automatic" "$KB_BUNDLE_ID"
+xcrun simctl spawn "$SE_UDID" defaults write -g AppleKeyboardsExpanded -int 1
+xcrun simctl terminate "$SE_UDID" "$BUNDLE_ID" 2>/dev/null || true
+xcrun simctl ui "$SE_UDID" appearance light
+xcrun simctl launch "$SE_UDID" "$BUNDLE_ID" -cuekey-qa-tab 0 -cuekey-qa-lang zhCN -cuekey-qa-theme light >/dev/null
+sleep 1.8
+xcrun simctl io "$SE_UDID" screenshot "$OUT_DIR/app_tab0_home_keyboard_enabled.png" >/dev/null
+echo "  Captured app_tab0_home_keyboard_enabled.png"
+
+echo "=== [6/6] Running Secret & AppIntents Trademark Audit ==="
+if (cd "$REPO_ROOT" && git grep -nE -- "-----BEGIN (EC |RSA )?PRIVATE KEY-----|(sk|pk)-[A-Za-z0-9]{16,}|AuthKey_[A-Z0-9]{8,}\.p8" -- . ':!scripts/sim_qa.sh'); then
+  echo "ERROR: Secret match detected!"
+  exit 1
+fi
+ACTIONS_FILE="$APP_PATH/Metadata.appintents/extract.actionsdata"
+if [ -f "$ACTIONS_FILE" ]; then
+  if grep -iE "\b(apple|siri|iphone|ios)\b" "$ACTIONS_FILE"; then
+    echo "ERROR: Trademark word found in extract.actionsdata!"
+    exit 1
+  fi
+fi
+
+echo ""
+echo "=== QA COMPLETE ==="
+echo "Screenshots saved to: $OUT_DIR"
+ls -la "$OUT_DIR"/*.png
