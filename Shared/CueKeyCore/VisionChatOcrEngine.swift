@@ -22,9 +22,15 @@ public enum VisionChatOcrEngine {
     public static func recognizeAndParse(
         cgImage: CGImage,
         maxWidth: Int = defaultMaxWidth,
-        grayscale: Bool = false
+        grayscale: Bool = false,
+        alreadyPrepared: Bool = false
     ) throws -> ParsedChatScreenshot {
-        let lines = try recognizeLines(cgImage: cgImage, maxWidth: maxWidth, grayscale: grayscale)
+        let lines = try recognizeLines(
+            cgImage: cgImage,
+            maxWidth: maxWidth,
+            grayscale: grayscale,
+            alreadyPrepared: alreadyPrepared
+        )
         return ChatScreenshotLayoutParser.parse(lines)
     }
 
@@ -44,10 +50,13 @@ public enum VisionChatOcrEngine {
     public static func recognizeLines(
         cgImage: CGImage,
         maxWidth: Int = defaultMaxWidth,
-        grayscale: Bool = false
+        grayscale: Bool = false,
+        alreadyPrepared: Bool = false
     ) throws -> [OcrTextLine] {
         try autoreleasepool {
-            let prepared = resize(cgImage: cgImage, maxWidth: maxWidth, grayscale: grayscale) ?? cgImage
+            let prepared = alreadyPrepared
+                ? cgImage
+                : (resize(cgImage: cgImage, maxWidth: maxWidth, grayscale: grayscale) ?? cgImage)
             return try runVisionRequest(on: prepared)
         }
     }

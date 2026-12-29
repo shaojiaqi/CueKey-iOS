@@ -14,6 +14,7 @@
 		0F0C7294DB2AF04A227820EE /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE2A1545DB75089B1E7377EF /* Models.swift */; };
 		10393F84D09140F3775E3024 /* JudgeParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A3B8EF7A3D723C125F13212 /* JudgeParser.swift */; };
 		142B3594650AE36905FABE85 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B8B39B3EB29BE37CBB72620E /* Assets.xcassets */; };
+		1A9B8C7D6E5F40312211AABB /* CueKeyAnalyzeScreenshot.shortcut in Resources */ = {isa = PBXBuildFile; fileRef = 2B8C7D6E5F40312211AABBCC /* CueKeyAnalyzeScreenshot.shortcut */; };
 		1F28E8836FC9A53508175603 /* CueKeyLiveBroadcast.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 8AC4B350B392D52A6995F985 /* CueKeyLiveBroadcast.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		222B131D7EECE94A8629E45A /* SharedStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE6D2D9B0F0F97FEDC8EF2A4 /* SharedStore.swift */; };
 		2CA70FA20514D2C7C05C02C4 /* ProfilesTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72CA60EF4A7A029DB6CB0191 /* ProfilesTabView.swift */; };
@@ -156,6 +157,7 @@
 		AF001C2C9E7CB9B46AAFD457 /* KeyboardViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardViewController.swift; sourceTree = "<group>"; };
 		B3F75736890CAC3451C85511 /* CoreImage.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreImage.framework; path = System/Library/Frameworks/CoreImage.framework; sourceTree = SDKROOT; };
 		B8B39B3EB29BE37CBB72620E /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		2B8C7D6E5F40312211AABBCC /* CueKeyAnalyzeScreenshot.shortcut */ = {isa = PBXFileReference; lastKnownFileType = file; path = CueKeyAnalyzeScreenshot.shortcut; sourceTree = "<group>"; };
 		BC6D3E746958D662DAFBB21B /* AppStateStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppStateStore.swift; sourceTree = "<group>"; };
 		C4EDC1194E8E6733B75F8D49 /* CueKeyApp.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = CueKeyApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		C9F8203157ACBA23491F71F9 /* AskAiSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AskAiSession.swift; sourceTree = "<group>"; };
@@ -238,10 +240,19 @@
 				B8B39B3EB29BE37CBB72620E /* Assets.xcassets */,
 				58860468D5755939ED6EFEFA /* CueKeyApp.swift */,
 				8F358F388B69A7BD14A7AC20 /* Intents */,
+				3C9D8E7F605142332211CCDD /* Resources */,
 				8C869BF5206F882011B5725D /* Views */,
 				E6B225ECE441FA601DD2E64F /* Voice */,
 			);
 			path = CueKeyApp;
+			sourceTree = "<group>";
+		};
+		3C9D8E7F605142332211CCDD /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				2B8C7D6E5F40312211AABBCC /* CueKeyAnalyzeScreenshot.shortcut */,
+			);
+			path = Resources;
 			sourceTree = "<group>";
 		};
 		39A8C3AB2A398D35B37004E4 /* Config */ = {
@@ -523,6 +534,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				142B3594650AE36905FABE85 /* Assets.xcassets in Resources */,
+				1A9B8C7D6E5F40312211AABB /* CueKeyAnalyzeScreenshot.shortcut in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

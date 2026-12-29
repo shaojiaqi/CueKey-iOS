@@ -3,9 +3,9 @@ import AppIntents
 import UniformTypeIdentifiers
 import CueKeyCore
 
-/// Standard AppIntent for Apple Shortcuts & Back Tap ("轻点背面" / Action Button).
-/// Accepts a screenshot directly from the "Take Screenshot" Shortcut action, runs Apple Vision
-/// on-device OCR + geometric layout parsing in background without ever saving to Photos, and writes
+/// Standard AppIntent for Shortcuts & Back Tap ("轻点背面" / Action Button).
+/// Accepts a screenshot directly from the "Take Screenshot" Shortcut action, runs on-device
+/// vision OCR + geometric layout parsing in background without ever saving to Photos, and writes
 /// the structured transcript into App Group shared cache for CueKeyKeyboard to read in < 1s.
 public struct AnalyzeScreenshotIntent: AppIntent {
     public static var title: LocalizedStringResource = "CueKey 分析截图"
@@ -14,17 +14,22 @@ public struct AnalyzeScreenshotIntent: AppIntent {
 
     @Parameter(
         title: "截图",
-        description: "将快捷指令「截屏」动作的输出连接到此处",
-        supportedTypeIdentifiers: ["public.image", "public.png", "public.jpeg"]
+        description: "自动衔接上一步「截屏」动作的输出",
+        supportedTypeIdentifiers: ["public.image", "public.png", "public.jpeg"],
+        inputConnectionBehavior: .connectToPreviousIntentResult
     )
     public var screenshot: IntentFile
 
+    public static var parameterSummary: some ParameterSummary {
+        Summary("静默分析 \(\.$screenshot)")
+    }
+
     public init() {}
 
-    public func perform() async throws -> some IntentResult & ProvidesDialog {
+    public func perform() async throws -> some IntentResult {
         let imageData = screenshot.data
         guard !imageData.isEmpty else {
-            return .result(dialog: "截图数据为空，请确认已将「截屏」输出传给 CueKey。")
+            return .result()
         }
 
         let parsed = try VisionChatOcrEngine.recognizeAndParse(
@@ -44,9 +49,7 @@ public struct AnalyzeScreenshotIntent: AppIntent {
             sourceLabel: "Shortcuts"
         )
         CueKeySharedStore().saveScreenshotCache(cache)
-
-        let contactHint = parsed.detectedContactName.map { "「\($0)」" } ?? ""
-        return .result(dialog: "CueKey 已离线提取\(contactHint)共 \(parsed.messages.count) 条消息，请回到分寸键盘点按「读快捷指令/截图」。")
+        return .result()
     }
 }
 

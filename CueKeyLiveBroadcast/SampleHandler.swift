@@ -12,13 +12,15 @@ import CueKeyCore
 ///   recent deduplicated OTHER messages into App Group shared storage.
 public final class SampleHandler: RPBroadcastSampleHandler {
 
-    private let sharedStore = CueKeySharedStore()
-    private let ciContext = CIContext(options: [
+    private lazy var sharedStore = CueKeySharedStore()
+    private lazy var ciContext = CIContext(options: [
         .cacheIntermediates: false,
-        .workingColorSpace: NSNull()
+        .workingColorSpace: NSNull(),
+        .priorityRequestLow: true
     ])
     private let ocrQueue = DispatchQueue(label: "chat.jiaqi.cuekey.live.ocr", qos: .utility)
 
+    private let broadcastMaxWidth: Int = 640
     private let sampleIntervalSeconds: TimeInterval = 2.0
     private var lastProcessedTimestamp: TimeInterval = 0
     private var isProcessingFrame = false
@@ -27,11 +29,17 @@ public final class SampleHandler: RPBroadcastSampleHandler {
 
     public override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
-        var initial = sharedStore.loadLiveScreenSnapshot() ?? LiveScreenSnapshot()
-        initial.isBroadcasting = true
-        initial.heartbeatAtEpochMs = nowMs
-        currentSnapshot = initial
-        sharedStore.saveLiveScreenSnapshot(initial)
+        ocrQueue.async { [weak self] in
+            guard let self else { return }
+            let loaded = self.sharedStore.loadLiveScreenSnapshot() ?? LiveScreenSnapshot()
+            self.stateLock.lock()
+            var initial = loaded
+            initial.isBroadcasting = true
+            initial.heartbeatAtEpochMs = nowMs
+            self.currentSnapshot = initial
+            self.stateLock.unlock()
+            self.sharedStore.saveLiveScreenSnapshot(initial)
+        }
     }
 
     public override func broadcastPaused() {
@@ -69,8 +77,8 @@ public final class SampleHandler: RPBroadcastSampleHandler {
             guard width > 0, height > 0 else { return nil }
 
             let ciImage = CIImage(cvPixelBuffer: pixelBuffer)
-            let scale = width > VisionChatOcrEngine.defaultMaxWidth
-                ? CGFloat(VisionChatOcrEngine.defaultMaxWidth) / CGFloat(width)
+            let scale = width > broadcastMaxWidth
+                ? CGFloat(broadcastMaxWidth) / CGFloat(width)
                 : 1.0
             let scaled = scale < 1.0
                 ? ciImage.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
@@ -79,7 +87,7 @@ public final class SampleHandler: RPBroadcastSampleHandler {
             guard let cgImg = ciContext.createCGImage(scaled, from: scaled.extent) else { return nil }
             return VisionChatOcrEngine.resize(
                 cgImage: cgImg,
-                maxWidth: VisionChatOcrEngine.defaultMaxWidth,
+                maxWidth: broadcastMaxWidth,
                 grayscale: true
             ) ?? cgImg
         }
@@ -98,8 +106,9 @@ public final class SampleHandler: RPBroadcastSampleHandler {
                 do {
                     let parsed = try VisionChatOcrEngine.recognizeAndParse(
                         cgImage: frameImage,
-                        maxWidth: VisionChatOcrEngine.defaultMaxWidth,
-                        grayscale: true
+                        maxWidth: self.broadcastMaxWidth,
+                        grayscale: true,
+                        alreadyPrepared: true
                     )
 
                     self.stateLock.lock()
@@ -138,12 +147,16 @@ public final class SampleHandler: RPBroadcastSampleHandler {
     }
 
     private func updateHeartbeat(isBroadcasting: Bool) {
-        stateLock.lock()
-        var next = currentSnapshot
-        next.isBroadcasting = isBroadcasting
-        next.heartbeatAtEpochMs = Int64(Date().timeIntervalSince1970 * 1000)
-        currentSnapshot = next
-        stateLock.unlock()
-        sharedStore.saveLiveScreenSnapshot(next)
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        ocrQueue.async { [weak self] in
+            guard let self else { return }
+            self.stateLock.lock()
+            var next = self.currentSnapshot
+            next.isBroadcasting = isBroadcasting
+            next.heartbeatAtEpochMs = nowMs
+            self.currentSnapshot = next
+            self.stateLock.unlock()
+            self.sharedStore.saveLiveScreenSnapshot(next)
+        }
     }
 }

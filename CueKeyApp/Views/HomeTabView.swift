@@ -5,8 +5,12 @@ import CueKeyCore
 
 struct HomeTabView: View {
     @EnvironmentObject private var appState: AppStateStore
+    @Environment(\.scenePhase) private var scenePhase
     @State private var sandboxInput: String = ""
     @State private var copiedHint: String?
+    @State private var shortcutShareItem: ShortcutShareItem?
+    @State private var shortcutImportError: String?
+    @State private var showAllBroadcastExtensions: Bool = false
 
     var body: some View {
         NavigationStack {
@@ -23,6 +27,15 @@ struct HomeTabView: View {
             .navigationTitle(appState.strings.appName)
             .onAppear {
                 appState.refreshDiagnostics()
+            }
+            .onChange(of: scenePhase) { _, newPhase in
+                if newPhase == .active {
+                    appState.refreshDiagnostics()
+                }
+            }
+            .sheet(item: $shortcutShareItem) { item in
+                ShortcutActivitySheet(fileURL: item.url)
+                    .ignoresSafeArea()
             }
         }
     }
@@ -91,16 +104,38 @@ struct HomeTabView: View {
 
     private var shortcutsGuideCard: some View {
         GroupBox {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("通过苹果原生「快捷指令 + 轻点背面 / 操作按钮」，可在微信/WhatsApp 内静默截屏并离线 OCR，绝不污染系统相册：")
+            VStack(alignment: .leading, spacing: 10) {
+                Text("通过原生「快捷指令 + 轻点背面 / 操作按钮」，可在微信/WhatsApp 内静默截屏并离线 OCR，绝不污染系统相册：")
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("1. 打开系统「快捷指令」App → 右上角 + 新建")
-                    Text("2. 添加动作「截屏」(Take Screenshot)")
-                    Text("3. 添加动作「CueKey 分析截图」并传入上一步截屏")
-                    Text("4. 系统设置 → 辅助功能 → 触控 → 轻点背面（轻点两下）绑定该指令")
+                Button {
+                    importBundledShortcut()
+                } label: {
+                    Label("一键导入快捷指令（已预连截屏 · 静默运行）", systemImage: "square.and.arrow.down.fill")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+
+                Text("点上方按钮 → 在弹出菜单选「快捷指令」→「添加快捷指令」，再去「系统设置 → 辅助功能 → 触控 → 轻点背面」绑定「CueKey 静默读屏」即可。")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+
+                if let shortcutImportError {
+                    Text(shortcutImportError)
+                        .font(.caption2)
+                        .foregroundStyle(.red)
+                }
+
+                DisclosureGroup("手动创建步骤（备用）") {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("1. 打开系统「快捷指令」App → 右上角 + 新建")
+                        Text("2. 添加动作「截屏」(Take Screenshot)")
+                        Text("3. 添加动作「CueKey 分析截图」（自动衔接上一步截屏且静默运行）")
+                        Text("4. 系统设置 → 辅助功能 → 触控 → 轻点背面（轻点两下）绑定该指令")
+                    }
+                    .font(.caption)
+                    .padding(.top, 4)
                 }
                 .font(.caption)
 
@@ -123,17 +158,40 @@ struct HomeTabView: View {
         }
     }
 
+    private func importBundledShortcut() {
+        shortcutImportError = nil
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        guard let bundledURL = Bundle.main.url(forResource: "CueKeyAnalyzeScreenshot", withExtension: "shortcut") else {
+            shortcutImportError = "未找到内置快捷指令文件，请展开下方手动步骤创建。"
+            return
+        }
+        let targetURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CueKey 静默读屏.shortcut")
+        do {
+            if FileManager.default.fileExists(atPath: targetURL.path) {
+                try FileManager.default.removeItem(at: targetURL)
+            }
+            try FileManager.default.copyItem(at: bundledURL, to: targetURL)
+            shortcutShareItem = ShortcutShareItem(url: targetURL)
+        } catch {
+            shortcutShareItem = ShortcutShareItem(url: bundledURL)
+        }
+    }
+
     private var liveBroadcastCard: some View {
         GroupBox {
             VStack(alignment: .leading, spacing: 10) {
-                Text("开启后每 2 秒在本地离线 OCR 抽帧（720px 灰度，严格双侧气泡会话门控，扩展内零网络请求），键盘待机区会直接亮出「读屏幕分析：最新对方消息」。")
+                Text("开启后每 2 秒在本地离线 OCR 抽帧（640px 灰度，严格双侧气泡会话门控，扩展内零网络请求），键盘待机区会直接亮出「读屏幕分析：最新对方消息」。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
                 HStack(spacing: 12) {
-                    BroadcastPickerRepresentable(preferredExtension: CueKeyConstants.broadcastExtensionBundleId())
-                        .frame(width: 48, height: 48)
-                        .background(Color.accentColor.opacity(0.14), in: Circle())
+                    BroadcastPickerControllerRepresentable(
+                        preferredExtension: showAllBroadcastExtensions
+                            ? nil
+                            : CueKeyConstants.broadcastExtensionBundleId()
+                    )
+                    .frame(width: 60, height: 60)
 
                     VStack(alignment: .leading, spacing: 4) {
                         let alive = appState.liveScreenSnapshot?.isHeartbeatAlive() == true
@@ -152,6 +210,13 @@ struct HomeTabView: View {
                     }
                     Spacer()
                 }
+
+                Toggle(isOn: $showAllBroadcastExtensions) {
+                    Text("显示系统全部直播列表（首次安装若点击空白可开启此项，或在控制中心长按「屏幕录制」选 CueKey 直播读屏激活一次）")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                .tint(.accentColor)
             }
         } label: {
             Label(appState.strings.homeLiveBroadcastTitle, systemImage: "record.circle")
@@ -221,17 +286,78 @@ struct HomeTabView: View {
     }
 }
 
-private struct BroadcastPickerRepresentable: UIViewRepresentable {
-    let preferredExtension: String
+private struct ShortcutShareItem: Identifiable {
+    let id = UUID()
+    let url: URL
+}
 
-    func makeUIView(context: Context) -> RPSystemBroadcastPickerView {
-        let picker = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 48, height: 48))
-        picker.preferredExtension = preferredExtension
-        picker.showsMicrophoneButton = false
-        return picker
+private struct ShortcutActivitySheet: UIViewControllerRepresentable {
+    let fileURL: URL
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        let controller = UIActivityViewController(activityItems: [fileURL], applicationActivities: nil)
+        return controller
     }
 
-    func updateUIView(_ uiView: RPSystemBroadcastPickerView, context: Context) {
-        uiView.preferredExtension = preferredExtension
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+}
+
+/// Hosts `RPSystemBroadcastPickerView` inside a dedicated UIKit `UIViewController` so ReplayKit's
+/// system broadcast modal presents cleanly from its own UIKit view controller rather than colliding
+/// with SwiftUI's hosting controller / sheet hierarchy, while keeping an explicit 60x60 frame.
+private final class BroadcastPickerHostViewController: UIViewController {
+    let pickerView: RPSystemBroadcastPickerView
+
+    init(preferredExtension: String?) {
+        let picker = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 60, height: 60))
+        picker.preferredExtension = preferredExtension
+        picker.showsMicrophoneButton = false
+        picker.backgroundColor = .clear
+        self.pickerView = picker
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = UIColor.tintColor.withAlphaComponent(0.14)
+        view.layer.cornerRadius = 30
+        view.clipsToBounds = true
+
+        pickerView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(pickerView)
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let bounds = view.bounds
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        view.layer.cornerRadius = min(bounds.width, bounds.height) / 2
+        pickerView.frame = bounds
+        for subview in pickerView.subviews {
+            subview.frame = pickerView.bounds
+        }
+    }
+
+    func updatePreferredExtension(_ newExtension: String?) {
+        if pickerView.preferredExtension != newExtension {
+            pickerView.preferredExtension = newExtension
+        }
+    }
+}
+
+private struct BroadcastPickerControllerRepresentable: UIViewControllerRepresentable {
+    let preferredExtension: String?
+
+    func makeUIViewController(context: Context) -> BroadcastPickerHostViewController {
+        BroadcastPickerHostViewController(preferredExtension: preferredExtension)
+    }
+
+    func updateUIViewController(_ uiViewController: BroadcastPickerHostViewController, context: Context) {
+        uiViewController.updatePreferredExtension(preferredExtension)
     }
 }
