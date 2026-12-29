@@ -60,6 +60,22 @@ public final class KeyboardViewController: UIInputViewController {
     private var voicePollTimer: Timer?
     private var keyboardDisappearShutdownWorkItem: DispatchWorkItem?
     private var keyboardHiddenAt: Date?
+
+    // Hold-to-Talk Gesture State (in-place visual updates prevent breaking UIControl touch tracking)
+    private var isHoldingVoiceButton: Bool = false
+    private var voicePressStartDate: Date?
+    private var voicePressOriginY: CGFloat = 0
+    private var isVoiceInCancelZone: Bool = false
+    private var activeVoiceSessionId: String?
+    private var voiceButtonIsCompact: Bool = false
+    private weak var currentVoicePanelView: UIView?
+    private weak var currentVoiceActionButton: UIButton?
+    private weak var currentVoiceIconView: UIImageView?
+    private weak var currentVoiceSpinner: UIActivityIndicatorView?
+    private weak var currentVoicePrimaryLabel: UILabel?
+    private weak var currentVoiceStatusDot: UIView?
+    private weak var currentVoiceSubLabel: UILabel?
+
     private var lastContextText: String = ""
     private var lastDetectedContactName: String?
     private var clipboardBuffer: [String] = []
@@ -314,6 +330,11 @@ public final class KeyboardViewController: UIInputViewController {
 
     private func handleDarwinVoiceStateChanged() {
         guard !isSecureFieldActive else { return }
+        if isHoldingVoiceButton {
+            latestVoiceState = sharedStore.loadBackgroundVoiceState()
+            refreshCurrentVoiceButtonAppearance()
+            return
+        }
         consumePendingVoiceResultsIfAvailable()
         syncVoicePollTimerIfNeeded()
         renderPanel()
@@ -339,6 +360,11 @@ public final class KeyboardViewController: UIInputViewController {
         guard !isSecureFieldActive else {
             voicePollTimer?.invalidate()
             voicePollTimer = nil
+            return
+        }
+        if isHoldingVoiceButton {
+            latestVoiceState = sharedStore.loadBackgroundVoiceState()
+            refreshCurrentVoiceButtonAppearance()
             return
         }
         let prevStatus = latestVoiceState?.status
@@ -833,6 +859,7 @@ public final class KeyboardViewController: UIInputViewController {
             if !pendingExtractedFacts.isEmpty && ContactPersonaMatcher.canWriteFactsToPersona(activePersona: activePersona, lastDetectedContactName: lastDetectedContactName) {
                 contentStack.addArrangedSubview(makeExtractedFactsCard(pendingExtractedFacts))
             }
+            contentStack.addArrangedSubview(makeNoJumpVoicePanel(compact: true))
         case .error(let msg):
             // Reset to idle and show transient error in floating Toast so 2x2 grid & Voice dock are NEVER clipped!
             panelState = .idle
@@ -956,6 +983,7 @@ public final class KeyboardViewController: UIInputViewController {
                 contentStack.addArrangedSubview(insertBtn)
             }
         }
+        contentStack.addArrangedSubview(makeNoJumpVoicePanel(compact: true))
     }
 
     // MARK: - Native UI Component Builders (Strict 8pt Grid & SF Symbols)
@@ -1175,92 +1203,75 @@ public final class KeyboardViewController: UIInputViewController {
         return pasteControl
     }
 
-    /// Full-width Golden Voice Panel (>= 68pt height, 14pt radius) with Direct/Polish segment + no-jump status dot.
-    private func makeNoJumpVoicePanel() -> UIView {
+    /// Unified Hold-to-Talk Voice Panel (Hero in Idle; compact 44pt strip in Result / Ask AI).
+    /// Supports `.touchDown` -> `.touchDrag*` (slide up >= 60pt to red cancel zone) -> `.touchUp*` / `.touchCancel`
+    /// with in-place UI updates so touch tracking is never interrupted mid-hold.
+    private func makeNoJumpVoicePanel(compact: Bool = false) -> UIView {
         let heartbeatAlive = sharedStore.loadBackgroundVoiceHeartbeat()?.isAlive() == true
         let voiceState = latestVoiceState
-        let isRecording = voiceState?.status == .recording && (voiceState?.isFresh(maxAgeSeconds: 15) == true)
-        let isProcessing = voiceState?.status == .processing && (voiceState?.isFresh(maxAgeSeconds: 30) == true)
+        let isRecording = isHoldingVoiceButton || (voiceState?.status == .recording && (voiceState?.isFresh(maxAgeSeconds: 15) == true))
+        let isProcessing = !isHoldingVoiceButton && voiceState?.status == .processing && (voiceState?.isFresh(maxAgeSeconds: 30) == true)
 
         let panel = UIView()
         panel.backgroundColor = theme.cardBackground
-        panel.layer.cornerRadius = CueKeyMetrics.voicePanelCornerRadius
+        panel.layer.cornerRadius = compact ? 12 : CueKeyMetrics.voicePanelCornerRadius
         panel.layer.borderWidth = CueKeyMetrics.hairlineBorderWidth
-        panel.layer.borderColor = (isRecording ? theme.riskHigh : theme.border).cgColor
-        let panelMinH: CGFloat = isCompactScreen ? (hasFullAccess ? 60 : 54) : CueKeyMetrics.voicePanelMinHeight
-        let voiceBtnH: CGFloat = isCompactScreen ? (hasFullAccess ? 46 : 42) : 52
+        panel.layer.borderColor = theme.border.cgColor
+        let panelMinH: CGFloat = compact
+            ? 44
+            : (isCompactScreen ? (hasFullAccess ? 60 : 54) : CueKeyMetrics.voicePanelMinHeight)
+        let voiceBtnH: CGFloat = compact
+            ? 34
+            : (isCompactScreen ? (hasFullAccess ? 46 : 42) : 52)
         panel.heightAnchor.constraint(greaterThanOrEqualToConstant: panelMinH).isActive = true
 
-        // Left: compact 32pt Direct / Polish segmented switch
+        // Left: Direct / Polish segmented switch
         let modeControl = UISegmentedControl(items: ["直出", "润色"])
         modeControl.selectedSegmentIndex = (selectedVoiceMode == .direct) ? 0 : 1
         styleSegmentedControl(modeControl)
         modeControl.addTarget(self, action: #selector(handleVoiceModeSegmentChanged(_:)), for: .valueChanged)
-        modeControl.heightAnchor.constraint(equalToConstant: CueKeyMetrics.voiceModeSegmentHeight).isActive = true
-        modeControl.widthAnchor.constraint(equalToConstant: isCompactScreen ? 88 : 96).isActive = true
+        modeControl.heightAnchor.constraint(equalToConstant: compact ? 28 : CueKeyMetrics.voiceModeSegmentHeight).isActive = true
+        modeControl.widthAnchor.constraint(equalToConstant: compact ? 76 : (isCompactScreen ? 88 : 96)).isActive = true
         modeControl.isEnabled = !isRecording && !isProcessing
 
-        // Right: Primary Voice Action Button with SF Symbol + Status Dot
+        // Center/Right: Hold-to-Talk Voice Action Button with Icon, Processing Spinner, and Status Dot
         let voiceBtn = UIButton(type: .system)
-        voiceBtn.layer.cornerRadius = 12
+        voiceBtn.layer.cornerRadius = compact ? 10 : 12
         voiceBtn.heightAnchor.constraint(equalToConstant: voiceBtnH).isActive = true
-        voiceBtn.addTarget(self, action: #selector(handleVoicePrimaryTap), for: .touchUpInside)
+        voiceBtn.addTarget(self, action: #selector(handleVoiceTouchDown(_:forEvent:)), for: .touchDown)
+        voiceBtn.addTarget(self, action: #selector(handleVoiceTouchDrag(_:forEvent:)), for: [.touchDragInside, .touchDragOutside])
+        voiceBtn.addTarget(self, action: #selector(handleVoiceTouchUp(_:)), for: [.touchUpInside, .touchUpOutside])
+        voiceBtn.addTarget(self, action: #selector(handleVoiceTouchCancel(_:)), for: .touchCancel)
 
-        if isRecording {
-            voiceBtn.backgroundColor = theme.riskHigh
-        } else if isProcessing {
-            voiceBtn.backgroundColor = theme.accentSoft
-        } else {
-            voiceBtn.backgroundColor = theme.accent
-        }
-
-        let iconName = isRecording ? CueKeySymbols.stopMic : (isProcessing ? CueKeySymbols.waveform : CueKeySymbols.mic)
-        let micIcon = UIImageView(image: symbolImage(iconName, size: 18, weight: .semibold))
-        micIcon.tintColor = isProcessing ? theme.accent : .white
+        let micIcon = UIImageView(image: symbolImage(CueKeySymbols.mic, size: compact ? 15 : 18, weight: .semibold))
+        micIcon.contentMode = .scaleAspectFit
         micIcon.isUserInteractionEnabled = false
         NSLayoutConstraint.activate([
-            micIcon.widthAnchor.constraint(equalToConstant: 22),
-            micIcon.heightAnchor.constraint(equalToConstant: 22)
+            micIcon.widthAnchor.constraint(equalToConstant: compact ? 18 : 22),
+            micIcon.heightAnchor.constraint(equalToConstant: compact ? 18 : 22)
         ])
 
+        let spinner = UIActivityIndicatorView(style: .medium)
+        spinner.hidesWhenStopped = true
+        spinner.isUserInteractionEnabled = false
+
         let primaryLabel = UILabel()
-        primaryLabel.font = .systemFont(ofSize: 14, weight: .semibold)
-        primaryLabel.textColor = isProcessing ? theme.accent : .white
+        primaryLabel.font = .systemFont(ofSize: compact ? 12.5 : 14, weight: .semibold)
+        primaryLabel.lineBreakMode = .byTruncatingTail
         primaryLabel.isUserInteractionEnabled = false
-        if isRecording {
-            let bars = VoiceActivityDetector.formatLevelBars(voiceState?.level01 ?? 0)
-            let secs = voiceState?.elapsedSeconds ?? 0
-            primaryLabel.text = String(format: "点此结束 %@ %.1fs", bars, secs)
-        } else if isProcessing {
-            primaryLabel.text = voiceState?.statusMessage.isEmpty == false ? voiceState!.statusMessage : "正在转写…"
-        } else {
-            primaryLabel.text = selectedVoiceMode == .direct ? "点按说话 · 语音直出" : "点按说话 · 第一人称润色"
-        }
 
         let statusDot = UIView()
         statusDot.layer.cornerRadius = 3.5
         statusDot.isUserInteractionEnabled = false
-        statusDot.backgroundColor = (heartbeatAlive || isRecording) ? theme.statusOnline : theme.statusOffline
         NSLayoutConstraint.activate([
             statusDot.widthAnchor.constraint(equalToConstant: 7),
             statusDot.heightAnchor.constraint(equalToConstant: 7)
         ])
 
         let subLabel = UILabel()
-        subLabel.font = .systemFont(ofSize: 11, weight: .medium)
-        subLabel.textColor = isProcessing ? theme.secondaryText : UIColor.white.withAlphaComponent(0.90)
+        subLabel.font = .systemFont(ofSize: compact ? 10 : 11, weight: .medium)
+        subLabel.lineBreakMode = .byTruncatingTail
         subLabel.isUserInteractionEnabled = false
-        if isRecording {
-            subLabel.text = "后台免跳转录音中 · 20ms 本地静音过滤"
-        } else if isProcessing {
-            subLabel.text = "完成后自动回传，无需切 App"
-        } else if heartbeatAlive {
-            subLabel.text = "免跳转就绪 · 30秒自动关麦"
-        } else if config.enableBackgroundVoiceKeepAlive {
-            subLabel.text = "点此开启免跳转语音（30秒自动关麦）"
-        } else {
-            subLabel.text = "用完即刻释放麦克风 · 零后台占麦"
-        }
 
         let subRow = UIStackView(arrangedSubviews: [statusDot, subLabel])
         subRow.axis = .horizontal
@@ -1268,20 +1279,25 @@ public final class KeyboardViewController: UIInputViewController {
         subRow.spacing = 5
         subRow.isUserInteractionEnabled = false
 
-        let textCol = UIStackView(arrangedSubviews: [primaryLabel, subRow])
+        let textCol = UIStackView(arrangedSubviews: compact ? [primaryLabel] : [primaryLabel, subRow])
         textCol.axis = .vertical
         textCol.spacing = 2
         textCol.isUserInteractionEnabled = false
 
-        let btnContent = UIStackView(arrangedSubviews: [micIcon, textCol])
+        let leadingStack = UIStackView(arrangedSubviews: [micIcon, spinner])
+        leadingStack.axis = .horizontal
+        leadingStack.alignment = .center
+        leadingStack.isUserInteractionEnabled = false
+
+        let btnContent = UIStackView(arrangedSubviews: compact ? [statusDot, leadingStack, primaryLabel] : [leadingStack, textCol])
         btnContent.axis = .horizontal
         btnContent.alignment = .center
-        btnContent.spacing = 8
+        btnContent.spacing = compact ? 6 : 8
         btnContent.isUserInteractionEnabled = false
         btnContent.translatesAutoresizingMaskIntoConstraints = false
         voiceBtn.addSubview(btnContent)
         NSLayoutConstraint.activate([
-            btnContent.leadingAnchor.constraint(equalTo: voiceBtn.leadingAnchor, constant: 10),
+            btnContent.leadingAnchor.constraint(equalTo: voiceBtn.leadingAnchor, constant: compact ? 8 : 10),
             btnContent.trailingAnchor.constraint(equalTo: voiceBtn.trailingAnchor, constant: -8),
             btnContent.centerYAnchor.constraint(equalTo: voiceBtn.centerYAnchor)
         ])
@@ -1292,14 +1308,14 @@ public final class KeyboardViewController: UIInputViewController {
         if heartbeatAlive && !isProcessing {
             let micOffBtn = UIButton(type: .system)
             var offCfg = UIButton.Configuration.plain()
-            offCfg.image = symbolImage(CueKeySymbols.micSlash, size: 13, weight: .semibold)
-            offCfg.imagePlacement = .top
-            offCfg.imagePadding = 2
-            var offTitle = AttributedString("关麦")
+            offCfg.image = symbolImage(CueKeySymbols.micSlash, size: compact ? 11 : 13, weight: .semibold)
+            offCfg.imagePlacement = compact ? .leading : .top
+            offCfg.imagePadding = compact ? 3 : 2
+            var offTitle = AttributedString(strings.voiceMicOffBtn)
             offTitle.font = .systemFont(ofSize: 10, weight: .semibold)
             offCfg.attributedTitle = offTitle
             offCfg.baseForegroundColor = theme.riskHigh
-            offCfg.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 4)
+            offCfg.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 5, bottom: 4, trailing: 5)
             micOffBtn.configuration = offCfg
             micOffBtn.backgroundColor = theme.riskHigh.withAlphaComponent(0.12)
             micOffBtn.layer.cornerRadius = 10
@@ -1309,7 +1325,7 @@ public final class KeyboardViewController: UIInputViewController {
             micOffBtn.setContentHuggingPriority(.required, for: .horizontal)
             micOffBtn.setContentCompressionResistancePriority(.required, for: .horizontal)
             NSLayoutConstraint.activate([
-                micOffBtn.widthAnchor.constraint(equalToConstant: isCompactScreen ? 42 : 46),
+                micOffBtn.widthAnchor.constraint(greaterThanOrEqualToConstant: compact ? 52 : (isCompactScreen ? 42 : 46)),
                 micOffBtn.heightAnchor.constraint(equalToConstant: voiceBtnH)
             ])
             micOffBtn.addTarget(self, action: #selector(handleDeactivateBackgroundMic), for: .touchUpInside)
@@ -1322,13 +1338,117 @@ public final class KeyboardViewController: UIInputViewController {
         row.spacing = 6
         row.translatesAutoresizingMaskIntoConstraints = false
         panel.addSubview(row)
+        let vPad: CGFloat = compact ? 5 : 7
         NSLayoutConstraint.activate([
-            row.topAnchor.constraint(equalTo: panel.topAnchor, constant: 7),
-            row.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -7),
+            row.topAnchor.constraint(equalTo: panel.topAnchor, constant: vPad),
+            row.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -vPad),
             row.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 8),
             row.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -8)
         ])
+
+        // Bind in-place visual references for uninterrupted hold-to-talk updates
+        self.voiceButtonIsCompact = compact
+        self.currentVoicePanelView = panel
+        self.currentVoiceActionButton = voiceBtn
+        self.currentVoiceIconView = micIcon
+        self.currentVoiceSpinner = spinner
+        self.currentVoicePrimaryLabel = primaryLabel
+        self.currentVoiceStatusDot = statusDot
+        self.currentVoiceSubLabel = subLabel
+        refreshCurrentVoiceButtonAppearance()
         return panel
+    }
+
+    private func refreshCurrentVoiceButtonAppearance() {
+        guard let panel = currentVoicePanelView,
+              let voiceBtn = currentVoiceActionButton,
+              let micIcon = currentVoiceIconView,
+              let spinner = currentVoiceSpinner,
+              let primaryLabel = currentVoicePrimaryLabel,
+              let statusDot = currentVoiceStatusDot,
+              let subLabel = currentVoiceSubLabel else { return }
+
+        let heartbeatAlive = sharedStore.loadBackgroundVoiceHeartbeat()?.isAlive() == true
+        let voiceState = latestVoiceState
+        let isRecording = isHoldingVoiceButton || (voiceState?.status == .recording && (voiceState?.isFresh(maxAgeSeconds: 15) == true))
+        let isProcessing = !isHoldingVoiceButton && voiceState?.status == .processing && (voiceState?.isFresh(maxAgeSeconds: 30) == true)
+        let iconSize: CGFloat = voiceButtonIsCompact ? 15 : 18
+
+        if isHoldingVoiceButton && isVoiceInCancelZone {
+            // 1. Slide-Up Red Cancel Zone
+            let cancelRed = UIColor(red: 0.82, green: 0.16, blue: 0.16, alpha: 1.0)
+            panel.layer.borderColor = cancelRed.cgColor
+            voiceBtn.backgroundColor = cancelRed
+            spinner.stopAnimating()
+            micIcon.isHidden = false
+            micIcon.image = symbolImage(CueKeySymbols.clearInput, size: iconSize, weight: .semibold)
+            micIcon.tintColor = .white
+            primaryLabel.textColor = .white
+            primaryLabel.text = strings.voiceCancelZoneTitle
+            statusDot.backgroundColor = .white
+            subLabel.textColor = UIColor.white.withAlphaComponent(0.92)
+            subLabel.text = strings.voiceCancelZoneSubtitle
+        } else if isRecording {
+            // 2. Active Hold-to-Talk Recording (High-contrast emerald green)
+            let recordingGreen = UIColor(red: 0.10, green: 0.56, blue: 0.34, alpha: 1.0)
+            panel.layer.borderColor = recordingGreen.cgColor
+            voiceBtn.backgroundColor = recordingGreen
+            spinner.stopAnimating()
+            micIcon.isHidden = false
+            micIcon.image = symbolImage(CueKeySymbols.waveform, size: iconSize, weight: .semibold)
+            micIcon.tintColor = .white
+            primaryLabel.textColor = .white
+            primaryLabel.text = strings.voiceListeningTitle
+            statusDot.backgroundColor = UIColor(red: 1.0, green: 0.32, blue: 0.28, alpha: 1.0)
+            subLabel.textColor = UIColor.white.withAlphaComponent(0.92)
+            let bars = VoiceActivityDetector.formatLevelBars(voiceState?.level01 ?? 0.35)
+            let elapsed = voicePressStartDate.map { Date().timeIntervalSince($0) } ?? (voiceState?.elapsedSeconds ?? 0)
+            subLabel.text = String(format: "正在聆听 %.1fs %@", max(0, elapsed), bars)
+        } else if isProcessing {
+            // 3. Processing / Transcribing / Polishing with active Spinner
+            panel.layer.borderColor = theme.accent.withAlphaComponent(0.6).cgColor
+            voiceBtn.backgroundColor = theme.accentSoft
+            micIcon.isHidden = true
+            spinner.color = theme.accent
+            spinner.startAnimating()
+            primaryLabel.textColor = theme.accent
+            let fallbackMsg = selectedVoiceMode == .direct ? strings.voiceProcessingDirect : strings.voiceProcessingPolish
+            primaryLabel.text = (voiceState?.statusMessage.isEmpty == false) ? voiceState!.statusMessage : fallbackMsg
+            statusDot.backgroundColor = theme.accent
+            subLabel.textColor = theme.secondaryText
+            subLabel.text = "完成后自动回传，无需切 App"
+        } else if heartbeatAlive {
+            // 4. Online & Ready for Zero-Jump Hold-to-Talk
+            panel.layer.borderColor = theme.border.cgColor
+            voiceBtn.backgroundColor = theme.accent
+            spinner.stopAnimating()
+            micIcon.isHidden = false
+            micIcon.image = symbolImage(CueKeySymbols.mic, size: iconSize, weight: .semibold)
+            micIcon.tintColor = .white
+            primaryLabel.textColor = .white
+            primaryLabel.text = selectedVoiceMode == .direct ? strings.voiceHoldDirectTitle : strings.voiceHoldPolishTitle
+            statusDot.backgroundColor = theme.statusOnline
+            subLabel.textColor = UIColor.white.withAlphaComponent(0.90)
+            subLabel.text = strings.formatVoiceReadySubtitle(timeoutSeconds: config.normalizedVoiceIdleTimeoutSeconds())
+        } else {
+            // 5. Channel Offline (Tap to activate keep-alive OR single-shot voice relay)
+            panel.layer.borderColor = theme.border.cgColor
+            voiceBtn.backgroundColor = theme.accent
+            spinner.stopAnimating()
+            micIcon.isHidden = false
+            micIcon.image = symbolImage(CueKeySymbols.mic, size: iconSize, weight: .semibold)
+            micIcon.tintColor = .white
+            primaryLabel.textColor = .white
+            statusDot.backgroundColor = theme.statusOffline
+            subLabel.textColor = UIColor.white.withAlphaComponent(0.90)
+            if config.enableBackgroundVoiceKeepAlive {
+                primaryLabel.text = strings.voiceActivateTitle
+                subLabel.text = strings.voiceActivateSubtitle
+            } else {
+                primaryLabel.text = strings.voiceSingleShotTitle
+                subLabel.text = strings.voiceSingleShotSubtitle
+            }
+        }
     }
 
     private func makeLiveScreenCard(snapshot: LiveScreenSnapshot, latestMessage: String) -> UIView {
@@ -2000,6 +2120,10 @@ public final class KeyboardViewController: UIInputViewController {
 
     @objc private func handleDeactivateBackgroundMic() {
         lightHaptic.impactOccurred()
+        isHoldingVoiceButton = false
+        isVoiceInCancelZone = false
+        voicePressStartDate = nil
+        activeVoiceSessionId = nil
         keyboardDisappearShutdownWorkItem?.cancel()
         keyboardDisappearShutdownWorkItem = nil
         keyboardHiddenAt = nil
@@ -2013,51 +2137,182 @@ public final class KeyboardViewController: UIInputViewController {
         showToast("已立即释放麦克风，顶部橙色条将自动消失", isError: false)
     }
 
-    @objc private func handleVoicePrimaryTap() {
-        lightHaptic.impactOccurred()
+    // MARK: - Hold-to-Talk Gesture Handlers (.touchDown / Drag / Up / Cancel)
+
+    @objc private func handleVoiceTouchDown(_ sender: UIButton, forEvent event: UIEvent) {
         guard !isSecureFieldActive else { return }
         config = sharedStore.loadConfig()
 
-        // If currently recording in background -> send Darwin stop (ZERO jump!)
-        if let state = latestVoiceState, state.status == .recording, state.isFresh(maxAgeSeconds: 15) {
-            let stopCmd = BackgroundVoiceCommand(id: state.sessionId, action: .stop, mode: state.mode)
+        // Ignore presses while previous recording is still processing
+        if let st = latestVoiceState, st.status == .processing, st.isFresh(maxAgeSeconds: 30) {
+            return
+        }
+
+        // Only start hold-to-talk when the background voice channel is online
+        guard sharedStore.loadBackgroundVoiceHeartbeat()?.isAlive() == true else {
+            isHoldingVoiceButton = false
+            isVoiceInCancelZone = false
+            voicePressStartDate = nil
+            return
+        }
+
+        mediumHaptic.impactOccurred()
+        hideToast(animated: false)
+        let originY = event.allTouches?.first?.location(in: view).y ?? sender.convert(sender.center, to: view).y
+        beginHoldVoiceRecording(originY: originY)
+    }
+
+    private func beginHoldVoiceRecording(originY: CGFloat) {
+        let sessionId = UUID().uuidString
+        activeVoiceSessionId = sessionId
+        isHoldingVoiceButton = true
+        isVoiceInCancelZone = false
+        voicePressStartDate = Date()
+        voicePressOriginY = originY
+
+        let startCmd = BackgroundVoiceCommand(id: sessionId, action: .start, mode: selectedVoiceMode)
+        sharedStore.saveVoiceCommand(startCmd)
+        CueKeyDarwinNotifier.shared.post(.voiceRequestStart)
+        latestVoiceState = BackgroundVoiceState(
+            sessionId: sessionId,
+            status: .recording,
+            mode: selectedVoiceMode,
+            statusMessage: strings.voiceListeningTitle
+        )
+        syncVoicePollTimerIfNeeded()
+        refreshCurrentVoiceButtonAppearance()
+    }
+
+    @objc private func handleVoiceTouchDrag(_ sender: UIButton, forEvent event: UIEvent) {
+        guard isHoldingVoiceButton, let touch = event.allTouches?.first else { return }
+        let currentY = touch.location(in: view).y
+        let upwardDrag = Double(voicePressOriginY - currentY)
+        updateHoldVoiceCancelZone(upwardDragPoints: upwardDrag)
+    }
+
+    private func updateHoldVoiceCancelZone(upwardDragPoints: Double) {
+        guard isHoldingVoiceButton else { return }
+        let nowInCancel = HoldToTalkGestureDecision.isInCancelZone(upwardDragPoints: upwardDragPoints)
+        if nowInCancel != isVoiceInCancelZone {
+            isVoiceInCancelZone = nowInCancel
+            if nowInCancel {
+                notifyHaptic.notificationOccurred(.warning)
+            } else {
+                lightHaptic.impactOccurred()
+            }
+            refreshCurrentVoiceButtonAppearance()
+        }
+    }
+
+    @objc private func handleVoiceTouchUp(_ sender: UIButton) {
+        guard !isSecureFieldActive else { return }
+
+        // If channel was offline at touchDown -> treat as clean activation tap (never trigger cancel/short-tap error!)
+        if !isHoldingVoiceButton {
+            config = sharedStore.loadConfig()
+            if let st = latestVoiceState, st.status == .processing, st.isFresh(maxAgeSeconds: 30) {
+                return
+            }
+            lightHaptic.impactOccurred()
+            let modeParam = (selectedVoiceMode == .direct) ? "direct" : "polish"
+            if config.enableBackgroundVoiceKeepAlive {
+                openContainingAppURL("cuekey://voice-activate?mode=\(modeParam)")
+            } else {
+                openContainingAppURL("cuekey://voice-relay?mode=\(modeParam)")
+            }
+            return
+        }
+
+        let elapsed = voicePressStartDate.map { Date().timeIntervalSince($0) } ?? 0
+        finishHoldVoiceGesture(elapsedSeconds: elapsed, wasSystemCancelled: false)
+    }
+
+    @objc private func handleVoiceTouchCancel(_ sender: UIButton) {
+        guard isHoldingVoiceButton else { return }
+        let elapsed = voicePressStartDate.map { Date().timeIntervalSince($0) } ?? 0
+        finishHoldVoiceGesture(elapsedSeconds: elapsed, wasSystemCancelled: true)
+    }
+
+    @discardableResult
+    private func finishHoldVoiceGesture(
+        elapsedSeconds: TimeInterval,
+        wasSystemCancelled: Bool
+    ) -> HoldToTalkGestureDecision.ReleaseOutcome {
+        let sessionId = activeVoiceSessionId ?? latestVoiceState?.sessionId ?? UUID().uuidString
+        let wasCancelZone = isVoiceInCancelZone
+
+        isHoldingVoiceButton = false
+        isVoiceInCancelZone = false
+        voicePressStartDate = nil
+        activeVoiceSessionId = nil
+
+        let outcome = HoldToTalkGestureDecision.resolveRelease(
+            elapsedSeconds: elapsedSeconds,
+            isInCancelZone: wasCancelZone,
+            wasSystemCancelled: wasSystemCancelled
+        )
+
+        switch outcome {
+        case .commitStop:
+            lightHaptic.impactOccurred()
+            let stopCmd = BackgroundVoiceCommand(id: sessionId, action: .stop, mode: selectedVoiceMode)
             sharedStore.saveVoiceCommand(stopCmd)
             CueKeyDarwinNotifier.shared.post(.voiceRequestStop)
-            var optimistic = state
-            optimistic.status = .processing
-            optimistic.statusMessage = "正在转写…"
-            optimistic.updatedAtEpochMs = Int64(Date().timeIntervalSince1970 * 1000)
-            latestVoiceState = optimistic
-            syncVoicePollTimerIfNeeded()
-            renderPanel()
-            return
-        }
-
-        // If optional 30s background keep-alive channel is alive -> send Darwin start (ZERO jump!)
-        if sharedStore.loadBackgroundVoiceHeartbeat()?.isAlive() == true {
-            let sessionId = UUID().uuidString
-            let startCmd = BackgroundVoiceCommand(id: sessionId, action: .start, mode: selectedVoiceMode)
-            sharedStore.saveVoiceCommand(startCmd)
-            CueKeyDarwinNotifier.shared.post(.voiceRequestStart)
+            let procMsg = selectedVoiceMode == .direct ? strings.voiceProcessingDirect : strings.voiceProcessingPolish
             latestVoiceState = BackgroundVoiceState(
                 sessionId: sessionId,
-                status: .recording,
+                status: .processing,
                 mode: selectedVoiceMode,
-                statusMessage: "正在聆听…"
+                statusMessage: procMsg
             )
             syncVoicePollTimerIfNeeded()
-            renderPanel()
-            return
-        }
+            refreshCurrentVoiceButtonAppearance()
 
-        let modeParam = (selectedVoiceMode == .direct) ? "direct" : "polish"
-        if config.enableBackgroundVoiceKeepAlive {
-            // Opt-in 30s keep-alive mode: activate background channel once
-            openContainingAppURL("cuekey://voice-activate?mode=\(modeParam)")
-        } else {
-            // Default zero-keep-alive mode: single-shot recording with immediate mic release on stop!
-            openContainingAppURL("cuekey://voice?mode=\(modeParam)")
+        case .slideUpCancel:
+            let cancelCmd = BackgroundVoiceCommand(id: sessionId, action: .cancel, mode: selectedVoiceMode)
+            sharedStore.saveVoiceCommand(cancelCmd)
+            CueKeyDarwinNotifier.shared.post(.voiceRequestCancel)
+            latestVoiceState = BackgroundVoiceState(
+                sessionId: sessionId,
+                status: .ready,
+                mode: selectedVoiceMode,
+                statusMessage: strings.voiceCancelledToast,
+                consumed: true
+            )
+            syncVoicePollTimerIfNeeded()
+            refreshCurrentVoiceButtonAppearance()
+            showToast(strings.voiceCancelledToast, isError: false)
+
+        case .tooShortCancel:
+            let cancelCmd = BackgroundVoiceCommand(id: sessionId, action: .cancel, mode: selectedVoiceMode)
+            sharedStore.saveVoiceCommand(cancelCmd)
+            CueKeyDarwinNotifier.shared.post(.voiceRequestCancel)
+            latestVoiceState = BackgroundVoiceState(
+                sessionId: sessionId,
+                status: .ready,
+                mode: selectedVoiceMode,
+                statusMessage: strings.voiceTooShortToast,
+                consumed: true
+            )
+            syncVoicePollTimerIfNeeded()
+            refreshCurrentVoiceButtonAppearance()
+            showToast(strings.voiceTooShortToast, isError: true)
+
+        case .systemCancel:
+            let cancelCmd = BackgroundVoiceCommand(id: sessionId, action: .cancel, mode: selectedVoiceMode)
+            sharedStore.saveVoiceCommand(cancelCmd)
+            CueKeyDarwinNotifier.shared.post(.voiceRequestCancel)
+            latestVoiceState = BackgroundVoiceState(
+                sessionId: sessionId,
+                status: .ready,
+                mode: selectedVoiceMode,
+                statusMessage: strings.voiceCancelledToast,
+                consumed: true
+            )
+            syncVoicePollTimerIfNeeded()
+            refreshCurrentVoiceButtonAppearance()
         }
+        return outcome
     }
 
     private func consumePendingVoiceResultsIfAvailable() {
@@ -2575,6 +2830,89 @@ public final class KeyboardViewController: UIInputViewController {
 
     func debugTapDeactivateMic() {
         handleDeactivateBackgroundMic()
+    }
+
+    var debugVoicePrimaryText: String {
+        currentVoicePrimaryLabel?.text ?? ""
+    }
+
+    var debugVoiceSubText: String {
+        currentVoiceSubLabel?.text ?? ""
+    }
+
+    var debugVoiceSpinnerAnimating: Bool {
+        currentVoiceSpinner?.isAnimating ?? false
+    }
+
+    func debugSetVoiceChannelState(
+        online: Bool,
+        keepAliveEnabled: Bool = true,
+        idleTimeoutSeconds: Int = 60
+    ) {
+        var cfg = sharedStore.loadConfig()
+        cfg.enableBackgroundVoiceKeepAlive = keepAliveEnabled
+        cfg.voiceIdleTimeoutSeconds = idleTimeoutSeconds
+        sharedStore.saveConfig(cfg)
+        sharedStore.saveBackgroundVoiceHeartbeat(BackgroundVoiceHeartbeat(
+            isActive: online,
+            heartbeatAtEpochMs: Int64(Date().timeIntervalSince1970 * 1000),
+            idleTimeoutSeconds: TimeInterval(idleTimeoutSeconds)
+        ))
+        isHoldingVoiceButton = false
+        isVoiceInCancelZone = false
+        voicePressStartDate = nil
+        latestVoiceState = BackgroundVoiceState(
+            status: online ? .ready : .idle,
+            mode: selectedVoiceMode,
+            consumed: true
+        )
+        debugSetIdle(hideToast: true)
+    }
+
+    func debugSimulateVoiceTouchDown() {
+        beginHoldVoiceRecording(originY: 250)
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
+    }
+
+    func debugSimulateVoiceDragUp(points: Double) {
+        updateHoldVoiceCancelZone(upwardDragPoints: points)
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
+    }
+
+    @discardableResult
+    func debugSimulateVoiceRelease(
+        elapsedSeconds: TimeInterval,
+        wasSystemCancelled: Bool = false
+    ) -> HoldToTalkGestureDecision.ReleaseOutcome {
+        let outcome = finishHoldVoiceGesture(
+            elapsedSeconds: elapsedSeconds,
+            wasSystemCancelled: wasSystemCancelled
+        )
+        // Ensure toast (if any) renders immediately without CoreAnimation fade lag in snapshots
+        if !toastContainer.isHidden {
+            toastContainer.layer.removeAllAnimations()
+            toastContainer.alpha = 1
+        }
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
+        return outcome
+    }
+
+    func debugSetVoiceProcessing(mode: VoiceRelayMode) {
+        selectedVoiceMode = mode
+        isHoldingVoiceButton = false
+        isVoiceInCancelZone = false
+        let procState = BackgroundVoiceState(
+            sessionId: "qa-proc",
+            status: .processing,
+            mode: mode,
+            statusMessage: mode == .direct ? strings.voiceProcessingDirect : strings.voiceProcessingPolish
+        )
+        sharedStore.saveBackgroundVoiceState(procState, notify: false)
+        latestVoiceState = procState
+        debugSetIdle(hideToast: true)
     }
     #endif
 }

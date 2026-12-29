@@ -199,7 +199,7 @@ public final class AppStateStore: ObservableObject {
                 backgroundVoiceBridge.deactivateChannel(reason: "已切回单次录音模式，用完即刻释放麦克风")
                 activeVoiceRelayMode = mode
             }
-        } else if host == "voice" {
+        } else if host == "voice" || host == "voice-relay" {
             activeVoiceRelayMode = mode
         } else if host == "settings" {
             selectedTab = 2

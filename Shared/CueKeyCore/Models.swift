@@ -699,6 +699,8 @@ public struct AiConfig: Codable, Equatable, Sendable {
     public static let maxKeyboardHeightPercent = 62
     public static let compactKeyboardHeightPercent = 38
     public static let spaciousKeyboardHeightPercent = 56
+    public static let defaultVoiceIdleTimeoutSeconds = 60
+    public static let supportedVoiceIdleTimeouts = [30, 60, 180]
 
     public var baseUrl: String
     public var textModel: String
@@ -710,6 +712,7 @@ public struct AiConfig: Codable, Equatable, Sendable {
     public var voiceAutoCleanFillers: Bool
     public var voiceHotwordsAndReplacements: String
     public var enableBackgroundVoiceKeepAlive: Bool
+    public var voiceIdleTimeoutSeconds: Int
     public var disableThinking: Bool
     public var enableJevTrackB: Bool
     public var jevBaseUrl: String
@@ -733,7 +736,8 @@ public struct AiConfig: Codable, Equatable, Sendable {
         localAsrModelType: LocalAsrModelType = .senseVoiceMulti,
         voiceAutoCleanFillers: Bool = true,
         voiceHotwordsAndReplacements: String = "",
-        enableBackgroundVoiceKeepAlive: Bool = false,
+        enableBackgroundVoiceKeepAlive: Bool = true,
+        voiceIdleTimeoutSeconds: Int = AiConfig.defaultVoiceIdleTimeoutSeconds,
         disableThinking: Bool = true,
         enableJevTrackB: Bool = false,
         jevBaseUrl: String = "",
@@ -757,6 +761,7 @@ public struct AiConfig: Codable, Equatable, Sendable {
         self.voiceAutoCleanFillers = voiceAutoCleanFillers
         self.voiceHotwordsAndReplacements = voiceHotwordsAndReplacements
         self.enableBackgroundVoiceKeepAlive = enableBackgroundVoiceKeepAlive
+        self.voiceIdleTimeoutSeconds = voiceIdleTimeoutSeconds
         self.disableThinking = disableThinking
         self.enableJevTrackB = enableJevTrackB
         self.jevBaseUrl = jevBaseUrl
@@ -782,7 +787,8 @@ public struct AiConfig: Codable, Equatable, Sendable {
         self.localAsrModelType = try c.decodeIfPresent(LocalAsrModelType.self, forKey: .localAsrModelType) ?? .senseVoiceMulti
         self.voiceAutoCleanFillers = try c.decodeIfPresent(Bool.self, forKey: .voiceAutoCleanFillers) ?? true
         self.voiceHotwordsAndReplacements = try c.decodeIfPresent(String.self, forKey: .voiceHotwordsAndReplacements) ?? ""
-        self.enableBackgroundVoiceKeepAlive = try c.decodeIfPresent(Bool.self, forKey: .enableBackgroundVoiceKeepAlive) ?? false
+        self.enableBackgroundVoiceKeepAlive = try c.decodeIfPresent(Bool.self, forKey: .enableBackgroundVoiceKeepAlive) ?? true
+        self.voiceIdleTimeoutSeconds = try c.decodeIfPresent(Int.self, forKey: .voiceIdleTimeoutSeconds) ?? Self.defaultVoiceIdleTimeoutSeconds
         self.disableThinking = try c.decodeIfPresent(Bool.self, forKey: .disableThinking) ?? true
         self.enableJevTrackB = try c.decodeIfPresent(Bool.self, forKey: .enableJevTrackB) ?? false
         self.jevBaseUrl = try c.decodeIfPresent(String.self, forKey: .jevBaseUrl) ?? ""
@@ -803,6 +809,13 @@ public struct AiConfig: Codable, Equatable, Sendable {
 
     public func normalizedKeyboardHeightPercent() -> Int {
         Self.clampKeyboardHeightPercent(keyboardHeightPercent)
+    }
+
+    public func normalizedVoiceIdleTimeoutSeconds() -> Int {
+        if Self.supportedVoiceIdleTimeouts.contains(voiceIdleTimeoutSeconds) {
+            return voiceIdleTimeoutSeconds
+        }
+        return min(max(voiceIdleTimeoutSeconds, 30), 180)
     }
 
     public func withNormalizedKeyboardHeight() -> AiConfig {

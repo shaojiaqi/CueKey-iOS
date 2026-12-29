@@ -9,6 +9,7 @@ import CoreFoundation
 public enum CueKeyDarwinEvent: String, CaseIterable, Sendable {
     case voiceRequestStart = "chat.jiaqi.cuekey.ipc.voiceRequestStart"
     case voiceRequestStop = "chat.jiaqi.cuekey.ipc.voiceRequestStop"
+    case voiceRequestCancel = "chat.jiaqi.cuekey.ipc.voiceRequestCancel"
     case voiceRequestDeactivate = "chat.jiaqi.cuekey.ipc.voiceRequestDeactivate"
     case voiceRequestShutdown = "chat.jiaqi.cuekey.ipc.voiceRequestShutdown"
     case voiceStateChanged = "chat.jiaqi.cuekey.ipc.voiceStateChanged"
@@ -287,9 +288,9 @@ public struct BackgroundVoiceState: Codable, Equatable, Sendable {
     }
 }
 
-/// Written periodically by `BackgroundVoiceBridge` while the optional 30s keep-alive channel is active.
+/// Written periodically by `BackgroundVoiceBridge` while the background voice keep-alive channel is active.
 public struct BackgroundVoiceHeartbeat: Codable, Equatable, Sendable {
-    public static let defaultIdleTimeoutSeconds: TimeInterval = 30 // 30 seconds absolute auto mic-off
+    public static let defaultIdleTimeoutSeconds: TimeInterval = TimeInterval(AiConfig.defaultVoiceIdleTimeoutSeconds) // 60 seconds default auto mic-off
     public static let keyboardHideShutdownSeconds: TimeInterval = 10 // Auto-shutdown within 10s after keyboard hides
 
     public let isActive: Bool
@@ -374,6 +375,17 @@ public struct BackgroundVoiceLifecycleMachine: Equatable, Sendable {
         return false
     }
 
+    /// Transitions out of recording cleanly after cancellation (zero ASR/LLM).
+    /// Resets absolute deadline if keep-alive is enabled, or releases immediately if disabled.
+    @discardableResult
+    public mutating func cancelRecording(
+        now: Date = Date(),
+        keepAliveEnabled: Bool,
+        idleTimeoutSeconds: TimeInterval = BackgroundVoiceHeartbeat.defaultIdleTimeoutSeconds
+    ) -> Bool {
+        finishRecording(now: now, keepAliveEnabled: keepAliveEnabled, idleTimeoutSeconds: idleTimeoutSeconds)
+    }
+
     public mutating func setKeyboardHiddenAt(_ date: Date?) {
         self.keyboardHiddenAt = date
     }
@@ -407,7 +419,7 @@ public struct BackgroundVoiceLifecycleMachine: Equatable, Sendable {
 
         let remaining = deadline.timeIntervalSince(now)
         if remaining <= 0 {
-            return .shutdown(reason: "30 秒保活已到期，自动彻底释放麦克风")
+            return .shutdown(reason: "空闲保活已到期，自动彻底释放麦克风")
         }
         return .keepAlive(remainingSeconds: Int(ceil(remaining)))
     }
@@ -418,6 +430,49 @@ public struct BackgroundVoiceLifecycleMachine: Equatable, Sendable {
         self.idleDeadline = nil
         self.recordingDeadline = nil
         self.keyboardHiddenAt = nil
+    }
+}
+
+/// Pure Foundation hold-to-talk gesture state rules shared by Keyboard UI and unit tests:
+/// - Dragging upward >= 60pt enters the red cancel zone.
+/// - Releasing inside cancel zone -> `.slideUpCancel` (zero ASR/LLM token usage).
+/// - Releasing after < 350ms -> `.tooShortCancel` (anti-accidental-tap guard).
+/// - Normal release >= 350ms outside cancel zone -> `.commitStop`.
+/// - System `.touchCancel`: commits if held >= 500ms outside cancel zone, otherwise cancels cleanly.
+public enum HoldToTalkGestureDecision {
+    public static let cancelDragThresholdPoints: Double = 60.0
+    public static let minHoldDurationSeconds: TimeInterval = 0.35
+    public static let touchCancelCommitThresholdSeconds: TimeInterval = 0.50
+
+    public enum ReleaseOutcome: Equatable, Sendable {
+        case commitStop
+        case slideUpCancel
+        case tooShortCancel
+        case systemCancel
+    }
+
+    public static func isInCancelZone(upwardDragPoints: Double) -> Bool {
+        upwardDragPoints >= cancelDragThresholdPoints
+    }
+
+    public static func resolveRelease(
+        elapsedSeconds: TimeInterval,
+        isInCancelZone: Bool,
+        wasSystemCancelled: Bool
+    ) -> ReleaseOutcome {
+        if wasSystemCancelled {
+            if !isInCancelZone && elapsedSeconds >= touchCancelCommitThresholdSeconds {
+                return .commitStop
+            }
+            return .systemCancel
+        }
+        if isInCancelZone {
+            return .slideUpCancel
+        }
+        if elapsedSeconds < minHoldDurationSeconds {
+            return .tooShortCancel
+        }
+        return .commitStop
     }
 }
 

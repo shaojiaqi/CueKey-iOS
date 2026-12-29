@@ -46,6 +46,7 @@ struct HomeTabView: View {
         BackgroundVoiceStatusCard(
             bridge: appState.backgroundVoiceBridge,
             keepAliveEnabled: appState.config.enableBackgroundVoiceKeepAlive,
+            idleTimeoutSeconds: appState.config.normalizedVoiceIdleTimeoutSeconds(),
             onOpenVoiceSettings: { appState.selectedTab = 2 },
             onStartSingleShotVoice: { appState.activeVoiceRelayMode = .polish }
         )
@@ -356,8 +357,13 @@ struct HomeTabView: View {
 private struct BackgroundVoiceStatusCard: View {
     @ObservedObject var bridge: BackgroundVoiceBridge
     let keepAliveEnabled: Bool
+    let idleTimeoutSeconds: Int
     let onOpenVoiceSettings: () -> Void
     let onStartSingleShotVoice: () -> Void
+
+    private var timeoutLabel: String {
+        idleTimeoutSeconds >= 180 ? "3 分钟" : "\(idleTimeoutSeconds) 秒"
+    }
 
     var body: some View {
         GroupBox {
@@ -366,12 +372,12 @@ private struct BackgroundVoiceStatusCard: View {
                     HStack(spacing: 8) {
                         Image(systemName: "checkmark.circle.fill")
                             .foregroundStyle(.green)
-                        Text("连聊免跳转保活中 · 请点左上角返回微信")
+                        Text("免跳转按住说话已就绪 · 请点左上角返回微信")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.green)
                     }
 
-                    Text("剩余约 \(max(1, bridge.idleRemainingSeconds)) 秒（最长 30 秒，或收起键盘 10 秒自动关麦），也可点下方按钮或键盘内「关麦」立即释放。")
+                    Text("剩余约 \(max(1, bridge.idleRemainingSeconds)) 秒（最长 \(timeoutLabel)，或收起键盘 10 秒自动关麦灭橙点），也可点下方按钮或键盘内「关麦」立即释放。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
 
@@ -393,11 +399,11 @@ private struct BackgroundVoiceStatusCard: View {
                     HStack(spacing: 8) {
                         Image(systemName: "checkmark.shield.fill")
                             .foregroundStyle(.green)
-                        Text("零后台占麦模式（默认）")
+                        Text("单次录音零占麦模式")
                             .font(.subheadline.weight(.semibold))
                     }
 
-                    Text("日常待机与快捷指令 100% 不碰麦克风；语音录完即刻销毁音频引擎并释放麦克风，顶部绝不常驻橙色条。如需连聊免跳转，可在「模型与语音」开启 30 秒保活。")
+                    Text("日常待机与快捷指令 100% 不碰麦克风；语音录完即刻销毁音频引擎并释放麦克风，顶部绝不常驻橙色条。如需微信内按住说话免跳转，可在「模型与语音」开启。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
 
@@ -419,12 +425,12 @@ private struct BackgroundVoiceStatusCard: View {
                         Button {
                             onOpenVoiceSettings()
                         } label: {
-                            Label("保活开关", systemImage: CueKeySymbols.settings)
+                            Label("语音设置", systemImage: CueKeySymbols.settings)
                         }
                         .buttonStyle(.bordered)
                     }
                 } else {
-                    Text("已开启 30 秒连聊免跳转保活：切回微信后点语音无需跳转，30 秒到期或收起键盘 10 秒自动彻底释放麦克风。")
+                    Text("默认支持微信内「按住说话 · 松开即停 · 上滑取消」免跳转闭环：App 启动绝不摸麦，激活后空闲 \(timeoutLabel) 或收起键盘 10 秒自动彻底释放麦克风。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
 
@@ -438,22 +444,34 @@ private struct BackgroundVoiceStatusCard: View {
                         Button {
                             bridge.activateChannel(preferredMode: .polish)
                         } label: {
-                            Label("开启 30 秒免跳转通道", systemImage: CueKeySymbols.mic)
-                                .frame(maxWidth: .infinity)
+                            HStack(spacing: 5) {
+                                Image(systemName: CueKeySymbols.mic)
+                                Text("激活语音通道")
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.85)
+                            }
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.borderedProminent)
 
                         Button(role: .destructive) {
                             bridge.deactivateChannel(reason: "已手动立即释放麦克风")
                         } label: {
-                            Label("立即释放麦克风", systemImage: CueKeySymbols.micSlash)
+                            HStack(spacing: 5) {
+                                Image(systemName: CueKeySymbols.micSlash)
+                                Text("立即关麦")
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.85)
+                            }
+                            .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.bordered)
                     }
                 }
             }
         } label: {
-            Label("语音与麦克风释放", systemImage: CueKeySymbols.waveform)
+            Label("按住说话与麦克风释放", systemImage: CueKeySymbols.waveform)
                 .font(.subheadline.bold())
         }
     }

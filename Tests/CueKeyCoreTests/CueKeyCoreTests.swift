@@ -94,7 +94,8 @@ final class CueKeyCoreTests: XCTestCase {
         XCTAssertTrue(bundle.apiKeysExcluded)
         XCTAssertEqual(bundle.config.themeMode, .dark)
         XCTAssertEqual(bundle.config.appLanguage, .zhHK)
-        XCTAssertEqual(bundle.config.enableBackgroundVoiceKeepAlive, false)
+        XCTAssertEqual(bundle.config.enableBackgroundVoiceKeepAlive, true)
+        XCTAssertEqual(bundle.config.voiceIdleTimeoutSeconds, 60)
         XCTAssertEqual(bundle.config.keyboardHeightPercent, AiConfig.maxKeyboardHeightPercent) // Clamped from 90 -> 62
         XCTAssertEqual(bundle.selfProfile.facts, "住在上海，喜欢手冲咖啡和骑行")
         XCTAssertEqual(bundle.personas.first?.extraFields["stage"], "见过一次")
@@ -673,20 +674,75 @@ final class CueKeyCoreTests: XCTestCase {
         XCTAssertEqual(CueKeyFormatter.returnKeyTitle(forReturnKeyTypeRawValue: 0, language: .en), "Return")
     }
 
-    func testBackgroundVoiceThirtySecondThresholdAndShutdownEvent() {
-        XCTAssertFalse(AiConfig().enableBackgroundVoiceKeepAlive)
-        XCTAssertEqual(BackgroundVoiceHeartbeat.defaultIdleTimeoutSeconds, 30)
+    func testBackgroundVoiceSixtySecondDefaultThresholdAndCancelShutdownEvents() {
+        let defaultCfg = AiConfig()
+        XCTAssertTrue(defaultCfg.enableBackgroundVoiceKeepAlive)
+        XCTAssertEqual(defaultCfg.voiceIdleTimeoutSeconds, 60)
+        XCTAssertEqual(defaultCfg.normalizedVoiceIdleTimeoutSeconds(), 60)
+        XCTAssertEqual(BackgroundVoiceHeartbeat.defaultIdleTimeoutSeconds, 60)
         XCTAssertEqual(BackgroundVoiceHeartbeat.keyboardHideShutdownSeconds, 10)
         let hb = BackgroundVoiceHeartbeat(isActive: true)
-        XCTAssertEqual(hb.idleTimeoutSeconds, 30)
+        XCTAssertEqual(hb.idleTimeoutSeconds, 60)
 
-        let exp = expectation(description: "Darwin voiceRequestShutdown delivered")
-        let token = CueKeyDarwinNotifier.shared.observe(.voiceRequestShutdown) {
-            exp.fulfill()
+        let shutdownExp = expectation(description: "Darwin voiceRequestShutdown delivered")
+        let shutdownToken = CueKeyDarwinNotifier.shared.observe(.voiceRequestShutdown) {
+            shutdownExp.fulfill()
         }
-        defer { token.invalidate() }
+        defer { shutdownToken.invalidate() }
         CueKeyDarwinNotifier.shared.post(.voiceRequestShutdown)
-        wait(for: [exp], timeout: 2.0)
+
+        let cancelExp = expectation(description: "Darwin voiceRequestCancel delivered")
+        let cancelToken = CueKeyDarwinNotifier.shared.observe(.voiceRequestCancel) {
+            cancelExp.fulfill()
+        }
+        defer { cancelToken.invalidate() }
+        CueKeyDarwinNotifier.shared.post(.voiceRequestCancel)
+
+        wait(for: [shutdownExp, cancelExp], timeout: 2.0)
+    }
+
+    func testHoldToTalkGestureDecisionAllBranches() {
+        // Dragging upward >= 60pt enters cancel zone; sliding back down exits cancel zone
+        XCTAssertFalse(HoldToTalkGestureDecision.isInCancelZone(upwardDragPoints: 0))
+        XCTAssertFalse(HoldToTalkGestureDecision.isInCancelZone(upwardDragPoints: 59.9))
+        XCTAssertTrue(HoldToTalkGestureDecision.isInCancelZone(upwardDragPoints: 60.0))
+        XCTAssertTrue(HoldToTalkGestureDecision.isInCancelZone(upwardDragPoints: 95.0))
+
+        // Normal release >= 350ms outside cancel zone -> commitStop
+        XCTAssertEqual(
+            HoldToTalkGestureDecision.resolveRelease(elapsedSeconds: 0.35, isInCancelZone: false, wasSystemCancelled: false),
+            .commitStop
+        )
+        XCTAssertEqual(
+            HoldToTalkGestureDecision.resolveRelease(elapsedSeconds: 2.4, isInCancelZone: false, wasSystemCancelled: false),
+            .commitStop
+        )
+
+        // Slide-up cancel -> slideUpCancel (even if held > 350ms)
+        XCTAssertEqual(
+            HoldToTalkGestureDecision.resolveRelease(elapsedSeconds: 1.5, isInCancelZone: true, wasSystemCancelled: false),
+            .slideUpCancel
+        )
+
+        // Anti-accidental-tap < 350ms -> tooShortCancel
+        XCTAssertEqual(
+            HoldToTalkGestureDecision.resolveRelease(elapsedSeconds: 0.20, isInCancelZone: false, wasSystemCancelled: false),
+            .tooShortCancel
+        )
+
+        // System .touchCancel fault tolerance: >= 500ms outside cancel zone commits; otherwise cancels cleanly
+        XCTAssertEqual(
+            HoldToTalkGestureDecision.resolveRelease(elapsedSeconds: 0.50, isInCancelZone: false, wasSystemCancelled: true),
+            .commitStop
+        )
+        XCTAssertEqual(
+            HoldToTalkGestureDecision.resolveRelease(elapsedSeconds: 0.45, isInCancelZone: false, wasSystemCancelled: true),
+            .systemCancel
+        )
+        XCTAssertEqual(
+            HoldToTalkGestureDecision.resolveRelease(elapsedSeconds: 1.2, isInCancelZone: true, wasSystemCancelled: true),
+            .systemCancel
+        )
     }
 
     func testBackgroundVoiceLifecycleDeadlineNeverExtendedByHeartbeatsAndImmediateRelease() {
@@ -694,30 +750,30 @@ final class CueKeyCoreTests: XCTestCase {
         var machine = BackgroundVoiceLifecycleMachine()
         XCTAssertEqual(machine.evaluateTick(now: t0), .inactive)
 
-        // 1. Activate optional 30s keep-alive -> absolute deadline is t0 + 30s
-        machine.activate(now: t0, keepAliveEnabled: true, idleTimeoutSeconds: 30)
+        // 1. Activate default 60s keep-alive -> absolute deadline is t0 + 60s
+        machine.activate(now: t0, keepAliveEnabled: true, idleTimeoutSeconds: 60)
         let originalDeadline = machine.idleDeadline
-        XCTAssertEqual(originalDeadline, t0.addingTimeInterval(30))
+        XCTAssertEqual(originalDeadline, t0.addingTimeInterval(60))
 
-        // Heartbeat ticks at +5s, +15s, +29s MUST NEVER extend or mutate idleDeadline
-        XCTAssertEqual(machine.evaluateTick(now: t0.addingTimeInterval(5)), .keepAlive(remainingSeconds: 25))
+        // Heartbeat ticks at +10s, +30s, +59s MUST NEVER extend or mutate idleDeadline
+        XCTAssertEqual(machine.evaluateTick(now: t0.addingTimeInterval(10)), .keepAlive(remainingSeconds: 50))
         XCTAssertEqual(machine.idleDeadline, originalDeadline)
-        XCTAssertEqual(machine.evaluateTick(now: t0.addingTimeInterval(15)), .keepAlive(remainingSeconds: 15))
+        XCTAssertEqual(machine.evaluateTick(now: t0.addingTimeInterval(30)), .keepAlive(remainingSeconds: 30))
         XCTAssertEqual(machine.idleDeadline, originalDeadline)
-        XCTAssertEqual(machine.evaluateTick(now: t0.addingTimeInterval(29)), .keepAlive(remainingSeconds: 1))
+        XCTAssertEqual(machine.evaluateTick(now: t0.addingTimeInterval(59)), .keepAlive(remainingSeconds: 1))
         XCTAssertEqual(machine.idleDeadline, originalDeadline)
 
-        // At +30s absolute deadline -> unconditional shutdown!
-        if case .shutdown = machine.evaluateTick(now: t0.addingTimeInterval(30)) {
+        // At +60s absolute deadline -> unconditional shutdown!
+        if case .shutdown = machine.evaluateTick(now: t0.addingTimeInterval(60)) {
             // Expected
         } else {
-            XCTFail("Expected unconditional .shutdown when absolute 30s deadline expires")
+            XCTFail("Expected unconditional .shutdown when absolute 60s deadline expires")
         }
 
-        // 2. Keyboard hidden for 10s -> unconditional shutdown even before 30s deadline
-        machine.activate(now: t0, keepAliveEnabled: true, idleTimeoutSeconds: 30)
+        // 2. Keyboard hidden for 10s -> unconditional shutdown even before 60s deadline
+        machine.activate(now: t0, keepAliveEnabled: true, idleTimeoutSeconds: 60)
         machine.setKeyboardHiddenAt(t0.addingTimeInterval(4))
-        XCTAssertEqual(machine.evaluateTick(now: t0.addingTimeInterval(13)), .keepAlive(remainingSeconds: 17))
+        XCTAssertEqual(machine.evaluateTick(now: t0.addingTimeInterval(13)), .keepAlive(remainingSeconds: 47))
         if case .shutdown = machine.evaluateTick(now: t0.addingTimeInterval(14)) {
             // Expected: 10s after keyboard hid at t0+4
         } else {
@@ -725,19 +781,23 @@ final class CueKeyCoreTests: XCTestCase {
         }
         // Re-opening keyboard clears hidden marker
         machine.setKeyboardHiddenAt(nil)
-        XCTAssertEqual(machine.evaluateTick(now: t0.addingTimeInterval(14)), .keepAlive(remainingSeconds: 16))
+        XCTAssertEqual(machine.evaluateTick(now: t0.addingTimeInterval(14)), .keepAlive(remainingSeconds: 46))
 
-        // 3. Default zero-keep-alive mode: finishRecording MUST immediately release mic hardware
+        // 3. Cancel recording cleanly resets deadline when keep-alive is ON, or releases immediately when OFF
         machine.beginRecording(now: t0.addingTimeInterval(15), maxRecordingSeconds: 60)
-        XCTAssertTrue(machine.isRecording)
-        let shouldReleaseNow = machine.finishRecording(now: t0.addingTimeInterval(18), keepAliveEnabled: false)
+        let releasedOnCancelKeepAlive = machine.cancelRecording(now: t0.addingTimeInterval(17), keepAliveEnabled: true, idleTimeoutSeconds: 60)
+        XCTAssertFalse(releasedOnCancelKeepAlive)
+        XCTAssertEqual(machine.idleDeadline, t0.addingTimeInterval(77))
+
+        machine.beginRecording(now: t0.addingTimeInterval(18), maxRecordingSeconds: 60)
+        let shouldReleaseNow = machine.finishRecording(now: t0.addingTimeInterval(20), keepAliveEnabled: false)
         XCTAssertTrue(shouldReleaseNow)
         XCTAssertFalse(machine.isActive)
         XCTAssertNil(machine.idleDeadline)
-        XCTAssertEqual(machine.evaluateTick(now: t0.addingTimeInterval(19)), .inactive)
+        XCTAssertEqual(machine.evaluateTick(now: t0.addingTimeInterval(21)), .inactive)
 
         // 4. Stuck recording past maxRecordingSeconds -> forces stopStuckRecording
-        machine.activate(now: t0, keepAliveEnabled: true, idleTimeoutSeconds: 30)
+        machine.activate(now: t0, keepAliveEnabled: true, idleTimeoutSeconds: 60)
         machine.beginRecording(now: t0.addingTimeInterval(2), maxRecordingSeconds: 60)
         XCTAssertEqual(machine.evaluateTick(now: t0.addingTimeInterval(62)), .stopStuckRecording)
     }

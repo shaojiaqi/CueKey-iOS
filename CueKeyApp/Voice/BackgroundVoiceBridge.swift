@@ -16,7 +16,7 @@ import CueKeyCore
 ///   release `AVAudioEngine` (`nil`) -> `setCategory(.ambient)` -> `setActive(false, options: .notifyOthersOnDeactivation)`.
 @MainActor
 public final class BackgroundVoiceBridge: ObservableObject {
-    public static let idleAutoSleepSeconds: TimeInterval = BackgroundVoiceHeartbeat.defaultIdleTimeoutSeconds // 30s
+    public static let idleAutoSleepSeconds: TimeInterval = BackgroundVoiceHeartbeat.defaultIdleTimeoutSeconds // 60s default
     private static let heartbeatPublishEveryTicks: Int = 3
 
     @Published public private(set) var isChannelActive: Bool = false
@@ -24,6 +24,7 @@ public final class BackgroundVoiceBridge: ObservableObject {
     @Published public private(set) var statusBannerMessage: String = ""
     @Published public private(set) var idleRemainingSeconds: Int = 0
     @Published public private(set) var lastActivationMode: VoiceRelayMode?
+    @Published public private(set) var cancelledSessionCount: Int = 0
 
     private weak var appState: AppStateStore?
     private let sharedStore: CueKeySharedStore
@@ -105,6 +106,7 @@ public final class BackgroundVoiceBridge: ObservableObject {
 
     private var startObserver: CueKeyDarwinObserverToken?
     private var stopObserver: CueKeyDarwinObserverToken?
+    private var cancelObserver: CueKeyDarwinObserverToken?
     private var deactivateObserver: CueKeyDarwinObserverToken?
     private var shutdownObserver: CueKeyDarwinObserverToken?
     private var interruptionObserver: NSObjectProtocol?
@@ -122,6 +124,7 @@ public final class BackgroundVoiceBridge: ObservableObject {
     deinit {
         startObserver?.invalidate()
         stopObserver?.invalidate()
+        cancelObserver?.invalidate()
         deactivateObserver?.invalidate()
         shutdownObserver?.invalidate()
         watchdogTimer?.cancel()
@@ -129,6 +132,10 @@ public final class BackgroundVoiceBridge: ObservableObject {
         if let interruptionObserver {
             NotificationCenter.default.removeObserver(interruptionObserver)
         }
+    }
+
+    private func configuredIdleTimeoutSeconds() -> TimeInterval {
+        TimeInterval(sharedStore.loadConfig().normalizedVoiceIdleTimeoutSeconds())
     }
 
     // MARK: - Public Controls
@@ -235,6 +242,11 @@ public final class BackgroundVoiceBridge: ObservableObject {
                 self?.handleDarwinStopRequest()
             }
         }
+        cancelObserver = CueKeyDarwinNotifier.shared.observe(.voiceRequestCancel) { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.handleDarwinCancelRequest()
+            }
+        }
         deactivateObserver = CueKeyDarwinNotifier.shared.observe(.voiceRequestDeactivate) { [weak self] in
             Task { @MainActor [weak self] in
                 self?.deactivateChannel(reason: "已在键盘一键关麦")
@@ -322,6 +334,48 @@ public final class BackgroundVoiceBridge: ObservableObject {
         finishRecordingAndProcess()
     }
 
+    /// Immediately discards captured PCM buffer with ZERO VAD / ASR / LLM network calls.
+    public func handleDarwinCancelRequest() {
+        stopLevelTimer()
+        _ = drainCapturedPcm()
+        cancelledSessionCount += 1
+
+        let config = sharedStore.loadConfig()
+        let timeout = TimeInterval(config.normalizedVoiceIdleTimeoutSeconds())
+        let shouldReleaseImmediately = lifecycle.cancelRecording(
+            now: Date(),
+            keepAliveEnabled: config.enableBackgroundVoiceKeepAlive,
+            idleTimeoutSeconds: timeout
+        )
+        if shouldReleaseImmediately || !isChannelActive {
+            stopWatchdogTimer()
+            teardownAudioHardwareAndDeactivateSession(forceSessionDeactivate: true)
+            isChannelActive = false
+            activeSessionStatus = .idle
+            idleRemainingSeconds = 0
+            statusBannerMessage = "已取消录音并释放麦克风"
+            publishHeartbeat(isActive: false)
+            sharedStore.saveBackgroundVoiceState(BackgroundVoiceState(
+                sessionId: activeSessionId ?? UUID().uuidString,
+                status: .idle,
+                mode: activeMode,
+                statusMessage: "已取消录音",
+                consumed: true
+            ))
+        } else {
+            activeSessionStatus = .ready
+            idleRemainingSeconds = Int(timeout)
+            statusBannerMessage = "已取消录音（零 Token 消耗），\(Int(timeout)) 秒无操作自动关麦"
+            sharedStore.saveBackgroundVoiceState(BackgroundVoiceState(
+                sessionId: activeSessionId ?? UUID().uuidString,
+                status: .ready,
+                mode: activeMode,
+                statusMessage: "已取消录音",
+                consumed: true
+            ))
+        }
+    }
+
     // MARK: - Single Unified Audio Engine (Allocated Lazily, Destroyed Completely on Teardown)
 
     private func startUnifiedAudioEngine() {
@@ -394,16 +448,17 @@ public final class BackgroundVoiceBridge: ObservableObject {
             self.audioEngine = engine
             self.silentPlayer = player
 
+            let timeout = configuredIdleTimeoutSeconds()
             setCapturing(false, clearBuffer: true)
             lifecycle.activate(
                 now: Date(),
                 keepAliveEnabled: true,
-                idleTimeoutSeconds: Self.idleAutoSleepSeconds
+                idleTimeoutSeconds: timeout
             )
             isChannelActive = true
             activeSessionStatus = .ready
-            idleRemainingSeconds = Int(Self.idleAutoSleepSeconds)
-            statusBannerMessage = "30 秒免跳转保活已开启 · 请点左上角返回原 App（到期或收起键盘 10 秒自动关麦）"
+            idleRemainingSeconds = Int(timeout)
+            statusBannerMessage = "免跳转语音通道已就绪 · 请点左上角返回原 App（\(Int(timeout)) 秒无操作或收起键盘 10 秒自动关麦）"
 
             publishHeartbeat(isActive: true)
             sharedStore.updateIpcDiagnostics { diag in
@@ -412,7 +467,7 @@ public final class BackgroundVoiceBridge: ObservableObject {
             sharedStore.saveBackgroundVoiceState(BackgroundVoiceState(
                 status: .ready,
                 mode: lastActivationMode ?? .direct,
-                statusMessage: "免跳转语音已就绪（30秒自动关麦）"
+                statusMessage: "免跳转语音已就绪（\(Int(timeout))秒自动关麦）"
             ))
 
             startWatchdogTimer()
@@ -560,7 +615,7 @@ public final class BackgroundVoiceBridge: ObservableObject {
         sharedStore.saveBackgroundVoiceHeartbeat(BackgroundVoiceHeartbeat(
             isActive: isActive,
             heartbeatAtEpochMs: Int64(Date().timeIntervalSince1970 * 1000),
-            idleTimeoutSeconds: Self.idleAutoSleepSeconds
+            idleTimeoutSeconds: configuredIdleTimeoutSeconds()
         ))
     }
 
@@ -639,12 +694,13 @@ public final class BackgroundVoiceBridge: ObservableObject {
         let mode = activeMode
         let capturedPcm = drainCapturedPcm()
         let config = sharedStore.loadConfig()
+        let timeout = TimeInterval(config.normalizedVoiceIdleTimeoutSeconds())
 
-        // Evaluate immediate-release vs optional 30s keep-alive synchronously BEFORE network ASR!
+        // Evaluate immediate-release vs keep-alive synchronously BEFORE network ASR!
         let shouldReleaseImmediately = lifecycle.finishRecording(
             now: Date(),
             keepAliveEnabled: config.enableBackgroundVoiceKeepAlive,
-            idleTimeoutSeconds: Self.idleAutoSleepSeconds
+            idleTimeoutSeconds: timeout
         )
         if shouldReleaseImmediately {
             stopWatchdogTimer()
@@ -653,7 +709,7 @@ public final class BackgroundVoiceBridge: ObservableObject {
             idleRemainingSeconds = 0
             publishHeartbeat(isActive: false)
         } else {
-            idleRemainingSeconds = Int(Self.idleAutoSleepSeconds)
+            idleRemainingSeconds = Int(timeout)
         }
 
         let energy = VoiceActivityDetector.analyzePcmSpeechEnergy(

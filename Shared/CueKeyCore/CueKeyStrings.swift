@@ -60,6 +60,29 @@ public enum CueKeyStrings {
         public let homeLiveBroadcastTitle: String
         public let homeSandboxTitle: String
         public let openIosSettings: String
+
+        // Hold-to-Talk Voice (v1.1.6 trilingual)
+        public let voiceHoldDirectTitle: String
+        public let voiceHoldPolishTitle: String
+        public let voiceActivateTitle: String
+        public let voiceActivateSubtitle: String
+        public let voiceSingleShotTitle: String
+        public let voiceSingleShotSubtitle: String
+        public let voiceListeningTitle: String
+        public let voiceCancelZoneTitle: String
+        public let voiceCancelZoneSubtitle: String
+        public let voiceProcessingDirect: String
+        public let voiceProcessingPolish: String
+        public let voiceCancelledToast: String
+        public let voiceTooShortToast: String
+        public let voiceMicOffBtn: String
+        public let voiceSettingsKeepAliveToggle: String
+        public let voiceSettingsIdleTimeoutLabel: String
+        public let voiceReadyIdleFormat: String
+
+        public func formatVoiceReadySubtitle(timeoutSeconds: Int) -> String {
+            String(format: voiceReadyIdleFormat, timeoutSeconds)
+        }
     }
 
     public static func forLanguage(_ lang: AppLanguage) -> Pack {
@@ -109,7 +132,24 @@ public enum CueKeyStrings {
                 homeShortcutsGuideTitle: "快捷指令 + 背面轻点（推荐静默读屏）",
                 homeLiveBroadcastTitle: "可选：ReplayKit 直播读屏模式",
                 homeSandboxTitle: "内置沙盒测试框",
-                openIosSettings: "前往系统设置"
+                openIosSettings: "前往系统设置",
+                voiceHoldDirectTitle: "按住说话 · 语音直出",
+                voiceHoldPolishTitle: "按住说话 · 第一人称润色",
+                voiceActivateTitle: "点按激活免跳转语音通道",
+                voiceActivateSubtitle: "激活后返回微信即可按住说话",
+                voiceSingleShotTitle: "点按说话 · 用完即关麦",
+                voiceSingleShotSubtitle: "单次录音 · 录完立即释放麦克风",
+                voiceListeningTitle: "松开结束 · 上滑取消",
+                voiceCancelZoneTitle: "松开手指 · 取消录音",
+                voiceCancelZoneSubtitle: "零 Token · 下滑恢复录音",
+                voiceProcessingDirect: "正在转写…",
+                voiceProcessingPolish: "正在第一人称润色…",
+                voiceCancelledToast: "已取消录音",
+                voiceTooShortToast: "说话时间太短，请按住说话",
+                voiceMicOffBtn: "关麦",
+                voiceSettingsKeepAliveToggle: "免跳转语音通道（默认开，无操作自动灭橙点）",
+                voiceSettingsIdleTimeoutLabel: "空闲自动关麦时长",
+                voiceReadyIdleFormat: "免跳转就绪 · %d秒自动关麦"
             )
         case .zhHK:
             return Pack(
@@ -156,7 +196,24 @@ public enum CueKeyStrings {
                 homeShortcutsGuideTitle: "捷徑 + 輕點背面（推薦靜默讀圖）",
                 homeLiveBroadcastTitle: "可選：ReplayKit 直播讀畫面模式",
                 homeSandboxTitle: "內置沙盒測試框",
-                openIosSettings: "前往系統設定"
+                openIosSettings: "前往系統設定",
+                voiceHoldDirectTitle: "按住講嘢 · 語音直出",
+                voiceHoldPolishTitle: "按住講嘢 · 第一人稱潤飾",
+                voiceActivateTitle: "點按啟用免跳轉語音通道",
+                voiceActivateSubtitle: "啟用後返去微信即可按住講嘢",
+                voiceSingleShotTitle: "點按講嘢 · 用完即關咪",
+                voiceSingleShotSubtitle: "單次錄音 · 錄完即刻釋放咪高峰",
+                voiceListeningTitle: "鬆手結束 · 上滑取消",
+                voiceCancelZoneTitle: "鬆開手指 · 取消錄音",
+                voiceCancelZoneSubtitle: "零 Token · 下滑恢復錄音",
+                voiceProcessingDirect: "正在轉寫…",
+                voiceProcessingPolish: "正在第一人稱潤飾…",
+                voiceCancelledToast: "已取消錄音",
+                voiceTooShortToast: "講嘢時間太短，請按住講嘢",
+                voiceMicOffBtn: "關咪",
+                voiceSettingsKeepAliveToggle: "免跳轉語音通道（預設開，空閒自動滅橙點）",
+                voiceSettingsIdleTimeoutLabel: "空閒自動關咪時長",
+                voiceReadyIdleFormat: "免跳轉就緒 · %d秒自動關咪"
             )
         case .en:
             return Pack(
@@ -203,7 +260,24 @@ public enum CueKeyStrings {
                 homeShortcutsGuideTitle: "Shortcuts + Back Tap (Recommended)",
                 homeLiveBroadcastTitle: "Optional: ReplayKit Live Screen Mode",
                 homeSandboxTitle: "Built-in Sandbox Input",
-                openIosSettings: "Open iOS Settings"
+                openIosSettings: "Open iOS Settings",
+                voiceHoldDirectTitle: "Hold to Talk · Direct",
+                voiceHoldPolishTitle: "Hold to Talk · Polish",
+                voiceActivateTitle: "Tap to Activate No-Jump Voice",
+                voiceActivateSubtitle: "Return to chat to hold & talk",
+                voiceSingleShotTitle: "Tap to Speak · Auto Mic-Off",
+                voiceSingleShotSubtitle: "Single-shot · Releases mic immediately",
+                voiceListeningTitle: "Release to Send · Slide Up",
+                voiceCancelZoneTitle: "Release to Cancel",
+                voiceCancelZoneSubtitle: "Zero tokens · Slide down",
+                voiceProcessingDirect: "Transcribing…",
+                voiceProcessingPolish: "Polishing reply…",
+                voiceCancelledToast: "Recording cancelled",
+                voiceTooShortToast: "Too short — hold while speaking",
+                voiceMicOffBtn: "Mic Off",
+                voiceSettingsKeepAliveToggle: "No-Jump Voice Channel (auto mic-off on idle)",
+                voiceSettingsIdleTimeoutLabel: "Auto Mic-Off Timeout",
+                voiceReadyIdleFormat: "Ready · %ds auto mic-off"
             )
         }
     }

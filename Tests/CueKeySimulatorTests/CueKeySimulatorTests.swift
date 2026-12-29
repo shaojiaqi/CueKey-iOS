@@ -87,8 +87,10 @@ final class CueKeySimulatorTests: XCTestCase {
         cfg.appLanguage = .zhCN
         cfg.themeMode = (style == .dark) ? .dark : .light
         cfg.keyboardHeightPercent = AiConfig.defaultKeyboardHeightPercent
-        cfg.enableBackgroundVoiceKeepAlive = false
+        cfg.enableBackgroundVoiceKeepAlive = true
+        cfg.voiceIdleTimeoutSeconds = 60
         store.saveConfig(cfg)
+        store.saveBackgroundVoiceHeartbeat(BackgroundVoiceHeartbeat(isActive: false))
         store.saveActivePersonaId(PersonaProfile.genericId)
         store.saveActiveScenarioPackId(BuiltInScenarioPacks.idFriends)
 
@@ -384,6 +386,95 @@ final class CueKeySimulatorTests: XCTestCase {
         captureKeyboardPNG(kb, name: "keyboard_09_fullscreen_402pt_light")
     }
 
+    func testKeyboardHoldToTalk5VisualStatesAndGestureDecisionsAt375pt() {
+        for style in [UIUserInterfaceStyle.light, UIUserInterfaceStyle.dark] {
+            let suffix = (style == .dark) ? "dark" : "light"
+            let proxy = MockTextDocumentProxy()
+            proxy.returnKeyType = .send
+            let (_, kb, _) = makeHostedKeyboard(
+                width: 375,
+                screenHeight: 667,
+                style: style,
+                hasFullAccess: true,
+                needsSwitchKey: true,
+                proxy: proxy
+            )
+
+            // 1. Channel Offline Activate Prompt State
+            kb.debugSetVoiceChannelState(online: false, keepAliveEnabled: true, idleTimeoutSeconds: 60)
+            XCTAssertTrue(kb.debugVoicePrimaryText.contains("激活"))
+            assertNoLabelOverlap(in: kb.view, context: "VoiceOffline-\(suffix)")
+            captureKeyboardPNG(kb, name: "keyboard_v116_01_channel_offline_\(suffix)")
+
+            // 2. Channel Online Ready Hold-to-Talk State (with 60s auto mic-off + one-tap 关麦 button)
+            kb.debugSetVoiceChannelState(online: true, keepAliveEnabled: true, idleTimeoutSeconds: 60)
+            XCTAssertTrue(kb.debugVoicePrimaryText.contains("按住说话"))
+            XCTAssertTrue(kb.debugVoiceSubText.contains("60秒"))
+            assertNoLabelOverlap(in: kb.view, context: "VoiceReady-\(suffix)")
+            captureKeyboardPNG(kb, name: "keyboard_v116_02_channel_ready_\(suffix)")
+
+            // 3. Active Holding & Recording State
+            kb.debugSimulateVoiceTouchDown()
+            XCTAssertTrue(kb.debugVoicePrimaryText.contains("松开结束"))
+            assertNoLabelOverlap(in: kb.view, context: "VoiceRecording-\(suffix)")
+            captureKeyboardPNG(kb, name: "keyboard_v116_03_holding_recording_\(suffix)")
+
+            // 4. Slide-Up >= 60pt Red Cancel Zone State
+            kb.debugSimulateVoiceDragUp(points: 72)
+            XCTAssertTrue(kb.debugVoicePrimaryText.contains("取消录音"))
+            assertNoLabelOverlap(in: kb.view, context: "VoiceCancelZone-\(suffix)")
+            captureKeyboardPNG(kb, name: "keyboard_v116_04_slide_up_cancel_\(suffix)")
+
+            // Slide back down < 60pt restores recording state
+            kb.debugSimulateVoiceDragUp(points: 20)
+            XCTAssertTrue(kb.debugVoicePrimaryText.contains("松开结束"))
+
+            // Slide up again and release -> emits .slideUpCancel (zero ASR/LLM tokens!)
+            let cancelExp = expectation(description: "voiceRequestCancel posted-\(suffix)")
+            let cancelToken = CueKeyDarwinNotifier.shared.observe(.voiceRequestCancel) {
+                cancelExp.fulfill()
+            }
+            kb.debugSimulateVoiceDragUp(points: 80)
+            let slideOutcome = kb.debugSimulateVoiceRelease(elapsedSeconds: 1.2)
+            XCTAssertEqual(slideOutcome, .slideUpCancel)
+            wait(for: [cancelExp], timeout: 2.0)
+            cancelToken.invalidate()
+
+            // Anti-accidental-tap < 350ms -> emits .tooShortCancel + Toast
+            kb.debugSimulateVoiceTouchDown()
+            let shortOutcome = kb.debugSimulateVoiceRelease(elapsedSeconds: 0.18)
+            XCTAssertEqual(shortOutcome, .tooShortCancel)
+            XCTAssertFalse(kb.debugToastContainerView.isHidden)
+            XCTAssertTrue(kb.debugToastTextLabel.text?.contains("太短") == true)
+
+            // Normal hold >= 350ms -> emits .commitStop and enters Processing Spinner state!
+            let stopExp = expectation(description: "voiceRequestStop posted-\(suffix)")
+            let stopToken = CueKeyDarwinNotifier.shared.observe(.voiceRequestStop) {
+                stopExp.fulfill()
+            }
+            kb.debugSimulateVoiceTouchDown()
+            let commitOutcome = kb.debugSimulateVoiceRelease(elapsedSeconds: 1.4)
+            XCTAssertEqual(commitOutcome, .commitStop)
+            XCTAssertTrue(kb.debugVoiceSpinnerAnimating, "Processing state MUST animate spinner")
+            wait(for: [stopExp], timeout: 2.0)
+            stopToken.invalidate()
+
+            // 5. Processing State visual screenshot
+            kb.debugSetVoiceProcessing(mode: .polish)
+            XCTAssertTrue(kb.debugVoiceSpinnerAnimating)
+            assertNoLabelOverlap(in: kb.view, context: "VoiceProcessing-\(suffix)")
+            captureKeyboardPNG(kb, name: "keyboard_v116_05_processing_\(suffix)")
+
+            // System .touchCancel fault tolerance: >= 500ms commits, < 500ms cancels
+            kb.debugSetVoiceChannelState(online: true, keepAliveEnabled: true, idleTimeoutSeconds: 60)
+            kb.debugSimulateVoiceTouchDown()
+            XCTAssertEqual(kb.debugSimulateVoiceRelease(elapsedSeconds: 0.7, wasSystemCancelled: true), .commitStop)
+            kb.debugSetVoiceChannelState(online: true, keepAliveEnabled: true, idleTimeoutSeconds: 60)
+            kb.debugSimulateVoiceTouchDown()
+            XCTAssertEqual(kb.debugSimulateVoiceRelease(elapsedSeconds: 0.25, wasSystemCancelled: true), .systemCancel)
+        }
+    }
+
     // MARK: - 2. Real iOS Simulator Runtime: App Group Atomic IPC + Darwin Notification
 
     func testSimulatorAppGroupAtomicIPCAndDarwinNotifications() {
@@ -413,7 +504,7 @@ final class CueKeySimulatorTests: XCTestCase {
         XCTAssertNotNil(store.loadScreenshotCache())
 
         // Darwin notification end-to-end delivery on iOS Simulator
-        for event in [CueKeyDarwinEvent.screenshotUpdated, .liveSnapshotUpdated, .voiceStateChanged, .voiceRequestShutdown] {
+        for event in [CueKeyDarwinEvent.screenshotUpdated, .liveSnapshotUpdated, .voiceStateChanged, .voiceRequestCancel, .voiceRequestShutdown] {
             let exp = expectation(description: "Darwin \(event.rawValue)")
             let token = CueKeyDarwinNotifier.shared.observe(event) { exp.fulfill() }
             CueKeyDarwinNotifier.shared.post(event)
@@ -513,15 +604,25 @@ final class CueKeySimulatorTests: XCTestCase {
     func testSimulatorVoiceZeroKeepAliveDefaultImmediateReleaseAndVad() {
         let store = CueKeySharedStore()
         let cfg = AiConfig()
-        XCTAssertFalse(cfg.enableBackgroundVoiceKeepAlive, "enableBackgroundVoiceKeepAlive MUST default to false")
+        XCTAssertTrue(cfg.enableBackgroundVoiceKeepAlive, "v1.1.6 enableBackgroundVoiceKeepAlive MUST default to true")
+        XCTAssertEqual(cfg.voiceIdleTimeoutSeconds, 60, "v1.1.6 default idle timeout MUST be 60s")
         store.saveConfig(cfg)
 
-        // Initializing BackgroundVoiceBridge & VoiceRelayManager must NOT activate keep-alive or leak mic
+        // Iron Law 1: Initializing BackgroundVoiceBridge & VoiceRelayManager must NOT touch audio hardware or activate channel
         let bridge = BackgroundVoiceBridge(sharedStore: store)
         XCTAssertFalse(bridge.isChannelActive)
         XCTAssertEqual(bridge.activeSessionStatus, .idle)
 
-        // Attempting activateChannel while enableBackgroundVoiceKeepAlive == false must stay inactive!
+        // Verify voiceRequestCancel Darwin IPC discards buffer cleanly with ZERO ASR/LLM calls
+        let prevCancels = bridge.cancelledSessionCount
+        bridge.handleDarwinCancelRequest()
+        XCTAssertEqual(bridge.cancelledSessionCount, prevCancels + 1)
+        XCTAssertFalse(bridge.isChannelActive)
+
+        // When keep-alive is explicitly disabled, activateChannel MUST stay inactive!
+        var disabledCfg = cfg
+        disabledCfg.enableBackgroundVoiceKeepAlive = false
+        store.saveConfig(disabledCfg)
         bridge.activateChannel(preferredMode: .polish)
         XCTAssertFalse(bridge.isChannelActive, "activateChannel must refuse to stay active when keep-alive is disabled")
 
@@ -539,24 +640,25 @@ final class CueKeySimulatorTests: XCTestCase {
         let silencePcm = Data(count: 16_000)
         XCTAssertFalse(VoiceActivityDetector.analyzePcmSpeechEnergy(pcmBytes: silencePcm).hasEffectiveSpeech)
 
-        // Verify absolute 30s deadline never extended by heartbeat + keyboard hide 10s shutdown
+        // Iron Law 2 & 3: Absolute 60s deadline never extended by heartbeat + keyboard hide 10s shutdown
         let t0 = Date(timeIntervalSince1970: 1_767_200_000)
         var machine = BackgroundVoiceLifecycleMachine()
-        machine.activate(now: t0, keepAliveEnabled: true, idleTimeoutSeconds: 30)
+        machine.activate(now: t0, keepAliveEnabled: true, idleTimeoutSeconds: 60)
         let deadline = machine.idleDeadline
-        XCTAssertEqual(machine.evaluateTick(now: t0.addingTimeInterval(20)), .keepAlive(remainingSeconds: 10))
+        XCTAssertEqual(machine.evaluateTick(now: t0.addingTimeInterval(35)), .keepAlive(remainingSeconds: 25))
         XCTAssertEqual(machine.idleDeadline, deadline)
-        if case .shutdown = machine.evaluateTick(now: t0.addingTimeInterval(30)) {
+        if case .shutdown = machine.evaluateTick(now: t0.addingTimeInterval(60)) {
             // Expected
         } else {
-            XCTFail("30s absolute deadline must trigger .shutdown")
+            XCTFail("60s absolute deadline must trigger .shutdown")
         }
 
-        // Verify legacy backup JSON without enableBackgroundVoiceKeepAlive decodes cleanly as false
+        // Verify legacy backup JSON without enableBackgroundVoiceKeepAlive / voiceIdleTimeoutSeconds decodes cleanly as true / 60s
         let legacyJson = #"{"schemaVersion":1,"apiKeysExcluded":true,"config":{"baseUrl":"https://api.siliconflow.cn/v1","appLanguage":"ZH_CN"},"selfProfile":{},"personas":[{"id":"p1","name":"朋友","relationshipStage":"熟人","preferencesAndTaboos":"","myPositioning":"自然"}],"activePersonaId":"__generic__","scenarioPacks":[{"id":"friends","name":"日常朋友"}],"activeScenarioPackId":"friends"}"#
         let parsedBackup = try? LocalBackupCodec.parseFromJson(legacyJson).get()
         XCTAssertNotNil(parsedBackup)
-        XCTAssertEqual(parsedBackup?.config.enableBackgroundVoiceKeepAlive, false)
+        XCTAssertEqual(parsedBackup?.config.enableBackgroundVoiceKeepAlive, true)
+        XCTAssertEqual(parsedBackup?.config.voiceIdleTimeoutSeconds, 60)
     }
 
     // MARK: - 5. Live SiliconFlow End-to-End Integration (Only runs if local key file exists)
