@@ -9,7 +9,7 @@ import CueKeyCore
 /// the structured transcript into App Group shared cache for CueKeyKeyboard to read in < 1s.
 public struct AnalyzeScreenshotIntent: AppIntent {
     public static var title: LocalizedStringResource = "CueKey 分析截图"
-    public static var description = IntentDescription("使用 Apple Vision 离线识别聊天截图并写入分寸键盘共享缓存（绝不写入系统相册）。")
+    public static var description = IntentDescription("使用本机离线视觉引擎识别聊天截图并写入分寸键盘共享缓存（绝不写入系统相册）。")
     public static var openAppWhenRun: Bool = false
 
     @Parameter(
