@@ -1095,6 +1095,62 @@ final class CueKeyCoreTests: XCTestCase {
         )
         XCTAssertTrue(resp.judge.isLastMessageFromSelf)
     }
+
+    // MARK: - 15. v1.1.11 QuickSymbolCatalog (1:1 Android Parity, Trilingual Labels & Undo Preservation)
+
+    func testQuickSymbolCatalogCompletenessTrilingualAndUndoPreservation() {
+        // 1. Symbol group exact 15 items matching Android QuickSymbolCatalog
+        let expectedSymbolCommits = [
+            "@", "，", "。", "？", "！", "、", "：", "；", "……", "（", "）", "「", "」", " ", "\n"
+        ]
+        XCTAssertEqual(QuickSymbolCatalog.items.map(\.commitText), expectedSymbolCommits)
+        XCTAssertTrue(QuickSymbolCatalog.items[0].isPrimary, "@ must be marked primary for accent highlight")
+        XCTAssertFalse(QuickSymbolCatalog.items[1].isPrimary)
+
+        // 2. Numeric group exact 16 items matching Android QuickSymbolCatalog
+        let expectedNumericCommits = [
+            "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", ".", ":", "-", "+", " ", "\n"
+        ]
+        XCTAssertEqual(QuickSymbolCatalog.numericItems.map(\.commitText), expectedNumericCommits)
+
+        // 3. Mode toggle & trilingual labels
+        XCTAssertEqual(QuickSymbolCatalog.toggledMode(from: .symbols), .numeric)
+        XCTAssertEqual(QuickSymbolCatalog.toggledMode(from: .numeric), .symbols)
+
+        let zhCN = CueKeyStrings.forLanguage(.zhCN)
+        let zhHK = CueKeyStrings.forLanguage(.zhHK)
+        let en = CueKeyStrings.forLanguage(.en)
+
+        XCTAssertEqual(zhCN.btnQuickSymbol, "@符")
+        XCTAssertEqual(zhHK.btnQuickSymbol, "@符")
+        XCTAssertEqual(en.btnQuickSymbol, "@#")
+        XCTAssertEqual(QuickSymbolCatalog.modeSwitchTitle(for: .symbols, strings: zhCN), "123")
+        XCTAssertEqual(QuickSymbolCatalog.modeSwitchTitle(for: .numeric, strings: zhCN), "@符")
+        XCTAssertEqual(QuickSymbolCatalog.modeSwitchTitle(for: .numeric, strings: en), "@#")
+
+        let spaceItem = QuickSymbolCatalog.items.first { $0.kind == .space }!
+        let newlineItem = QuickSymbolCatalog.items.first { $0.kind == .newline }!
+        XCTAssertEqual(spaceItem.localizedLabel(using: zhCN), "空格")
+        XCTAssertEqual(spaceItem.localizedLabel(using: en), "Space")
+        XCTAssertEqual(newlineItem.localizedLabel(using: zhCN), "换行")
+        XCTAssertEqual(newlineItem.localizedLabel(using: zhHK), "換行")
+        XCTAssertEqual(newlineItem.localizedLabel(using: en), "Return")
+
+        // 4. Undo buffer preservation: committing quick symbols NEVER modifies undoInsertedLengths
+        var undoStack: [Int] = [12, 8]
+        var inserted: [String] = []
+        QuickSymbolCatalog.commitPreservingUndoState(
+            item: QuickSymbolCatalog.items[0],
+            undoInsertedLengths: &undoStack
+        ) { inserted.append($0) }
+        QuickSymbolCatalog.commitPreservingUndoState(
+            item: QuickSymbolCatalog.numericItems[0],
+            undoInsertedLengths: &undoStack
+        ) { inserted.append($0) }
+
+        XCTAssertEqual(inserted, ["@", "1"])
+        XCTAssertEqual(undoStack, [12, 8], "Quick symbol commits must NEVER overwrite or push onto the candidate undo buffer")
+    }
 }
 
 private final class MockLlmGateway: LlmGateway, @unchecked Sendable {

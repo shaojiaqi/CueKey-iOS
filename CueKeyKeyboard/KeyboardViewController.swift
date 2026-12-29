@@ -89,6 +89,8 @@ public final class KeyboardViewController: UIInputViewController {
     private var isPickerVisible: Bool = false
     private var isSecureFieldActive: Bool = false
     private var clipboardHasTextHint: Bool = false
+    private var isQuickSymbolBarExpanded: Bool = false
+    private var quickSymbolMode: QuickSymbolMode = .symbols
 
     #if DEBUG
     var debugHasFullAccessOverride: Bool?
@@ -145,9 +147,16 @@ public final class KeyboardViewController: UIInputViewController {
     private let contentScrollView = UIScrollView()
     private let contentStack = UIStackView()
 
-    // Bottom Utility Bar (fixed 40pt: equal-width icon keys + rightmost blue Return/Send key)
+    // Collapsible Quick Symbol / Numeric Bar (directly above bottom bar, collapsed by default)
+    private let quickSymbolBarContainer = UIStackView()
+    private let quickSymbolModeButton = UIButton(type: .system)
+    private let quickSymbolScrollView = UIScrollView()
+    private let quickSymbolStack = UIStackView()
+
+    // Bottom Utility Bar (fixed 40pt: @符 + equal-width icon keys + rightmost blue Return/Send key)
     private let bottomBar = UIStackView()
     private let bottomIconStack = UIStackView()
+    private let quickSymbolToggleButton = UIButton(type: .system)
     private let undoButton = UIButton(type: .system)
     private let backspaceButton = UIButton(type: .system)
     private let clearInputButton = UIButton(type: .system)
@@ -612,7 +621,10 @@ public final class KeyboardViewController: UIInputViewController {
         let screenHeight = UIScreen.main.bounds.height
         let percent = CGFloat(config.normalizedKeyboardHeightPercent()) / 100.0
         let minHeight: CGFloat = isCompactScreen ? 296 : 300
-        let targetHeight = min(max(screenHeight * percent, minHeight), 460)
+        let baseHeight = min(max(screenHeight * percent, minHeight), 460)
+        let sectionGap: CGFloat = isCompactScreen ? 5 : CueKeyMetrics.keyboardSectionSpacing
+        let quickSymbolExtra: CGFloat = isQuickSymbolBarExpanded ? (CueKeyMetrics.quickSymbolBarHeight + sectionGap) : 0
+        let targetHeight = min(baseHeight + quickSymbolExtra, 500)
         if let heightConstraint {
             heightConstraint.constant = targetHeight
             heightConstraint.priority = UILayoutPriority(999)
@@ -641,10 +653,12 @@ public final class KeyboardViewController: UIInputViewController {
 
         setupTopBar()
         setupMiddleScroll()
+        setupQuickSymbolBar()
         setupBottomBar()
 
         rootStack.addArrangedSubview(topBar)
         rootStack.addArrangedSubview(contentScrollView)
+        rootStack.addArrangedSubview(quickSymbolBarContainer)
         rootStack.addArrangedSubview(bottomBar)
 
         setupFloatingToastOverlay()
@@ -842,34 +856,136 @@ public final class KeyboardViewController: UIInputViewController {
         ])
     }
 
+    private func setupQuickSymbolBar() {
+        quickSymbolBarContainer.axis = .horizontal
+        quickSymbolBarContainer.alignment = .center
+        quickSymbolBarContainer.spacing = 6
+        quickSymbolBarContainer.isHidden = !isQuickSymbolBarExpanded
+        quickSymbolBarContainer.heightAnchor.constraint(equalToConstant: CueKeyMetrics.quickSymbolBarHeight).isActive = true
+
+        // Left fixed mode switch button (123 <-> @符 / @#)
+        var modeCfg = UIButton.Configuration.plain()
+        modeCfg.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8)
+        quickSymbolModeButton.configuration = modeCfg
+        quickSymbolModeButton.layer.cornerRadius = CueKeyMetrics.quickSymbolButtonCornerRadius
+        quickSymbolModeButton.layer.borderWidth = CueKeyMetrics.hairlineBorderWidth
+        quickSymbolModeButton.clipsToBounds = true
+        quickSymbolModeButton.setContentHuggingPriority(.required, for: .horizontal)
+        quickSymbolModeButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        quickSymbolModeButton.addTarget(self, action: #selector(handleToggleQuickSymbolMode), for: .touchUpInside)
+        NSLayoutConstraint.activate([
+            quickSymbolModeButton.heightAnchor.constraint(equalToConstant: CueKeyMetrics.quickSymbolButtonHeight),
+            quickSymbolModeButton.widthAnchor.constraint(greaterThanOrEqualToConstant: CueKeyMetrics.quickSymbolWideKeyMinWidth)
+        ])
+
+        // Right horizontally scrollable strip of quick symbol / numeric keys
+        quickSymbolScrollView.showsHorizontalScrollIndicator = false
+        quickSymbolScrollView.alwaysBounceHorizontal = true
+        quickSymbolScrollView.translatesAutoresizingMaskIntoConstraints = false
+        quickSymbolScrollView.heightAnchor.constraint(equalToConstant: CueKeyMetrics.quickSymbolButtonHeight).isActive = true
+
+        quickSymbolStack.axis = .horizontal
+        quickSymbolStack.alignment = .center
+        quickSymbolStack.spacing = 5
+        quickSymbolStack.translatesAutoresizingMaskIntoConstraints = false
+        quickSymbolScrollView.addSubview(quickSymbolStack)
+
+        NSLayoutConstraint.activate([
+            quickSymbolStack.topAnchor.constraint(equalTo: quickSymbolScrollView.topAnchor),
+            quickSymbolStack.bottomAnchor.constraint(equalTo: quickSymbolScrollView.bottomAnchor),
+            quickSymbolStack.leadingAnchor.constraint(equalTo: quickSymbolScrollView.leadingAnchor),
+            quickSymbolStack.trailingAnchor.constraint(equalTo: quickSymbolScrollView.trailingAnchor),
+            quickSymbolStack.heightAnchor.constraint(equalTo: quickSymbolScrollView.heightAnchor)
+        ])
+
+        quickSymbolBarContainer.addArrangedSubview(quickSymbolModeButton)
+        quickSymbolBarContainer.addArrangedSubview(quickSymbolScrollView)
+    }
+
+    private func rebuildQuickSymbolBarButtons() {
+        let modeTitle = QuickSymbolCatalog.modeSwitchTitle(for: quickSymbolMode, strings: strings)
+        var modeCfg = quickSymbolModeButton.configuration ?? UIButton.Configuration.plain()
+        var modeAttr = AttributedString(modeTitle)
+        modeAttr.font = .systemFont(ofSize: 12, weight: .semibold)
+        modeCfg.attributedTitle = modeAttr
+        modeCfg.baseForegroundColor = theme.accent
+        quickSymbolModeButton.configuration = modeCfg
+        quickSymbolModeButton.backgroundColor = theme.accentSoft
+        quickSymbolModeButton.layer.borderColor = theme.accent.withAlphaComponent(0.45).cgColor
+        quickSymbolModeButton.accessibilityLabel = modeTitle
+
+        quickSymbolStack.arrangedSubviews.forEach { v in
+            quickSymbolStack.removeArrangedSubview(v)
+            v.removeFromSuperview()
+        }
+
+        let catalogItems = QuickSymbolCatalog.items(for: quickSymbolMode)
+        for (idx, item) in catalogItems.enumerated() {
+            let btn = UIButton(type: .system)
+            var cfg = UIButton.Configuration.plain()
+            let labelText = item.localizedLabel(using: strings)
+            var attr = AttributedString(labelText)
+            attr.font = .systemFont(ofSize: item.isWide ? 12.5 : 14.5, weight: item.isPrimary ? .bold : .medium)
+            cfg.attributedTitle = attr
+            cfg.contentInsets = NSDirectionalEdgeInsets(
+                top: 0,
+                leading: item.isWide ? 10 : 6,
+                bottom: 0,
+                trailing: item.isWide ? 10 : 6
+            )
+            cfg.baseForegroundColor = item.isPrimary ? .white : theme.primaryText
+            btn.configuration = cfg
+            btn.backgroundColor = item.isPrimary ? theme.accent : theme.cardBackground
+            btn.layer.cornerRadius = CueKeyMetrics.quickSymbolButtonCornerRadius
+            btn.layer.borderWidth = item.isPrimary ? 0 : CueKeyMetrics.hairlineBorderWidth
+            btn.layer.borderColor = theme.border.cgColor
+            btn.clipsToBounds = true
+            btn.tag = idx
+            btn.accessibilityIdentifier = "quick_symbol_\(item.id)"
+            btn.accessibilityLabel = labelText
+            btn.setContentHuggingPriority(.required, for: .horizontal)
+            btn.setContentCompressionResistancePriority(.required, for: .horizontal)
+            btn.addTarget(self, action: #selector(handleTapQuickSymbol(_:)), for: .touchUpInside)
+
+            let minW = item.isWide ? CueKeyMetrics.quickSymbolWideKeyMinWidth : CueKeyMetrics.quickSymbolMinKeyWidth
+            NSLayoutConstraint.activate([
+                btn.heightAnchor.constraint(equalToConstant: CueKeyMetrics.quickSymbolButtonHeight),
+                btn.widthAnchor.constraint(greaterThanOrEqualToConstant: minW)
+            ])
+            quickSymbolStack.addArrangedSubview(btn)
+        }
+    }
+
     private func setupBottomBar() {
+        let barSpacing: CGFloat = isCompactScreen ? CueKeyMetrics.bottomBarCompactSpacing : CueKeyMetrics.bottomBarSpacing
         bottomBar.axis = .horizontal
         bottomBar.distribution = .fill
         bottomBar.alignment = .center
-        bottomBar.spacing = CueKeyMetrics.bottomBarSpacing
+        bottomBar.spacing = barSpacing
         bottomBar.heightAnchor.constraint(equalToConstant: CueKeyMetrics.bottomBarHeight).isActive = true
 
         bottomIconStack.axis = .horizontal
         bottomIconStack.distribution = .fillEqually
         bottomIconStack.alignment = .center
-        bottomIconStack.spacing = CueKeyMetrics.bottomBarSpacing
+        bottomIconStack.spacing = barSpacing
 
-        let iconButtons = [undoButton, backspaceButton, clearInputButton, nextKeyboardButton, settingsButton]
-        for btn in iconButtons {
+        // Leftmost collapsible quick symbol toggle (@符 / @#) + 5 equal-width icon keys
+        let leftKeys = [quickSymbolToggleButton, undoButton, backspaceButton, clearInputButton, nextKeyboardButton, settingsButton]
+        for btn in leftKeys {
             configureBottomIconButton(btn)
             bottomIconStack.addArrangedSubview(btn)
         }
 
-        // Rightmost primary blue Return / Send key (wider than icon keys, native iOS keyboard style)
+        // Rightmost primary blue Return / Send key (compact 62pt on 375pt SE so all 7 keys get >=45pt & zero clipping)
         var retCfg = UIButton.Configuration.filled()
         retCfg.cornerStyle = .fixed
-        retCfg.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 10)
+        retCfg.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 6, bottom: 0, trailing: 6)
         returnButton.configuration = retCfg
         returnButton.layer.cornerRadius = CueKeyMetrics.bottomButtonCornerRadius
         returnButton.clipsToBounds = true
         returnButton.setContentHuggingPriority(.required, for: .horizontal)
         returnButton.setContentCompressionResistancePriority(.required, for: .horizontal)
-        let returnWidth: CGFloat = isCompactScreen ? 74 : 84
+        let returnWidth: CGFloat = isCompactScreen ? 62 : 76
         NSLayoutConstraint.activate([
             returnButton.heightAnchor.constraint(equalToConstant: CueKeyMetrics.bottomButtonHeight),
             returnButton.widthAnchor.constraint(equalToConstant: returnWidth)
@@ -878,6 +994,7 @@ public final class KeyboardViewController: UIInputViewController {
         bottomBar.addArrangedSubview(bottomIconStack)
         bottomBar.addArrangedSubview(returnButton)
 
+        quickSymbolToggleButton.addTarget(self, action: #selector(handleToggleQuickSymbolBar), for: .touchUpInside)
         undoButton.addTarget(self, action: #selector(handleUndo), for: .touchUpInside)
         backspaceButton.addTarget(self, action: #selector(handleBackspace), for: .touchUpInside)
         clearInputButton.addTarget(self, action: #selector(handleClearInput), for: .touchUpInside)
@@ -922,12 +1039,32 @@ public final class KeyboardViewController: UIInputViewController {
         )
         var retCfg = returnButton.configuration ?? UIButton.Configuration.filled()
         var attrTitle = AttributedString(returnTitle)
-        attrTitle.font = .systemFont(ofSize: 14, weight: .semibold)
+        attrTitle.font = .systemFont(ofSize: isCompactScreen ? 13.5 : 14, weight: .semibold)
         retCfg.attributedTitle = attrTitle
         retCfg.baseBackgroundColor = theme.accent
         retCfg.baseForegroundColor = .white
         returnButton.configuration = retCfg
         returnButton.accessibilityLabel = returnTitle
+
+        updateQuickSymbolToggleAppearance()
+    }
+
+    private func updateQuickSymbolToggleAppearance() {
+        var cfg = quickSymbolToggleButton.configuration ?? UIButton.Configuration.plain()
+        var attr = AttributedString(strings.btnQuickSymbol)
+        attr.font = .systemFont(ofSize: 12.5, weight: .semibold)
+        cfg.attributedTitle = attr
+        cfg.titleLineBreakMode = .byClipping
+        cfg.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 2, bottom: 0, trailing: 2)
+        cfg.baseForegroundColor = isQuickSymbolBarExpanded ? .white : theme.primaryText
+        quickSymbolToggleButton.configuration = cfg
+        quickSymbolToggleButton.titleLabel?.numberOfLines = 1
+        quickSymbolToggleButton.backgroundColor = isQuickSymbolBarExpanded ? theme.accent : theme.cardBackground
+        quickSymbolToggleButton.layer.borderColor = isQuickSymbolBarExpanded
+            ? theme.accent.cgColor
+            : theme.border.cgColor
+        quickSymbolToggleButton.accessibilityLabel = strings.btnQuickSymbol
+        quickSymbolBarContainer.isHidden = !isQuickSymbolBarExpanded
     }
 
     private func applyThemeAndStrings() {
@@ -970,6 +1107,7 @@ public final class KeyboardViewController: UIInputViewController {
         setBottomIconButtonStyle(clearInputButton, symbol: CueKeySymbols.clearInput, accessibilityLabel: strings.btnClearInput)
         setBottomIconButtonStyle(nextKeyboardButton, symbol: CueKeySymbols.globe, accessibilityLabel: strings.btnSwitchKeyboard)
         setBottomIconButtonStyle(settingsButton, symbol: CueKeySymbols.settings, accessibilityLabel: strings.btnSettings)
+        rebuildQuickSymbolBarButtons()
         updateBottomBarControls()
     }
 
@@ -2870,6 +3008,41 @@ public final class KeyboardViewController: UIInputViewController {
 
     // MARK: - Bottom Bar Actions
 
+    @objc private func handleToggleQuickSymbolBar() {
+        lightHaptic.impactOccurred()
+        isQuickSymbolBarExpanded.toggle()
+        if isQuickSymbolBarExpanded {
+            rebuildQuickSymbolBarButtons()
+            quickSymbolScrollView.setContentOffset(.zero, animated: false)
+        }
+        updateQuickSymbolToggleAppearance()
+        updateKeyboardHeightConstraint()
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
+    }
+
+    @objc private func handleToggleQuickSymbolMode() {
+        lightHaptic.impactOccurred()
+        quickSymbolMode = QuickSymbolCatalog.toggledMode(from: quickSymbolMode)
+        rebuildQuickSymbolBarButtons()
+        quickSymbolScrollView.setContentOffset(.zero, animated: false)
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
+    }
+
+    @objc private func handleTapQuickSymbol(_ sender: UIButton) {
+        let items = QuickSymbolCatalog.items(for: quickSymbolMode)
+        guard sender.tag >= 0 && sender.tag < items.count else { return }
+        let item = items[sender.tag]
+        lightHaptic.impactOccurred()
+        QuickSymbolCatalog.commitPreservingUndoState(
+            item: item,
+            undoInsertedLengths: &undoInsertedLengths
+        ) { [weak self] text in
+            self?.textDocumentProxy.insertText(text)
+        }
+    }
+
     @objc private func handleUndo() {
         lightHaptic.impactOccurred()
         guard let count = undoInsertedLengths.popLast(), count > 0 else { return }
@@ -3037,6 +3210,31 @@ public final class KeyboardViewController: UIInputViewController {
     var debugNextKeyboardButton: UIButton { nextKeyboardButton }
     var debugReturnButton: UIButton { returnButton }
     var debugContextPickerButton: UIButton { contextPickerButton }
+    var debugQuickSymbolToggleButton: UIButton { quickSymbolToggleButton }
+    var debugQuickSymbolBarContainer: UIStackView { quickSymbolBarContainer }
+    var debugQuickSymbolModeButton: UIButton { quickSymbolModeButton }
+    var debugQuickSymbolButtons: [UIButton] {
+        quickSymbolStack.arrangedSubviews.compactMap { $0 as? UIButton }
+    }
+    var debugIsQuickSymbolBarExpanded: Bool { isQuickSymbolBarExpanded }
+    var debugQuickSymbolMode: QuickSymbolMode { quickSymbolMode }
+    var debugUndoStackDepth: Int { undoInsertedLengths.count }
+
+    func debugTapQuickSymbolToggle() {
+        handleToggleQuickSymbolBar()
+    }
+
+    func debugTapQuickSymbolMode() {
+        handleToggleQuickSymbolMode()
+    }
+
+    func debugTapQuickSymbol(id: String) {
+        let items = QuickSymbolCatalog.items(for: quickSymbolMode)
+        guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
+        let dummy = UIButton()
+        dummy.tag = idx
+        handleTapQuickSymbol(dummy)
+    }
 
     var debugContextPillTitle: String {
         if let attr = contextPickerButton.configuration?.attributedTitle {

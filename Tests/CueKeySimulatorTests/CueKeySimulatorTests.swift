@@ -1372,4 +1372,131 @@ final class CueKeySimulatorTests: XCTestCase {
             "Voice polish must NOT replace Chinese commas with spaces across 3+ clauses; got: \(topPolished)"
         )
     }
+
+    // MARK: - 14. v1.1.11 Collapsible Quick Symbol & Numeric Bar (375pt Light/Dark + 402pt + Undo Preservation)
+
+    private func assertBottomBarLayoutClean(kb: KeyboardViewController, expectedWidth: CGFloat, expectGlobeVisible: Bool, context: String) {
+        kb.view.setNeedsLayout()
+        kb.view.layoutIfNeeded()
+        let bar = kb.debugBottomBarView
+        let barFrame = bar.convert(bar.bounds, to: kb.view)
+        XCTAssertGreaterThanOrEqual(barFrame.minX, 0, "\(context): bottom bar minX < 0")
+        XCTAssertLessThanOrEqual(barFrame.maxX, expectedWidth + 0.5, "\(context): bottom bar overflows width \(expectedWidth)")
+
+        var visibleButtons: [UIButton] = []
+        func collectButtons(_ v: UIView) {
+            if let btn = v as? UIButton, !btn.isHidden {
+                visibleButtons.append(btn)
+                return
+            }
+            for sub in v.subviews { collectButtons(sub) }
+        }
+        collectButtons(bar)
+
+        let expectedCount = expectGlobeVisible ? 7 : 6
+        XCTAssertEqual(visibleButtons.count, expectedCount, "\(context): expected \(expectedCount) visible bottom bar keys")
+        XCTAssertEqual(kb.debugNextKeyboardButton.isHidden, !expectGlobeVisible, "\(context): globe visibility mismatch")
+
+        let frames = visibleButtons.map { $0.convert($0.bounds, to: kb.view) }
+        for (idx, f) in frames.enumerated() {
+            XCTAssertGreaterThanOrEqual(f.width, 34, "\(context): bottom button[\(idx)] too narrow (\(f.width)pt)")
+            XCTAssertGreaterThanOrEqual(f.height, 34, "\(context): bottom button[\(idx)] too short (\(f.height)pt)")
+            XCTAssertGreaterThanOrEqual(f.minX, 0, "\(context): bottom button[\(idx)] clipped left")
+            XCTAssertLessThanOrEqual(f.maxX, expectedWidth + 0.5, "\(context): bottom button[\(idx)] clipped right")
+        }
+        for i in 0..<frames.count {
+            for j in (i + 1)..<frames.count {
+                let inter = frames[i].intersection(frames[j])
+                XCTAssertTrue(
+                    inter.isNull || inter.width <= 0.5 || inter.height <= 0.5,
+                    "\(context): bottom bar buttons \(i) and \(j) overlap: \(frames[i]) vs \(frames[j])"
+                )
+            }
+        }
+    }
+
+    func testQuickSymbolBarExpandCollapseNumericUndoPreservationAndZeroOverlapAt375ptAnd402pt() {
+        // 1. iPhone SE 3 (375x667) Light Mode — Idle + Result + Ask AI + Undo Preservation
+        let (_, kbLight, proxyLight) = makeHostedKeyboard(width: 375, screenHeight: 667, style: .light, hasFullAccess: true, needsSwitchKey: true)
+        XCTAssertFalse(kbLight.debugIsQuickSymbolBarExpanded, "Quick symbol bar must be collapsed by default")
+        XCTAssertTrue(kbLight.debugQuickSymbolBarContainer.isHidden)
+        let collapsedHeight = kbLight.view.bounds.height
+        assertBottomBarLayoutClean(kb: kbLight, expectedWidth: 375, expectGlobeVisible: true, context: "se_light_collapsed")
+
+        // Expand @符 symbol bar in Idle state
+        kbLight.debugTapQuickSymbolToggle()
+        XCTAssertTrue(kbLight.debugIsQuickSymbolBarExpanded)
+        XCTAssertFalse(kbLight.debugQuickSymbolBarContainer.isHidden)
+        XCTAssertEqual(kbLight.debugQuickSymbolMode, .symbols)
+        XCTAssertGreaterThan(kbLight.view.bounds.height, collapsedHeight + 30, "Expanding quick symbol bar must grow keyboard height cleanly")
+        XCTAssertEqual(kbLight.debugQuickSymbolButtons.count, QuickSymbolCatalog.items.count)
+        for btn in kbLight.debugQuickSymbolButtons {
+            XCTAssertGreaterThanOrEqual(btn.bounds.width, 35.5, "Quick symbol key \(btn.accessibilityIdentifier ?? "") width too small")
+            XCTAssertGreaterThanOrEqual(btn.bounds.height, 29, "Quick symbol key height too small")
+        }
+        assertBottomBarLayoutClean(kb: kbLight, expectedWidth: 375, expectGlobeVisible: true, context: "se_light_symbols_idle")
+        assertNoLabelOverlap(in: kbLight.view, context: "se_light_symbols_idle")
+        captureKeyboardPNG(kbLight, name: "keyboard_15a_quick_symbols_idle_light")
+
+        // Test Result state + Candidate insert + Quick Symbol commit preserving undo buffer + Numeric 123 mode
+        kbLight.debugSetResult(makeSampleResultResponse())
+        kbLight.debugTapCandidate(at: 0)
+        XCTAssertEqual(kbLight.debugUndoStackDepth, 1, "Candidate insert must push onto undo stack")
+
+        kbLight.debugTapQuickSymbol(id: "at")
+        kbLight.debugTapQuickSymbol(id: "comma_zh")
+        XCTAssertEqual(proxyLight.insertedTexts.suffix(2), ["@", "，"])
+        XCTAssertEqual(kbLight.debugUndoStackDepth, 1, "Quick symbol taps must preserve existing candidate undo stack")
+
+        // Toggle to 123 numeric mode in Result state
+        kbLight.debugTapQuickSymbolMode()
+        XCTAssertEqual(kbLight.debugQuickSymbolMode, .numeric)
+        XCTAssertEqual(kbLight.debugQuickSymbolButtons.count, QuickSymbolCatalog.numericItems.count)
+        kbLight.debugTapQuickSymbol(id: "num_1")
+        kbLight.debugTapQuickSymbol(id: "num_space")
+        XCTAssertEqual(proxyLight.insertedTexts.suffix(2), ["1", " "])
+        XCTAssertEqual(kbLight.debugUndoStackDepth, 1, "Numeric quick symbol taps must preserve candidate undo stack")
+        assertBottomBarLayoutClean(kb: kbLight, expectedWidth: 375, expectGlobeVisible: true, context: "se_light_numeric_result")
+        assertNoLabelOverlap(in: kbLight.view, context: "se_light_numeric_result")
+        captureKeyboardPNG(kbLight, name: "keyboard_15c_quick_numeric_result_light")
+
+        // Verify Ask AI state with expanded bar has zero overlap
+        kbLight.debugSetAskAi(turns: [
+            (role: AskAiSession.roleUser, text: "怎么写一段礼貌的婉拒"),
+            (role: AskAiSession.roleAssistant, text: "这周安排满了，改天再约。")
+        ])
+        assertNoLabelOverlap(in: kbLight.view, context: "se_light_symbols_ask_ai")
+
+        // Collapse back -> height returns to collapsed height
+        kbLight.debugTapQuickSymbolToggle()
+        XCTAssertFalse(kbLight.debugIsQuickSymbolBarExpanded)
+        XCTAssertTrue(kbLight.debugQuickSymbolBarContainer.isHidden)
+        XCTAssertEqual(kbLight.view.bounds.height, collapsedHeight, accuracy: 1.0)
+
+        // 2. iPhone SE 3 (375x667) Dark Mode — Expanded @符 bar
+        let (_, kbDark, _) = makeHostedKeyboard(width: 375, screenHeight: 667, style: .dark, hasFullAccess: true, needsSwitchKey: true)
+        kbDark.debugTapQuickSymbolToggle()
+        assertBottomBarLayoutClean(kb: kbDark, expectedWidth: 375, expectGlobeVisible: true, context: "se_dark_symbols_idle")
+        assertNoLabelOverlap(in: kbDark.view, context: "se_dark_symbols_idle")
+        captureKeyboardPNG(kbDark, name: "keyboard_15b_quick_symbols_idle_dark")
+
+        // 3. Full-Screen iPhone 17 Pro (402pt width, needsInputModeSwitchKey == false) — Globe hidden, 6 bottom keys stretch cleanly
+        let (_, kb402, _) = makeHostedKeyboard(width: 402, screenHeight: 874, style: .light, hasFullAccess: true, needsSwitchKey: false)
+        kb402.debugTapQuickSymbolToggle()
+        assertBottomBarLayoutClean(kb: kb402, expectedWidth: 402, expectGlobeVisible: false, context: "pro_402pt_symbols_idle")
+        assertNoLabelOverlap(in: kb402.view, context: "pro_402pt_symbols_idle")
+        captureKeyboardPNG(kb402, name: "keyboard_15d_quick_symbols_402pt_light")
+
+        // 4. Works locally with hasFullAccess == false AND in isSecureTextEntry password field (zero network)
+        let proxyNoAccess = MockTextDocumentProxy()
+        let (_, kbNoAccess, _) = makeHostedKeyboard(width: 375, screenHeight: 667, style: .light, hasFullAccess: false, needsSwitchKey: true, proxy: proxyNoAccess)
+        kbNoAccess.debugTapQuickSymbolToggle()
+        kbNoAccess.debugTapQuickSymbol(id: "at")
+        XCTAssertEqual(proxyNoAccess.insertedTexts, ["@"], "Quick symbol bar must work locally when Full Access is OFF")
+
+        proxyNoAccess.isSecureTextEntry = true
+        kbNoAccess.textDidChange(nil)
+        kbNoAccess.debugTapQuickSymbol(id: "question_zh")
+        XCTAssertEqual(proxyNoAccess.insertedTexts, ["@", "？"], "Quick symbol bar must work safely for local input in password fields")
+    }
 }

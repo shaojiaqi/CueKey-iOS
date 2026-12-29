@@ -36,11 +36,19 @@ public enum CueKeyMetrics {
     public static let chipCornerRadius: CGFloat = 15
     public static let riskAccentBarWidth: CGFloat = 3.5
 
+    // Collapsible Quick Symbol / Numeric Strip
+    public static let quickSymbolBarHeight: CGFloat = 34
+    public static let quickSymbolButtonHeight: CGFloat = 30
+    public static let quickSymbolButtonCornerRadius: CGFloat = 8
+    public static let quickSymbolMinKeyWidth: CGFloat = 36
+    public static let quickSymbolWideKeyMinWidth: CGFloat = 48
+
     // Bottom Utility Bar (strictly equal height & width)
     public static let bottomBarHeight: CGFloat = 40
     public static let bottomButtonHeight: CGFloat = 36
     public static let bottomButtonCornerRadius: CGFloat = 10
-    public static let bottomBarSpacing: CGFloat = 6
+    public static let bottomBarSpacing: CGFloat = 5
+    public static let bottomBarCompactSpacing: CGFloat = 4
 
     // Hairline border
     public static let hairlineBorderWidth: CGFloat = 0.5

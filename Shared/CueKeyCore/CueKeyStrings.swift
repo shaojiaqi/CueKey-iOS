@@ -47,6 +47,10 @@ public enum CueKeyStrings {
         public let btnClearInput: String
         public let btnSwitchKeyboard: String
         public let btnSettings: String
+        public let btnQuickSymbol: String
+        public let quickSymbolModeNumeric: String
+        public let quickSymbolSpace: String
+        public let quickSymbolNewline: String
         public let factSaveBtn: String
         public let factIgnoreBtn: String
         public let originalGistPrefix: String
@@ -122,6 +126,10 @@ public enum CueKeyStrings {
                 btnClearInput: "清空",
                 btnSwitchKeyboard: "切键盘",
                 btnSettings: "设置",
+                btnQuickSymbol: "@符",
+                quickSymbolModeNumeric: "123",
+                quickSymbolSpace: "空格",
+                quickSymbolNewline: "换行",
                 factSaveBtn: "存入档案",
                 factIgnoreBtn: "忽略",
                 originalGistPrefix: "原意：",
@@ -186,6 +194,10 @@ public enum CueKeyStrings {
                 btnClearInput: "清空",
                 btnSwitchKeyboard: "轉鍵盤",
                 btnSettings: "設定",
+                btnQuickSymbol: "@符",
+                quickSymbolModeNumeric: "123",
+                quickSymbolSpace: "空格",
+                quickSymbolNewline: "換行",
                 factSaveBtn: "存入檔案",
                 factIgnoreBtn: "略過",
                 originalGistPrefix: "原意：",
@@ -250,6 +262,10 @@ public enum CueKeyStrings {
                 btnClearInput: "Clear",
                 btnSwitchKeyboard: "Globe",
                 btnSettings: "Settings",
+                btnQuickSymbol: "@#",
+                quickSymbolModeNumeric: "123",
+                quickSymbolSpace: "Space",
+                quickSymbolNewline: "Return",
                 factSaveBtn: "Save Fact",
                 factIgnoreBtn: "Ignore",
                 originalGistPrefix: "Meaning: ",
