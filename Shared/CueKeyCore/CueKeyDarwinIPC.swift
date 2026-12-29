@@ -189,7 +189,7 @@ public final class CueKeyAtomicFileStore: @unchecked Sendable {
     public func read<T: Decodable>(_ type: T.Type, fileName: String) -> T? {
         let url = fileURL(for: fileName)
         return ioQueue.sync {
-            guard let data = try? Data(contentsOf: url, options: [.mappedIfSafe]) else {
+            guard let data = try? Data(contentsOf: url, options: [.uncached]) else {
                 return nil
             }
             return try? decoder.decode(type, from: data)

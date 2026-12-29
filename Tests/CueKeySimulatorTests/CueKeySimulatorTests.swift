@@ -838,11 +838,103 @@ final class CueKeySimulatorTests: XCTestCase {
                 "Expected fresh screenshot toast in \(suffix); got \(allTexts)"
             )
             XCTAssertTrue(
-                allTexts.contains(where: { $0.contains("字(") && $0.contains("点击研判") }),
+                allTexts.contains(where: { $0.contains("字(") && ($0.contains("林溪") || $0.contains("点击研判")) }),
                 "Expected dynamic screenshot cache tile subtitle in \(suffix); got \(allTexts)"
             )
             captureKeyboardPNG(kb, name: "keyboard_12b_screenshot_toast_\(suffix)")
         }
+    }
+
+    // MARK: - 11. Cross-Conversation Anti-Leakage (documentIdentifier Switch + Consumed / >60s Screenshot Guard)
+
+    func testKeyboardDocumentSwitchClearsResultAndBlocksCrossChatOrExpiredScreenshot() {
+        let store = CueKeySharedStore()
+        store.clearScreenshotCache()
+        store.clearScreenshotConsumption()
+
+        // Ensure a persona matching Chat A contact ("林溪") exists so we can verify auto-unbind on switch
+        let personaA = PersonaProfile(
+            id: "persona_linxi",
+            name: "林溪",
+            relationshipStage: "好友",
+            preferencesAndTaboos: "轻松随意",
+            myPositioning: "自然真诚",
+            scenarioId: BuiltInScenarioPacks.idFriends
+        )
+        store.savePersonas([personaA])
+        store.saveActivePersonaId(PersonaProfile.genericId)
+
+        let docA = UUID()
+        let docB = UUID()
+        let proxy = MockTextDocumentProxy()
+        proxy.documentIdentifier = docA
+        proxy.returnKeyType = .send
+
+        let (_, kb, _) = makeHostedKeyboard(width: 375, screenHeight: 667, style: .light, hasFullAccess: true, needsSwitchKey: true, proxy: proxy)
+
+        // 1. Chat A: screenshot captured & consumed in docA, result rendered, persona auto-bound to 林溪
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let chatACache = SharedScreenshotCache(
+            transcript: "[对方] 昨晚加班到这么晚，辛苦啦",
+            detectedContactName: "林溪",
+            totalCharCount: 14,
+            capturedAtEpochMs: nowMs
+        )
+        store.saveScreenshotCache(chatACache, notify: false)
+        kb.debugMarkScreenshotConsumedInCurrentDocument(contactName: "林溪")
+        kb.debugApplyContactAutoBinding(detectedName: "林溪")
+        XCTAssertEqual(kb.debugActivePersonaId, personaA.id)
+
+        let chatAResponse = makeSampleResultResponse()
+        kb.debugSetResult(chatAResponse)
+        XCTAssertFalse(kb.debugIsPanelIdle)
+
+        // 2. Switch WeChat dialog to Chat B (产品评审群): documentIdentifier changes!
+        proxy.documentIdentifier = docB
+        kb.textDidChange(nil)
+        kb.view.layoutIfNeeded()
+
+        // Panel MUST reset cleanly to .idle, old Chat A candidates GONE, auto-bound persona reverted to generic!
+        XCTAssertTrue(kb.debugIsPanelIdle, "Switching documentIdentifier must immediately clear old .result back to .idle")
+        XCTAssertEqual(kb.debugActivePersonaId, PersonaProfile.genericId, "Auto-bound persona from Chat A must unbind back to generic in Chat B")
+
+        // 3. Tapping "读截图 / 直播屏" in Chat B must NOT reuse Chat A's consumed screenshot!
+        kb.debugTriggerReadShortcutOrLive()
+        XCTAssertTrue(kb.debugIsPanelIdle, "Must stay idle and refuse to run pipeline on Chat A's already-consumed screenshot")
+        XCTAssertEqual(kb.debugCurrentToastText, "缓存为上一对话的旧截图，请轻点背面重新截取当前屏幕")
+
+        // 4. Stale (>60s) screenshot cache must be blocked with explicit expiry toast
+        let staleCache = SharedScreenshotCache(
+            transcript: "[对方] 很久以前的旧消息",
+            detectedContactName: "旧群聊",
+            totalCharCount: 10,
+            capturedAtEpochMs: nowMs - 95_000
+        )
+        store.saveScreenshotCache(staleCache, notify: false)
+        kb.debugTriggerReadShortcutOrLive()
+        XCTAssertTrue(kb.debugIsPanelIdle)
+        XCTAssertEqual(kb.debugCurrentToastText, "上次截图已超过 1 分钟，请先轻点背面重新截屏当前对话")
+
+        // 5. Brand-new screenshot taken in Chat B ("产品评审群") arrives while viewing an old result ->
+        //    clears old result, shows green toast naming 产品评审群, and unlocks Chat B!
+        kb.debugSetResult(chatAResponse)
+        let chatBCache = SharedScreenshotCache(
+            transcript: "[对方] 方案看完了 说说想法",
+            detectedContactName: "产品评审群",
+            totalCharCount: 10,
+            capturedAtEpochMs: nowMs + 2_000
+        )
+        store.saveScreenshotCache(chatBCache, notify: false)
+        kb.debugSimulateScreenshotDarwinArrival(animated: false)
+        XCTAssertTrue(kb.debugIsPanelIdle, "Brand-new screenshot arrival must clear any stale .result")
+        XCTAssertTrue(kb.debugCurrentToastText?.contains("产品评审群") == true, "Expected green arrival toast naming new contact; got \(kb.debugCurrentToastText ?? "nil")")
+        captureKeyboardPNG(kb, name: "keyboard_13_chat_b_fresh_toast_light")
+
+        // Clean up test persona/cache
+        store.savePersonas(PersonaProfile.defaults())
+        store.saveActivePersonaId(PersonaProfile.genericId)
+        store.clearScreenshotCache()
+        store.clearScreenshotConsumption()
     }
 
     // MARK: - 10. Real Vision OCR Dual-Signal Bubble Color + Avatar Column (iPhone SE 375x667 WeChat Light/Dark/Grayscale)

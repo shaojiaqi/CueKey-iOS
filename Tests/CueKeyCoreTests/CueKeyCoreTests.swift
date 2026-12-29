@@ -891,6 +891,76 @@ final class CueKeyCoreTests: XCTestCase {
         XCTAssertEqual(backParsed.messages[0].speaker, .selfSpeaker)
         XCTAssertEqual(backParsed.messages[0].text, "今天还在港岛办公室赶项目 抽空看看")
     }
+
+    func testScreenshotCacheGuardBlocksCrossConversationAndExpiredCaches() throws {
+        let now = Date(timeIntervalSince1970: 1_750_000_100)
+        let freshEpochMs = Int64((now.timeIntervalSince1970 - 10) * 1000)
+        let staleEpochMs = Int64((now.timeIntervalSince1970 - 75) * 1000)
+
+        let chatACache = SharedScreenshotCache(
+            transcript: "[对方] 昨晚加班辛苦啦",
+            detectedContactName: "林溪",
+            totalCharCount: 12,
+            capturedAtEpochMs: freshEpochMs
+        )
+
+        // 1. Fresh unconsumed cache is valid
+        XCTAssertEqual(
+            ScreenshotCacheGuard.validate(cache: chatACache, currentDocumentId: "doc-A", lastConsumption: nil, now: now),
+            .valid(chatACache)
+        )
+
+        // 2. Consumed in doc-A: still allowed to re-run inside doc-A, but strictly BLOCKED in doc-B!
+        let consumedInA = ScreenshotConsumptionRecord(
+            screenshotEpochMs: freshEpochMs,
+            documentId: "doc-A",
+            contactName: "林溪",
+            consumedAtEpochMs: freshEpochMs + 1000
+        )
+        XCTAssertEqual(
+            ScreenshotCacheGuard.validate(cache: chatACache, currentDocumentId: "doc-A", lastConsumption: consumedInA, now: now),
+            .valid(chatACache)
+        )
+        XCTAssertEqual(
+            ScreenshotCacheGuard.validate(cache: chatACache, currentDocumentId: "doc-B", lastConsumption: consumedInA, now: now),
+            .alreadyConsumedInOtherConversation(previousContact: "林溪")
+        )
+
+        // 3. New screenshot taken in doc-B has newer epoch -> immediately valid in doc-B!
+        let chatBCache = SharedScreenshotCache(
+            transcript: "[对方] 方案看完了 说说想法",
+            detectedContactName: "产品评审群 (4)",
+            totalCharCount: 10,
+            capturedAtEpochMs: freshEpochMs + 5000
+        )
+        XCTAssertEqual(
+            ScreenshotCacheGuard.validate(cache: chatBCache, currentDocumentId: "doc-B", lastConsumption: consumedInA, now: now),
+            .valid(chatBCache)
+        )
+
+        // 4. Cache older than 60s -> blocked as expired
+        let expiredCache = SharedScreenshotCache(
+            transcript: "[对方] 陈年旧消息",
+            detectedContactName: "老友",
+            totalCharCount: 8,
+            capturedAtEpochMs: staleEpochMs
+        )
+        if case .expired(let age) = ScreenshotCacheGuard.validate(cache: expiredCache, currentDocumentId: "doc-B", lastConsumption: nil, now: now) {
+            XCTAssertGreaterThan(age, 60)
+        } else {
+            XCTFail("Expected .expired for >60s screenshot cache")
+        }
+
+        // 5. Persistence round-trip via CueKeySharedStore atomic directory
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("cuekey-consumption-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let suiteName = "cuekey.consumption.\(UUID().uuidString)"
+        let ud = UserDefaults(suiteName: suiteName)!
+        defer { ud.removePersistentDomain(forName: suiteName) }
+        let store = CueKeySharedStore(userDefaults: ud, keychainFallback: nil, ipcDirectory: tempDir)
+        store.saveScreenshotConsumption(consumedInA)
+        XCTAssertEqual(store.loadScreenshotConsumption(), consumedInA)
+    }
 }
 
 private final class MockLlmGateway: LlmGateway, @unchecked Sendable {

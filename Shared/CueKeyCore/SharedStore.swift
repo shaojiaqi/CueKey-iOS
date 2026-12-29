@@ -75,6 +75,70 @@ public struct SharedScreenshotCache: Codable, Equatable, Sendable {
     }
 }
 
+/// Records which screenshot cache was already consumed in which host text input (`documentIdentifier`),
+/// preventing cross-conversation leakage even if iOS recreates the keyboard extension between chats.
+public struct ScreenshotConsumptionRecord: Codable, Equatable, Sendable {
+    public let screenshotEpochMs: Int64
+    public let documentId: String
+    public let contactName: String?
+    public let consumedAtEpochMs: Int64
+
+    public init(
+        screenshotEpochMs: Int64,
+        documentId: String,
+        contactName: String? = nil,
+        consumedAtEpochMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
+    ) {
+        self.screenshotEpochMs = screenshotEpochMs
+        self.documentId = documentId
+        self.contactName = contactName
+        self.consumedAtEpochMs = consumedAtEpochMs
+    }
+}
+
+public enum ScreenshotCacheValidation: Equatable, Sendable {
+    case valid(SharedScreenshotCache)
+    case missing
+    case expired(ageSeconds: Int)
+    case alreadyConsumedInOtherConversation(previousContact: String?)
+}
+
+/// Deterministic anti-leakage guard for `SharedScreenshotCache`.
+/// Enforces:
+/// 1. Strict active freshness window (default 60s) to block stale screenshots.
+/// 2. Cross-conversation consumption blocking via iOS 16+ `UITextDocumentProxy.documentIdentifier`.
+public enum ScreenshotCacheGuard {
+    public static let activeMaxAgeSeconds: TimeInterval = 60
+
+    public static func validate(
+        cache: SharedScreenshotCache?,
+        currentDocumentId: String?,
+        lastConsumption: ScreenshotConsumptionRecord?,
+        maxAgeSeconds: TimeInterval = activeMaxAgeSeconds,
+        now: Date = Date()
+    ) -> ScreenshotCacheValidation {
+        guard let cache,
+              !cache.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return .missing
+        }
+
+        if let consumption = lastConsumption,
+           consumption.screenshotEpochMs == cache.capturedAtEpochMs,
+           let currentDoc = currentDocumentId, !currentDoc.isEmpty,
+           !consumption.documentId.isEmpty,
+           consumption.documentId != currentDoc {
+            return .alreadyConsumedInOtherConversation(previousContact: consumption.contactName ?? cache.detectedContactName)
+        }
+
+        let age = now.timeIntervalSince1970 - Double(cache.capturedAtEpochMs) / 1000.0
+        if age < -5 || age > maxAgeSeconds {
+            return .expired(ageSeconds: max(Int(age), Int(maxAgeSeconds) + 1))
+        }
+
+        return .valid(cache)
+    }
+}
+
 /// Live screen reading snapshot written by `CueKeyLiveBroadcast` (ReplayKit Broadcast Upload Extension).
 /// Only updated with conversation content when two-sided bubbles (`hasTwoSidedConversation`) are detected.
 public struct LiveScreenSnapshot: Codable, Equatable, Sendable {
@@ -169,6 +233,7 @@ public final class CueKeySharedStore: @unchecked Sendable {
         static let scenarioPacks = "cuekey.v1.scenarioPacks"
         static let activeScenarioPackId = "cuekey.v1.activeScenarioPackId"
         static let screenshotCache = "cuekey.v1.screenshotCache"
+        static let screenshotConsumption = "cuekey.v1.screenshotConsumption"
         static let liveScreenSnapshot = "cuekey.v1.liveScreenSnapshot"
         static let voiceRelayPayload = "cuekey.v1.voiceRelayPayload"
         static let voiceCommand = "cuekey.v1.voiceCommand"
@@ -182,6 +247,7 @@ public final class CueKeySharedStore: @unchecked Sendable {
 
     private enum AtomicFiles {
         static let screenshotCache = "screenshot_cache.json"
+        static let screenshotConsumption = "screenshot_consumption.json"
         static let liveScreenSnapshot = "live_snapshot.json"
         static let voiceRelayPayload = "voice_relay.json"
         static let voiceCommand = "voice_command.json"
@@ -413,6 +479,27 @@ public final class CueKeySharedStore: @unchecked Sendable {
     public func clearScreenshotCache() {
         atomicStore?.remove(fileName: AtomicFiles.screenshotCache)
         removeValue(forKey: Keys.screenshotCache)
+    }
+
+    public func saveScreenshotConsumption(_ record: ScreenshotConsumptionRecord) {
+        if let atomicStore {
+            atomicStore.write(record, fileName: AtomicFiles.screenshotConsumption)
+        } else if let data = try? encoder.encode(record) {
+            writeData(data, forKey: Keys.screenshotConsumption)
+        }
+    }
+
+    public func loadScreenshotConsumption() -> ScreenshotConsumptionRecord? {
+        if let atomicStore, let loaded = atomicStore.read(ScreenshotConsumptionRecord.self, fileName: AtomicFiles.screenshotConsumption) {
+            return loaded
+        }
+        guard let data = readData(forKey: Keys.screenshotConsumption) else { return nil }
+        return try? decoder.decode(ScreenshotConsumptionRecord.self, from: data)
+    }
+
+    public func clearScreenshotConsumption() {
+        atomicStore?.remove(fileName: AtomicFiles.screenshotConsumption)
+        removeValue(forKey: Keys.screenshotConsumption)
     }
 
     // MARK: ReplayKit Live Screen Snapshot (Atomic File + Darwin Notify)

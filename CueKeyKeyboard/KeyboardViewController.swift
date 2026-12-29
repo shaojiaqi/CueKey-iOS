@@ -78,6 +78,8 @@ public final class KeyboardViewController: UIInputViewController {
 
     private var lastContextText: String = ""
     private var lastDetectedContactName: String?
+    private var activeDocumentId: UUID?
+    private var personaWasAutoBound: Bool = false
     private var clipboardBuffer: [String] = []
     private var undoInsertedLengths: [Int] = []
     private var expandedRefineIndex: Int?
@@ -159,6 +161,7 @@ public final class KeyboardViewController: UIInputViewController {
         reloadSharedState()
         setupViews()
         registerDarwinObservers()
+        activeDocumentId = textDocumentProxy.documentIdentifier
         if let existingShot = sharedStore.loadScreenshotCache() {
             lastObservedScreenshotEpochMs = existingShot.capturedAtEpochMs
         }
@@ -184,6 +187,7 @@ public final class KeyboardViewController: UIInputViewController {
         keyboardHiddenAt = nil
         sharedStore.saveKeyboardHiddenAtEpochMs(nil)
         reloadSharedState()
+        syncActiveDocumentSessionIfNeeded(shouldRender: false)
         sharedStore.recordKeyboardStatus(hasFullAccess: hasFullAccess)
         updateKeyboardHeightConstraint()
         refreshSecurityState()
@@ -224,8 +228,14 @@ public final class KeyboardViewController: UIInputViewController {
         updateBottomBarControls()
     }
 
+    public override func textWillChange(_ textInput: UITextInput?) {
+        super.textWillChange(textInput)
+        syncActiveDocumentSessionIfNeeded(shouldRender: true)
+    }
+
     public override func textDidChange(_ textInput: UITextInput?) {
         super.textDidChange(textInput)
+        syncActiveDocumentSessionIfNeeded(shouldRender: true)
         let wasSecure = isSecureFieldActive
         refreshSecurityState()
         updateBottomBarControls()
@@ -235,6 +245,42 @@ public final class KeyboardViewController: UIInputViewController {
                 panelState = .idle
                 isPickerVisible = false
             }
+            renderPanel()
+        }
+    }
+
+    /// Detects host conversation switches via iOS 16+ `UITextDocumentProxy.documentIdentifier`.
+    /// Immediately clears stale results, cancels in-flight async LLM requests, clears Ask AI turns,
+    /// and unbinds any auto-bound persona back to generic so Chat A's suggestions never leak into Chat B.
+    private func syncActiveDocumentSessionIfNeeded(shouldRender: Bool) {
+        let currentDocId = textDocumentProxy.documentIdentifier
+        guard let previousDocId = activeDocumentId else {
+            activeDocumentId = currentDocId
+            return
+        }
+        guard previousDocId != currentDocId else { return }
+
+        activeDocumentId = currentDocId
+        activeTask?.cancel()
+        activeTask = nil
+        panelState = .idle
+        lastContextText = ""
+        lastDetectedContactName = nil
+        expandedRefineIndex = nil
+        pendingExtractedFacts = []
+        undoInsertedLengths = []
+        isPickerVisible = false
+        askAiSession.clear()
+        hideToast(animated: false)
+
+        if personaWasAutoBound {
+            activePersona = .generic
+            personaWasAutoBound = false
+            sharedStore.saveActivePersonaId(PersonaProfile.genericId)
+            applyThemeAndStrings()
+        }
+
+        if shouldRender {
             renderPanel()
         }
     }
@@ -332,25 +378,54 @@ public final class KeyboardViewController: UIInputViewController {
 
     private func handleDarwinScreenshotUpdated() {
         guard !isSecureFieldActive else { return }
-        checkFreshScreenshotArrival(showRecentToast: false)
-        if case .idle = panelState {
+        let clearedOldResult = checkFreshScreenshotArrival(showRecentToast: false)
+        if clearedOldResult || isCurrentlyIdle {
             renderPanel()
         }
     }
 
-    private func checkFreshScreenshotArrival(showRecentToast: Bool) {
-        if let cache = sharedStore.loadScreenshotCache(),
-           cache.isFresh(),
-           !cache.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+    private var isCurrentlyIdle: Bool {
+        if case .idle = panelState { return true }
+        return false
+    }
+
+    @discardableResult
+    private func checkFreshScreenshotArrival(showRecentToast: Bool) -> Bool {
+        let currentDocStr = (activeDocumentId ?? textDocumentProxy.documentIdentifier).uuidString
+        let validation = ScreenshotCacheGuard.validate(
+            cache: sharedStore.loadScreenshotCache(),
+            currentDocumentId: currentDocStr,
+            lastConsumption: sharedStore.loadScreenshotConsumption(),
+            maxAgeSeconds: ScreenshotCacheGuard.activeMaxAgeSeconds
+        )
+
+        if case .valid(let cache) = validation {
             let ageSeconds = max(0, Int(Date().timeIntervalSince1970 - Double(cache.capturedAtEpochMs) / 1000.0))
             if cache.capturedAtEpochMs > lastObservedScreenshotEpochMs {
                 lastObservedScreenshotEpochMs = cache.capturedAtEpochMs
+                var clearedOldResult = false
+                if !isCurrentlyIdle {
+                    // Brand-new screenshot arrived while viewing old result/error -> clear stale result immediately!
+                    activeTask?.cancel()
+                    activeTask = nil
+                    panelState = .idle
+                    expandedRefineIndex = nil
+                    pendingExtractedFacts = []
+                    clearedOldResult = true
+                }
                 if !showRecentToast || ageSeconds <= 15 {
                     lightHaptic.impactOccurred()
-                    showToast("已静默读屏 \(cache.totalCharCount) 字，点击读截图即可研判", isError: false, isSuccess: true)
+                    let contactHint: String
+                    if let name = cache.detectedContactName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+                        contactHint = "「\(String(name.prefix(8)))」"
+                    } else {
+                        contactHint = ""
+                    }
+                    showToast("已静默读屏\(contactHint) \(cache.totalCharCount) 字，点击读截图即可研判", isError: false, isSuccess: true)
                 }
+                return clearedOldResult
             }
-            return
+            return false
         }
 
         let diag = sharedStore.loadIpcDiagnostics()
@@ -361,20 +436,61 @@ public final class KeyboardViewController: UIInputViewController {
                 showToast("快捷指令\(diag.lastShortcutStatus)", isError: true)
             }
         }
+        return false
     }
 
     #if DEBUG
     public func debugSimulateScreenshotDarwinArrival(animated: Bool = false) {
         lastObservedScreenshotEpochMs = 0
         guard !isSecureFieldActive else { return }
-        if let cache = sharedStore.loadScreenshotCache(), cache.isFresh() {
+        let currentDocStr = (activeDocumentId ?? textDocumentProxy.documentIdentifier).uuidString
+        let validation = ScreenshotCacheGuard.validate(
+            cache: sharedStore.loadScreenshotCache(),
+            currentDocumentId: currentDocStr,
+            lastConsumption: sharedStore.loadScreenshotConsumption(),
+            maxAgeSeconds: ScreenshotCacheGuard.activeMaxAgeSeconds
+        )
+        if case .valid(let cache) = validation {
             lastObservedScreenshotEpochMs = cache.capturedAtEpochMs
-            if case .idle = panelState {
-                renderPanel()
+            if !isCurrentlyIdle {
+                activeTask?.cancel()
+                activeTask = nil
+                panelState = .idle
+                expandedRefineIndex = nil
+                pendingExtractedFacts = []
             }
-            showToast("已静默读屏 \(cache.totalCharCount) 字，点击读截图即可研判", isError: false, isSuccess: true, animated: animated)
+            renderPanel()
+            let contactHint: String
+            if let name = cache.detectedContactName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+                contactHint = "「\(String(name.prefix(8)))」"
+            } else {
+                contactHint = ""
+            }
+            showToast("已静默读屏\(contactHint) \(cache.totalCharCount) 字，点击读截图即可研判", isError: false, isSuccess: true, animated: animated)
         }
     }
+
+    public func debugTriggerReadShortcutOrLive() {
+        handleReadShortcutOrLive()
+    }
+
+    public func debugMarkScreenshotConsumedInCurrentDocument(contactName: String? = nil) {
+        guard let cache = sharedStore.loadScreenshotCache() else { return }
+        let docId = (activeDocumentId ?? textDocumentProxy.documentIdentifier).uuidString
+        sharedStore.saveScreenshotConsumption(ScreenshotConsumptionRecord(
+            screenshotEpochMs: cache.capturedAtEpochMs,
+            documentId: docId,
+            contactName: contactName ?? cache.detectedContactName
+        ))
+    }
+
+    public func debugApplyContactAutoBinding(detectedName: String?) {
+        applyContactAutoBinding(detectedName: detectedName)
+    }
+
+    public var debugIsPanelIdle: Bool { isCurrentlyIdle }
+    public var debugActivePersonaId: String { activePersona.id }
+    public var debugCurrentToastText: String? { toastContainer.isHidden ? nil : toastLabel.text }
     #endif
 
     private func handleDarwinVoiceStateChanged() {
@@ -931,25 +1047,42 @@ public final class KeyboardViewController: UIInputViewController {
         }
 
         // 2. Strict 2x2 Equal Grid (50pt on compact iPhone SE, 54pt on standard screens)
-        let shortcutCache = sharedStore.loadScreenshotCache()
+        let currentDocStr = (activeDocumentId ?? textDocumentProxy.documentIdentifier).uuidString
+        let shotValidation = ScreenshotCacheGuard.validate(
+            cache: sharedStore.loadScreenshotCache(),
+            currentDocumentId: currentDocStr,
+            lastConsumption: sharedStore.loadScreenshotConsumption(),
+            maxAgeSeconds: ScreenshotCacheGuard.activeMaxAgeSeconds
+        )
         let liveAlive = liveSnapshot?.isHeartbeatAlive() == true
         let liveCapturedCount = liveSnapshot?.recentOtherMessages.count ?? 0
         let shotSubtitle: String
+        let shotReadyHighlight: Bool
         if liveAlive {
             shotSubtitle = liveCapturedCount > 0 ? "直播中 · 已捕获 \(liveCapturedCount) 条" : "直播中 · 等待聊天气泡"
-        } else if let cache = shortcutCache, cache.isFresh() {
-            let ageSeconds = max(0, Int(Date().timeIntervalSince1970 - Double(cache.capturedAtEpochMs) / 1000.0))
-            let ageText: String
-            if ageSeconds < 5 {
-                ageText = "刚刚"
-            } else if ageSeconds < 60 {
-                ageText = "\(ageSeconds)秒前"
-            } else {
-                ageText = "\(ageSeconds / 60)分前"
-            }
-            shotSubtitle = "\(cache.totalCharCount)字(\(ageText)) · 点击研判"
+            shotReadyHighlight = true
         } else {
-            shotSubtitle = "快捷指令缓存 / 直播屏"
+            switch shotValidation {
+            case .valid(let cache):
+                let ageSeconds = max(0, Int(Date().timeIntervalSince1970 - Double(cache.capturedAtEpochMs) / 1000.0))
+                let ageText = ageSeconds < 5 ? "刚刚" : "\(ageSeconds)秒前"
+                if let contact = cache.detectedContactName?.trimmingCharacters(in: .whitespacesAndNewlines), !contact.isEmpty {
+                    let shortName = String(contact.prefix(4))
+                    shotSubtitle = "\(cache.totalCharCount)字(\(ageText)·\(shortName))"
+                } else {
+                    shotSubtitle = "\(cache.totalCharCount)字(\(ageText)) · 点击研判"
+                }
+                shotReadyHighlight = true
+            case .alreadyConsumedInOtherConversation:
+                shotSubtitle = "上一对话旧图 · 请重截屏"
+                shotReadyHighlight = false
+            case .expired:
+                shotSubtitle = "截图已过期 · 请重新截屏"
+                shotReadyHighlight = false
+            case .missing:
+                shotSubtitle = "快捷指令缓存 / 直播屏"
+                shotReadyHighlight = false
+            }
         }
 
         let rowSpacing: CGFloat = isCompactScreen ? 6 : CueKeyMetrics.idleTileSpacing
@@ -958,7 +1091,7 @@ public final class KeyboardViewController: UIInputViewController {
                 symbol: CueKeySymbols.screenshot,
                 title: "读截图 / 直播屏",
                 subtitle: shotSubtitle,
-                highlighted: liveAlive || shortcutCache?.isFresh() == true,
+                highlighted: shotReadyHighlight,
                 action: #selector(handleReadShortcutOrLive)
             ),
             makeZeroPromptClipboardTile()
@@ -2065,6 +2198,7 @@ public final class KeyboardViewController: UIInputViewController {
         let all = [PersonaProfile.generic] + personas
         guard sender.tag < all.count else { return }
         activePersona = all[sender.tag]
+        personaWasAutoBound = false
         sharedStore.saveActivePersonaId(activePersona.id)
         isPickerVisible = false
         applyThemeAndStrings()
@@ -2117,11 +2251,34 @@ public final class KeyboardViewController: UIInputViewController {
             }
         }
 
-        if let cache = sharedStore.loadScreenshotCache(),
-           !cache.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        let currentDocStr = (activeDocumentId ?? textDocumentProxy.documentIdentifier).uuidString
+        let validation = ScreenshotCacheGuard.validate(
+            cache: sharedStore.loadScreenshotCache(),
+            currentDocumentId: currentDocStr,
+            lastConsumption: sharedStore.loadScreenshotConsumption(),
+            maxAgeSeconds: ScreenshotCacheGuard.activeMaxAgeSeconds
+        )
+
+        switch validation {
+        case .valid(let cache):
+            sharedStore.saveScreenshotConsumption(ScreenshotConsumptionRecord(
+                screenshotEpochMs: cache.capturedAtEpochMs,
+                documentId: currentDocStr,
+                contactName: cache.detectedContactName
+            ))
             applyContactAutoBinding(detectedName: cache.detectedContactName)
             runReplyPipeline(mode: .screenshotReply, contextText: cache.transcript)
             return
+        case .alreadyConsumedInOtherConversation:
+            showToast("缓存为上一对话的旧截图，请轻点背面重新截取当前屏幕", isError: true)
+            renderPanel()
+            return
+        case .expired:
+            showToast("上次截图已超过 1 分钟，请先轻点背面重新截屏当前对话", isError: true)
+            renderPanel()
+            return
+        case .missing:
+            break
         }
 
         if liveSnapshot?.isHeartbeatAlive() == true {
@@ -2486,6 +2643,7 @@ public final class KeyboardViewController: UIInputViewController {
         panelState = .loading(status: "正在按「\(action.label)」微调…", stagedJudge: resp.judge)
         renderPanel()
 
+        let requestDocId = activeDocumentId
         activeTask?.cancel()
         activeTask = Task { [weak self] in
             guard let self else { return }
@@ -2504,13 +2662,17 @@ public final class KeyboardViewController: UIInputViewController {
                     scenarioPack: self.activePack,
                     splitIntoTwo: action.splitIntoTwo
                 )
+                guard !Task.isCancelled else { return }
                 await MainActor.run {
+                    guard self.activeDocumentId == requestDocId else { return }
                     self.expandedRefineIndex = nil
                     self.panelState = .result(refined)
                     self.renderPanel()
                 }
             } catch {
+                guard !Task.isCancelled else { return }
                 await MainActor.run {
+                    guard self.activeDocumentId == requestDocId else { return }
                     self.panelState = .error(error.localizedDescription)
                     self.renderPanel()
                 }
@@ -2576,12 +2738,29 @@ public final class KeyboardViewController: UIInputViewController {
 
     @objc private func handleAskFromScreenshot() {
         lightHaptic.impactOccurred()
-        guard let cache = sharedStore.loadScreenshotCache(), !cache.transcript.isEmpty else {
+        let currentDocStr = (activeDocumentId ?? textDocumentProxy.documentIdentifier).uuidString
+        let validation = ScreenshotCacheGuard.validate(
+            cache: sharedStore.loadScreenshotCache(),
+            currentDocumentId: currentDocStr,
+            lastConsumption: sharedStore.loadScreenshotConsumption(),
+            maxAgeSeconds: ScreenshotCacheGuard.activeMaxAgeSeconds
+        )
+        switch validation {
+        case .valid(let cache):
+            sharedStore.saveScreenshotConsumption(ScreenshotConsumptionRecord(
+                screenshotEpochMs: cache.capturedAtEpochMs,
+                documentId: currentDocStr,
+                contactName: cache.detectedContactName
+            ))
+            runAskAiTurn(question: "请分析以下截图内容并给出清晰结论：\n\(cache.transcript)", sourceTag: "截图")
+        case .alreadyConsumedInOtherConversation:
+            showToast("缓存为上一对话的旧截图，请轻点背面重新截取当前屏幕", isError: true)
+        case .expired:
+            showToast("上次截图已超过 1 分钟，请先轻点背面重新截屏当前对话", isError: true)
+        case .missing:
             panelState = .error("暂未找到最新快捷指令截图，请先触发背面轻点截屏。")
             renderPanel()
-            return
         }
-        runAskAiTurn(question: "请分析以下截图内容并给出清晰结论：\n\(cache.transcript)", sourceTag: "截图")
     }
 
     @objc private func handleInsertLastAskAiReply() {
@@ -2602,6 +2781,7 @@ public final class KeyboardViewController: UIInputViewController {
         renderPanel()
 
         let messages = askAiSession.buildRequestMessages(selfProfile: selfProfile, replyLanguage: config.replyLanguage)
+        let requestDocId = activeDocumentId
         activeTask?.cancel()
         activeTask = Task { [weak self] in
             guard let self else { return }
@@ -2613,13 +2793,17 @@ public final class KeyboardViewController: UIInputViewController {
                     temperature: 0.4,
                     maxTokens: 700
                 )
-                self.askAiSession.addAssistantTurn(answer)
+                guard !Task.isCancelled else { return }
                 await MainActor.run {
+                    guard self.activeDocumentId == requestDocId else { return }
+                    self.askAiSession.addAssistantTurn(answer)
                     self.panelState = .idle
                     self.renderPanel()
                 }
             } catch {
+                guard !Task.isCancelled else { return }
                 await MainActor.run {
+                    guard self.activeDocumentId == requestDocId else { return }
                     self.panelState = .error(error.localizedDescription)
                     self.renderPanel()
                 }
@@ -2686,6 +2870,7 @@ public final class KeyboardViewController: UIInputViewController {
         panelState = .loading(status: strings.loadingJudging, stagedJudge: nil)
         renderPanel()
 
+        let requestDocId = activeDocumentId
         activeTask?.cancel()
         activeTask = Task { [weak self] in
             guard let self else { return }
@@ -2703,20 +2888,25 @@ public final class KeyboardViewController: UIInputViewController {
                     selfProfile: self.selfProfile,
                     scenarioPack: self.activePack,
                     onJudgeReady: { [weak self] stagedJudge in
-                        guard let self else { return }
+                        guard let self, !Task.isCancelled else { return }
                         await MainActor.run {
+                            guard self.activeDocumentId == requestDocId else { return }
                             self.panelState = .loading(status: self.strings.loadingDrafting, stagedJudge: stagedJudge)
                             self.renderPanel()
                         }
                     }
                 )
+                guard !Task.isCancelled else { return }
                 await MainActor.run {
+                    guard self.activeDocumentId == requestDocId else { return }
                     self.pendingExtractedFacts = response.judge.extractedFacts
                     self.panelState = .result(response)
                     self.renderPanel()
                 }
             } catch {
+                guard !Task.isCancelled else { return }
                 await MainActor.run {
+                    guard self.activeDocumentId == requestDocId else { return }
                     self.panelState = .error(error.localizedDescription)
                     self.renderPanel()
                 }
@@ -2731,14 +2921,20 @@ public final class KeyboardViewController: UIInputViewController {
             currentPersona: activePersona,
             personas: personas
         )
-        if resolution.action == .switchToMatched || resolution.action == .unbindToGeneric {
+        if resolution.action == .switchToMatched {
             activePersona = resolution.targetPersona
+            personaWasAutoBound = true
             sharedStore.saveActivePersonaId(activePersona.id)
             if !activePersona.scenarioId.isEmpty,
                let matchedPack = scenarioPacks.first(where: { $0.id == activePersona.scenarioId }) {
                 activePack = matchedPack
                 sharedStore.saveActiveScenarioPackId(activePack.id)
             }
+            applyThemeAndStrings()
+        } else if resolution.action == .unbindToGeneric {
+            activePersona = resolution.targetPersona
+            personaWasAutoBound = false
+            sharedStore.saveActivePersonaId(activePersona.id)
             applyThemeAndStrings()
         }
     }
