@@ -472,6 +472,101 @@ final class CueKeyCoreTests: XCTestCase {
         store.recordKeyboardStatus(hasFullAccess: true)
         XCTAssertTrue(store.lastRecordedKeyboardFullAccess())
     }
+
+    // MARK: - 10. Darwin IPC & Atomic File Store Concurrency Tests
+
+    func testDarwinIPCAtomicFileStoreAndConcurrency() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CueKeyIPCTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let suiteName = "chat.jiaqi.cuekey.ipc.tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = CueKeySharedStore(userDefaults: defaults, keychainFallback: nil, ipcDirectory: tempDir)
+
+        // Atomic write & mapped read round-trip
+        let shot = SharedScreenshotCache(transcript: "[对方] 今晚几点见", detectedContactName: "林晚", totalCharCount: 5)
+        store.saveScreenshotCache(shot, notify: false)
+        let loadedShot = store.loadScreenshotCache()
+        XCTAssertEqual(loadedShot?.transcript, "[对方] 今晚几点见")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: tempDir.appendingPathComponent("screenshot_cache.json").path))
+
+        // Concurrent atomic writes and reads must never corrupt JSON or crash
+        let atomicStore = CueKeyAtomicFileStore(baseDirectory: tempDir)
+        let group = DispatchGroup()
+        let q = DispatchQueue.global(qos: .userInitiated)
+        for i in 0..<40 {
+            group.enter()
+            q.async {
+                let state = BackgroundVoiceState(
+                    sessionId: "sess-\(i)",
+                    status: i % 2 == 0 ? .recording : .completed,
+                    mode: .polish,
+                    level01: Float(i) / 40.0,
+                    rawTranscript: "并发测试 \(i)"
+                )
+                XCTAssertTrue(atomicStore.write(state, fileName: "race_voice_state.json"))
+                if let readBack = atomicStore.read(BackgroundVoiceState.self, fileName: "race_voice_state.json") {
+                    XCTAssertTrue(readBack.sessionId.hasPrefix("sess-"))
+                }
+                group.leave()
+            }
+        }
+        XCTAssertEqual(group.wait(timeout: .now() + 5.0), .success)
+        XCTAssertNotNil(atomicStore.read(BackgroundVoiceState.self, fileName: "race_voice_state.json"))
+
+        // Darwin notification local delivery check
+        let exp = expectation(description: "Darwin voiceStateChanged delivered")
+        let token = CueKeyDarwinNotifier.shared.observe(.voiceStateChanged) {
+            exp.fulfill()
+        }
+        defer { token.invalidate() }
+        CueKeyDarwinNotifier.shared.post(.voiceStateChanged)
+        wait(for: [exp], timeout: 2.0)
+    }
+
+    // MARK: - 11. Background Voice Heartbeat Timeout & State Freshness
+
+    func testBackgroundVoiceHeartbeatAndStateFreshness() {
+        let now = Date(timeIntervalSince1970: 1_767_000_000)
+        let nowMs = Int64(now.timeIntervalSince1970 * 1000)
+
+        let freshHb = BackgroundVoiceHeartbeat(isActive: true, heartbeatAtEpochMs: nowMs - 3_000, idleTimeoutSeconds: 600)
+        XCTAssertTrue(freshHb.isAlive(maxAgeSeconds: 12, now: now))
+
+        let expiredHb = BackgroundVoiceHeartbeat(isActive: true, heartbeatAtEpochMs: nowMs - 15_000, idleTimeoutSeconds: 600)
+        XCTAssertFalse(expiredHb.isAlive(maxAgeSeconds: 12, now: now))
+
+        let inactiveHb = BackgroundVoiceHeartbeat(isActive: false, heartbeatAtEpochMs: nowMs, idleTimeoutSeconds: 600)
+        XCTAssertFalse(inactiveHb.isAlive(maxAgeSeconds: 12, now: now))
+
+        let state = BackgroundVoiceState(
+            sessionId: "s1",
+            status: .completed,
+            mode: .direct,
+            rawTranscript: "晚上七点见",
+            updatedAtEpochMs: nowMs - 60_000
+        )
+        XCTAssertTrue(state.isFresh(maxAgeSeconds: 300, now: now))
+        XCTAssertFalse(state.isFresh(maxAgeSeconds: 30, now: now))
+    }
+
+    // MARK: - 12. Guideline 4.4.1 Security Guard (Secure Text Entry & Globe Key)
+
+    func testKeyboardSecurityGuardPasswordAndSwitchKey() {
+        XCTAssertTrue(KeyboardSecurityGuard.shouldBlockAiAndClipboard(isSecureTextEntry: true, textContentTypeRawValue: nil))
+        XCTAssertTrue(KeyboardSecurityGuard.shouldBlockAiAndClipboard(isSecureTextEntry: false, textContentTypeRawValue: "password"))
+        XCTAssertTrue(KeyboardSecurityGuard.shouldBlockAiAndClipboard(isSecureTextEntry: false, textContentTypeRawValue: "new-password"))
+        XCTAssertTrue(KeyboardSecurityGuard.shouldBlockAiAndClipboard(isSecureTextEntry: false, textContentTypeRawValue: "one-time-code"))
+        XCTAssertTrue(KeyboardSecurityGuard.shouldBlockAiAndClipboard(isSecureTextEntry: false, textContentTypeRawValue: "credit-card-number"))
+        XCTAssertFalse(KeyboardSecurityGuard.shouldBlockAiAndClipboard(isSecureTextEntry: false, textContentTypeRawValue: nil))
+        XCTAssertFalse(KeyboardSecurityGuard.shouldBlockAiAndClipboard(isSecureTextEntry: false, textContentTypeRawValue: "nickname"))
+
+        XCTAssertTrue(KeyboardSecurityGuard.shouldShowInKeyboardSwitchKey(needsInputModeSwitchKey: true))
+        XCTAssertFalse(KeyboardSecurityGuard.shouldShowInKeyboardSwitchKey(needsInputModeSwitchKey: false))
+    }
 }
 
 private final class MockLlmGateway: LlmGateway, @unchecked Sendable {

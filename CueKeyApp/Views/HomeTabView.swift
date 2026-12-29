@@ -15,8 +15,9 @@ struct HomeTabView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 16) {
+                VStack(spacing: CueKeyMetrics.appSectionSpacing) {
                     heroHeader
+                    backgroundVoiceCard
                     keyboardStatusCard
                     shortcutsGuideCard
                     liveBroadcastCard
@@ -38,6 +39,10 @@ struct HomeTabView: View {
                     .ignoresSafeArea()
             }
         }
+    }
+
+    private var backgroundVoiceCard: some View {
+        BackgroundVoiceStatusCard(bridge: appState.backgroundVoiceBridge)
     }
 
     private var heroHeader: some View {
@@ -195,8 +200,12 @@ struct HomeTabView: View {
 
                     VStack(alignment: .leading, spacing: 4) {
                         let alive = appState.liveScreenSnapshot?.isHeartbeatAlive() == true
-                        Text(alive ? "🔴 直播读屏运行中" : "⚪ 点击左侧圆标开启/停止直播读屏")
-                            .font(.subheadline.weight(.semibold))
+                        Label(
+                            alive ? "直播读屏运行中" : "点击左侧圆标开启 / 停止直播读屏",
+                            systemImage: alive ? "record.circle.fill" : "record.circle"
+                        )
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(alive ? .red : .primary)
                         if let latest = appState.liveScreenSnapshot?.latestOtherMessage {
                             Text("最新对方消息：「\(latest)」")
                                 .font(.caption)
@@ -282,6 +291,65 @@ struct HomeTabView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+        }
+    }
+}
+
+private struct BackgroundVoiceStatusCard: View {
+    @ObservedObject var bridge: BackgroundVoiceBridge
+
+    var body: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 10) {
+                if bridge.isChannelActive {
+                    HStack(spacing: 8) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(.green)
+                        Text("后台语音通道已就绪 · 请点左上角返回微信")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.green)
+                    }
+
+                    Text("后续在键盘内点击语音按钮将全程免跳转自动录音、本地 20ms 静音拦截并直接上屏。空闲约 \(max(1, (bridge.idleRemainingSeconds + 59) / 60)) 分钟后自动休眠省电。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
+                    if !bridge.statusBannerMessage.isEmpty {
+                        Text("当前状态：\(bridge.statusBannerMessage)")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Button(role: .destructive) {
+                        bridge.deactivateChannel()
+                    } label: {
+                        Label("停止后台语音", systemImage: CueKeySymbols.stopMic)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                } else {
+                    Text("只需在此激活 1 次后台静音音频通道，切回微信/WhatsApp 后点击键盘语音即可全程免跳转录音并上屏（10 分钟无操作自动休眠省电）。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
+                    if !bridge.statusBannerMessage.isEmpty {
+                        Text(bridge.statusBannerMessage)
+                            .font(.caption2)
+                            .foregroundStyle(.orange)
+                    }
+
+                    Button {
+                        bridge.activateChannel(preferredMode: .polish)
+                    } label: {
+                        Label("激活免跳转后台语音通道", systemImage: CueKeySymbols.mic)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+            }
+        } label: {
+            Label("免跳转后台语音通道", systemImage: CueKeySymbols.waveform)
+                .font(.subheadline.bold())
         }
     }
 }

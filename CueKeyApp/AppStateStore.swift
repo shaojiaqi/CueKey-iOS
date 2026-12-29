@@ -9,6 +9,7 @@ public final class AppStateStore: ObservableObject {
     public let secretStore: KeychainSecretStore
     public let apiClient: AiApiClient
     public let pipeline: JudgeDraftPipeline
+    public let backgroundVoiceBridge: BackgroundVoiceBridge
 
     @Published public var config: AiConfig
     @Published public var selfProfile: SelfProfile
@@ -35,6 +36,7 @@ public final class AppStateStore: ObservableObject {
         self.secretStore = secretStore
         self.apiClient = AiApiClient()
         self.pipeline = JudgeDraftPipeline(gateway: self.apiClient)
+        self.backgroundVoiceBridge = BackgroundVoiceBridge(sharedStore: sharedStore)
 
         self.config = sharedStore.loadConfig()
         self.selfProfile = sharedStore.loadSelfProfile()
@@ -46,6 +48,7 @@ public final class AppStateStore: ObservableObject {
         self.primaryApiKey = secretStore.readPrimaryApiKey()
         self.jevApiKey = secretStore.readJevApiKey()
 
+        self.backgroundVoiceBridge.attach(appState: self)
         refreshDiagnostics()
     }
 
@@ -140,10 +143,16 @@ public final class AppStateStore: ObservableObject {
     public func handleIncomingURL(_ url: URL) {
         guard url.scheme?.lowercased() == CueKeyConstants.urlScheme else { return }
         let host = url.host?.lowercased() ?? ""
-        if host == "voice" {
-            let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
-            let modeStr = comps?.queryItems?.first(where: { $0.name == "mode" })?.value?.lowercased()
-            activeVoiceRelayMode = (modeStr == "direct") ? .direct : .polish
+        let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        let modeStr = comps?.queryItems?.first(where: { $0.name == "mode" })?.value?.lowercased()
+        let mode: VoiceRelayMode = (modeStr == "direct") ? .direct : .polish
+
+        if host == "voice-activate" {
+            selectedTab = 0
+            activeVoiceRelayMode = nil
+            backgroundVoiceBridge.activateChannel(preferredMode: mode)
+        } else if host == "voice" {
+            activeVoiceRelayMode = mode
         } else if host == "settings" {
             selectedTab = 2
         }

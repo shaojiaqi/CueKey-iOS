@@ -53,6 +53,22 @@ public struct AnalyzeScreenshotIntent: AppIntent {
     }
 }
 
+public struct StopVoiceRecordingIntent: AppIntent {
+    public static var title: LocalizedStringResource = "CueKey 停止后台语音"
+    public static var description = IntentDescription("静默停止当前后台语音录音并立即触发转写，无需切换界面。")
+    public static var openAppWhenRun: Bool = false
+
+    public init() {}
+
+    public func perform() async throws -> some IntentResult {
+        let store = CueKeySharedStore()
+        let cmd = BackgroundVoiceCommand(action: .stop, mode: .direct)
+        store.saveVoiceCommand(cmd)
+        CueKeyDarwinNotifier.shared.post(.voiceRequestStop)
+        return .result()
+    }
+}
+
 public struct CueKeyShortcutsProvider: AppShortcutsProvider {
     public static var appShortcuts: [AppShortcut] {
         AppShortcut(
@@ -64,6 +80,15 @@ public struct CueKeyShortcutsProvider: AppShortcutsProvider {
             ],
             shortTitle: "CueKey 分析截图",
             systemImageName: "text.viewfinder"
+        )
+        AppShortcut(
+            intent: StopVoiceRecordingIntent(),
+            phrases: [
+                "用 \(.applicationName) 停止语音",
+                "Stop voice with \(.applicationName)"
+            ],
+            shortTitle: "停止后台语音",
+            systemImageName: "stop.circle"
         )
     }
 }

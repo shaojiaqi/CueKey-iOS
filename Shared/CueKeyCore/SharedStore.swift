@@ -171,8 +171,20 @@ public final class CueKeySharedStore: @unchecked Sendable {
         static let screenshotCache = "cuekey.v1.screenshotCache"
         static let liveScreenSnapshot = "cuekey.v1.liveScreenSnapshot"
         static let voiceRelayPayload = "cuekey.v1.voiceRelayPayload"
+        static let voiceCommand = "cuekey.v1.voiceCommand"
+        static let backgroundVoiceState = "cuekey.v1.backgroundVoiceState"
+        static let backgroundVoiceHeartbeat = "cuekey.v1.backgroundVoiceHeartbeat"
         static let keyboardHasFullAccess = "cuekey.v1.keyboardHasFullAccess"
         static let keyboardLastSeenEpochMs = "cuekey.v1.keyboardLastSeenEpochMs"
+    }
+
+    private enum AtomicFiles {
+        static let screenshotCache = "screenshot_cache.json"
+        static let liveScreenSnapshot = "live_snapshot.json"
+        static let voiceRelayPayload = "voice_relay.json"
+        static let voiceCommand = "voice_command.json"
+        static let backgroundVoiceState = "voice_state.json"
+        static let backgroundVoiceHeartbeat = "voice_heartbeat.json"
     }
 
     public static let sharedStateKeychainService = "chat.jiaqi.cuekey.sharedstate"
@@ -180,25 +192,36 @@ public final class CueKeySharedStore: @unchecked Sendable {
     private let defaults: UserDefaults
     private let hasAppGroupAccess: Bool
     private let keychainFallback: KeychainSecretStore?
+    private let atomicStore: CueKeyAtomicFileStore?
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
 
     public init(suiteName: String = CueKeyConstants.appGroupId()) {
-        let groupAvailable = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: suiteName) != nil
+        let containerURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: suiteName)
+        let groupAvailable = containerURL != nil
         self.hasAppGroupAccess = groupAvailable
-        if groupAvailable, let suiteDefaults = UserDefaults(suiteName: suiteName) {
+        if let containerURL, let suiteDefaults = UserDefaults(suiteName: suiteName) {
             self.defaults = suiteDefaults
             self.keychainFallback = nil
+            self.atomicStore = CueKeyAtomicFileStore(
+                baseDirectory: containerURL.appendingPathComponent("CueKeyIPC", isDirectory: true)
+            )
         } else {
             self.defaults = .standard
             self.keychainFallback = KeychainSecretStore(service: Self.sharedStateKeychainService)
+            self.atomicStore = nil
         }
     }
 
-    public init(userDefaults: UserDefaults, keychainFallback: KeychainSecretStore? = nil) {
+    public init(
+        userDefaults: UserDefaults,
+        keychainFallback: KeychainSecretStore? = nil,
+        ipcDirectory: URL? = nil
+    ) {
         self.defaults = userDefaults
         self.hasAppGroupAccess = (keychainFallback == nil)
         self.keychainFallback = keychainFallback
+        self.atomicStore = ipcDirectory.map { CueKeyAtomicFileStore(baseDirectory: $0) }
     }
 
     public var isUsingKeychainFallback: Bool {
@@ -354,45 +377,70 @@ public final class CueKeySharedStore: @unchecked Sendable {
         saveActiveScenarioPackId(bundle.activeScenarioPackId)
     }
 
-    // MARK: Shortcuts Screenshot Cache
+    // MARK: Shortcuts Screenshot Cache (Atomic File + Darwin Notify)
 
-    public func saveScreenshotCache(_ cache: SharedScreenshotCache) {
-        if let data = try? encoder.encode(cache) {
+    public func saveScreenshotCache(_ cache: SharedScreenshotCache, notify: Bool = true) {
+        if let atomicStore {
+            atomicStore.write(cache, fileName: AtomicFiles.screenshotCache)
+        } else if let data = try? encoder.encode(cache) {
             writeData(data, forKey: Keys.screenshotCache)
+        }
+        if notify {
+            CueKeyDarwinNotifier.shared.post(.screenshotUpdated)
         }
     }
 
     public func loadScreenshotCache() -> SharedScreenshotCache? {
+        if let atomicStore, let loaded = atomicStore.read(SharedScreenshotCache.self, fileName: AtomicFiles.screenshotCache) {
+            return loaded
+        }
         guard let data = readData(forKey: Keys.screenshotCache) else { return nil }
         return try? decoder.decode(SharedScreenshotCache.self, from: data)
     }
 
     public func clearScreenshotCache() {
+        atomicStore?.remove(fileName: AtomicFiles.screenshotCache)
         removeValue(forKey: Keys.screenshotCache)
     }
 
-    // MARK: ReplayKit Live Screen Snapshot
+    // MARK: ReplayKit Live Screen Snapshot (Atomic File + Darwin Notify)
 
-    public func saveLiveScreenSnapshot(_ snapshot: LiveScreenSnapshot) {
-        if let data = try? encoder.encode(snapshot) {
+    public func saveLiveScreenSnapshot(_ snapshot: LiveScreenSnapshot, notify: Bool = true) {
+        if let atomicStore {
+            atomicStore.write(snapshot, fileName: AtomicFiles.liveScreenSnapshot)
+        } else if let data = try? encoder.encode(snapshot) {
             writeData(data, forKey: Keys.liveScreenSnapshot)
+        }
+        if notify {
+            CueKeyDarwinNotifier.shared.post(.liveSnapshotUpdated)
         }
     }
 
     public func loadLiveScreenSnapshot() -> LiveScreenSnapshot? {
+        if let atomicStore, let loaded = atomicStore.read(LiveScreenSnapshot.self, fileName: AtomicFiles.liveScreenSnapshot) {
+            return loaded
+        }
         guard let data = readData(forKey: Keys.liveScreenSnapshot) else { return nil }
         return try? decoder.decode(LiveScreenSnapshot.self, from: data)
     }
 
-    // MARK: Voice Relay Handoff
+    // MARK: Voice Relay Handoff (Atomic File + Darwin Notify)
 
-    public func saveVoiceRelayPayload(_ payload: VoiceRelayPayload) {
-        if let data = try? encoder.encode(payload) {
+    public func saveVoiceRelayPayload(_ payload: VoiceRelayPayload, notify: Bool = true) {
+        if let atomicStore {
+            atomicStore.write(payload, fileName: AtomicFiles.voiceRelayPayload)
+        } else if let data = try? encoder.encode(payload) {
             writeData(data, forKey: Keys.voiceRelayPayload)
+        }
+        if notify {
+            CueKeyDarwinNotifier.shared.post(.voiceStateChanged)
         }
     }
 
     public func loadVoiceRelayPayload() -> VoiceRelayPayload? {
+        if let atomicStore, let loaded = atomicStore.read(VoiceRelayPayload.self, fileName: AtomicFiles.voiceRelayPayload) {
+            return loaded
+        }
         guard let data = readData(forKey: Keys.voiceRelayPayload) else { return nil }
         return try? decoder.decode(VoiceRelayPayload.self, from: data)
     }
@@ -400,7 +448,66 @@ public final class CueKeySharedStore: @unchecked Sendable {
     public func markVoiceRelayConsumed(id: String) {
         guard var payload = loadVoiceRelayPayload(), payload.id == id else { return }
         payload.consumed = true
-        saveVoiceRelayPayload(payload)
+        saveVoiceRelayPayload(payload, notify: false)
+    }
+
+    // MARK: No-Jump Background Voice IPC (Atomic Files + Darwin Notify)
+
+    public func saveVoiceCommand(_ command: BackgroundVoiceCommand) {
+        if let atomicStore {
+            atomicStore.write(command, fileName: AtomicFiles.voiceCommand)
+        } else if let data = try? encoder.encode(command) {
+            writeData(data, forKey: Keys.voiceCommand)
+        }
+    }
+
+    public func loadVoiceCommand() -> BackgroundVoiceCommand? {
+        if let atomicStore, let loaded = atomicStore.read(BackgroundVoiceCommand.self, fileName: AtomicFiles.voiceCommand) {
+            return loaded
+        }
+        guard let data = readData(forKey: Keys.voiceCommand) else { return nil }
+        return try? decoder.decode(BackgroundVoiceCommand.self, from: data)
+    }
+
+    public func saveBackgroundVoiceState(_ state: BackgroundVoiceState, notify: Bool = true) {
+        if let atomicStore {
+            atomicStore.write(state, fileName: AtomicFiles.backgroundVoiceState)
+        } else if let data = try? encoder.encode(state) {
+            writeData(data, forKey: Keys.backgroundVoiceState)
+        }
+        if notify {
+            CueKeyDarwinNotifier.shared.post(.voiceStateChanged)
+        }
+    }
+
+    public func loadBackgroundVoiceState() -> BackgroundVoiceState? {
+        if let atomicStore, let loaded = atomicStore.read(BackgroundVoiceState.self, fileName: AtomicFiles.backgroundVoiceState) {
+            return loaded
+        }
+        guard let data = readData(forKey: Keys.backgroundVoiceState) else { return nil }
+        return try? decoder.decode(BackgroundVoiceState.self, from: data)
+    }
+
+    public func markBackgroundVoiceStateConsumed(sessionId: String) {
+        guard var state = loadBackgroundVoiceState(), state.sessionId == sessionId else { return }
+        state.consumed = true
+        saveBackgroundVoiceState(state, notify: false)
+    }
+
+    public func saveBackgroundVoiceHeartbeat(_ heartbeat: BackgroundVoiceHeartbeat) {
+        if let atomicStore {
+            atomicStore.write(heartbeat, fileName: AtomicFiles.backgroundVoiceHeartbeat)
+        } else if let data = try? encoder.encode(heartbeat) {
+            writeData(data, forKey: Keys.backgroundVoiceHeartbeat)
+        }
+    }
+
+    public func loadBackgroundVoiceHeartbeat() -> BackgroundVoiceHeartbeat? {
+        if let atomicStore, let loaded = atomicStore.read(BackgroundVoiceHeartbeat.self, fileName: AtomicFiles.backgroundVoiceHeartbeat) {
+            return loaded
+        }
+        guard let data = readData(forKey: Keys.backgroundVoiceHeartbeat) else { return nil }
+        return try? decoder.decode(BackgroundVoiceHeartbeat.self, from: data)
     }
 
     // MARK: Keyboard Status Diagnostics

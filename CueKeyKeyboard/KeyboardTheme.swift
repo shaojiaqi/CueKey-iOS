@@ -1,6 +1,9 @@
 import UIKit
 import CueKeyCore
 
+/// Native semantic iOS color palette for `CueKeyKeyboard`.
+/// Uses UIKit semantic system colors with subtle palette tinting and hairline 0.5pt borders
+/// so light and dark modes match the native system keyboard seamlessly.
 struct KeyboardTheme {
     let background: UIColor
     let surface: UIColor
@@ -15,6 +18,8 @@ struct KeyboardTheme {
     let riskHigh: UIColor
     let cautionBg: UIColor
     let cautionText: UIColor
+    let statusOnline: UIColor
+    let statusOffline: UIColor
 
     static func resolve(themeMode: ThemeMode, palette: ColorPalette, traits: UITraitCollection) -> KeyboardTheme {
         let isDark: Bool
@@ -24,52 +29,51 @@ struct KeyboardTheme {
         case .system: isDark = traits.userInterfaceStyle == .dark
         }
 
+        let resolvedTraits = UITraitCollection(userInterfaceStyle: isDark ? .dark : .light)
+
         let accentColor: UIColor
         switch palette {
         case .slateBlue:
-            accentColor = isDark ? UIColor(red: 0.42, green: 0.64, blue: 0.98, alpha: 1) : UIColor(red: 0.16, green: 0.39, blue: 0.78, alpha: 1)
+            accentColor = isDark
+                ? UIColor(red: 0.40, green: 0.65, blue: 1.00, alpha: 1)
+                : UIColor(red: 0.14, green: 0.40, blue: 0.82, alpha: 1)
         case .warmPaper:
-            accentColor = isDark ? UIColor(red: 0.90, green: 0.64, blue: 0.36, alpha: 1) : UIColor(red: 0.68, green: 0.38, blue: 0.14, alpha: 1)
+            accentColor = isDark
+                ? UIColor(red: 0.92, green: 0.65, blue: 0.34, alpha: 1)
+                : UIColor(red: 0.70, green: 0.38, blue: 0.12, alpha: 1)
         case .dynamic:
-            accentColor = isDark ? UIColor(red: 0.38, green: 0.72, blue: 0.95, alpha: 1) : UIColor(red: 0.12, green: 0.47, blue: 0.76, alpha: 1)
+            accentColor = UIColor.systemBlue.resolvedColor(with: resolvedTraits)
         }
 
-        if isDark {
-            return KeyboardTheme(
-                background: UIColor(red: 0.09, green: 0.10, blue: 0.12, alpha: 1),
-                surface: UIColor(red: 0.14, green: 0.15, blue: 0.18, alpha: 1),
-                cardBackground: UIColor(red: 0.17, green: 0.19, blue: 0.23, alpha: 1),
-                accent: accentColor,
-                accentSoft: accentColor.withAlphaComponent(0.18),
-                primaryText: UIColor(white: 0.95, alpha: 1),
-                secondaryText: UIColor(white: 0.68, alpha: 1),
-                border: UIColor(white: 1.0, alpha: 0.12),
-                riskLow: UIColor(red: 0.24, green: 0.75, blue: 0.48, alpha: 1),
-                riskMid: UIColor(red: 0.96, green: 0.68, blue: 0.22, alpha: 1),
-                riskHigh: UIColor(red: 0.94, green: 0.36, blue: 0.36, alpha: 1),
-                cautionBg: UIColor(red: 0.38, green: 0.14, blue: 0.14, alpha: 1),
-                cautionText: UIColor(red: 1.0, green: 0.78, blue: 0.76, alpha: 1)
-            )
+        let baseBackground: UIColor
+        if !isDark && palette == .warmPaper {
+            baseBackground = UIColor(red: 0.96, green: 0.94, blue: 0.90, alpha: 1)
         } else {
-            let bg: UIColor = palette == .warmPaper
-                ? UIColor(red: 0.96, green: 0.94, blue: 0.90, alpha: 1)
-                : UIColor(red: 0.93, green: 0.94, blue: 0.96, alpha: 1)
-            return KeyboardTheme(
-                background: bg,
-                surface: UIColor(white: 1.0, alpha: 0.92),
-                cardBackground: UIColor.white,
-                accent: accentColor,
-                accentSoft: accentColor.withAlphaComponent(0.12),
-                primaryText: UIColor(white: 0.11, alpha: 1),
-                secondaryText: UIColor(white: 0.44, alpha: 1),
-                border: UIColor(white: 0.0, alpha: 0.10),
-                riskLow: UIColor(red: 0.12, green: 0.58, blue: 0.34, alpha: 1),
-                riskMid: UIColor(red: 0.82, green: 0.48, blue: 0.06, alpha: 1),
-                riskHigh: UIColor(red: 0.80, green: 0.18, blue: 0.18, alpha: 1),
-                cautionBg: UIColor(red: 1.0, green: 0.92, blue: 0.91, alpha: 1),
-                cautionText: UIColor(red: 0.72, green: 0.14, blue: 0.14, alpha: 1)
-            )
+            baseBackground = UIColor.secondarySystemBackground.resolvedColor(with: resolvedTraits)
         }
+
+        let surfaceColor = UIColor.tertiarySystemBackground.resolvedColor(with: resolvedTraits)
+        let cardColor = isDark
+            ? UIColor.tertiarySystemBackground.resolvedColor(with: resolvedTraits)
+            : UIColor.systemBackground.resolvedColor(with: resolvedTraits)
+
+        return KeyboardTheme(
+            background: baseBackground,
+            surface: surfaceColor,
+            cardBackground: cardColor,
+            accent: accentColor,
+            accentSoft: accentColor.withAlphaComponent(isDark ? 0.20 : 0.12),
+            primaryText: UIColor.label.resolvedColor(with: resolvedTraits),
+            secondaryText: UIColor.secondaryLabel.resolvedColor(with: resolvedTraits),
+            border: UIColor.separator.resolvedColor(with: resolvedTraits),
+            riskLow: UIColor.systemGreen.resolvedColor(with: resolvedTraits),
+            riskMid: UIColor.systemOrange.resolvedColor(with: resolvedTraits),
+            riskHigh: UIColor.systemRed.resolvedColor(with: resolvedTraits),
+            cautionBg: UIColor.systemRed.resolvedColor(with: resolvedTraits).withAlphaComponent(isDark ? 0.22 : 0.12),
+            cautionText: UIColor.systemRed.resolvedColor(with: resolvedTraits),
+            statusOnline: UIColor.systemGreen.resolvedColor(with: resolvedTraits),
+            statusOffline: UIColor.systemOrange.resolvedColor(with: resolvedTraits)
+        )
     }
 
     func riskColor(for risk: Int) -> UIColor {

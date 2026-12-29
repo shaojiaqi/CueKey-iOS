@@ -1,0 +1,339 @@
+import Foundation
+import CoreFoundation
+
+// MARK: - Darwin Cross-Process Notification Events
+
+/// System-level Darwin notifications (`CFNotificationCenterGetDarwinNotifyCenter`)
+/// enabling microsecond cross-process signaling between CueKeyApp, CueKeyKeyboard,
+/// Shortcuts AppIntents, and CueKeyLiveBroadcast without UserDefaults polling.
+public enum CueKeyDarwinEvent: String, CaseIterable, Sendable {
+    case voiceRequestStart = "chat.jiaqi.cuekey.ipc.voiceRequestStart"
+    case voiceRequestStop = "chat.jiaqi.cuekey.ipc.voiceRequestStop"
+    case voiceStateChanged = "chat.jiaqi.cuekey.ipc.voiceStateChanged"
+    case screenshotUpdated = "chat.jiaqi.cuekey.ipc.screenshotUpdated"
+    case liveSnapshotUpdated = "chat.jiaqi.cuekey.ipc.liveSnapshotUpdated"
+}
+
+/// Lifetime token returned by `CueKeyDarwinNotifier.observe`. Automatically unregisters on `deinit`.
+public final class CueKeyDarwinObserverToken: @unchecked Sendable {
+    private let id: UUID
+    private let event: CueKeyDarwinEvent
+    private var invalidated = false
+    private let lock = NSLock()
+
+    fileprivate init(id: UUID, event: CueKeyDarwinEvent) {
+        self.id = id
+        self.event = event
+    }
+
+    public func invalidate() {
+        lock.lock()
+        guard !invalidated else {
+            lock.unlock()
+            return
+        }
+        invalidated = true
+        lock.unlock()
+        CueKeyDarwinNotifier.shared.removeObserver(id: id, event: event)
+    }
+
+    deinit {
+        invalidate()
+    }
+}
+
+/// Thread-safe wrapper over `CFNotificationCenterGetDarwinNotifyCenter()`.
+public final class CueKeyDarwinNotifier: @unchecked Sendable {
+    public static let shared = CueKeyDarwinNotifier()
+
+    private let lock = NSLock()
+    private var handlersByEvent: [String: [UUID: @Sendable () -> Void]] = [:]
+
+    private init() {}
+
+    public func post(_ event: CueKeyDarwinEvent) {
+        let center = CFNotificationCenterGetDarwinNotifyCenter()
+        CFNotificationCenterPostNotification(
+            center,
+            CFNotificationName(event.rawValue as CFString),
+            nil,
+            nil,
+            true
+        )
+    }
+
+    public func observe(
+        _ event: CueKeyDarwinEvent,
+        handler: @escaping @Sendable () -> Void
+    ) -> CueKeyDarwinObserverToken {
+        let id = UUID()
+        let shouldRegisterWithCF: Bool
+
+        lock.lock()
+        var bucket = handlersByEvent[event.rawValue] ?? [:]
+        shouldRegisterWithCF = bucket.isEmpty
+        bucket[id] = handler
+        handlersByEvent[event.rawValue] = bucket
+        lock.unlock()
+
+        if shouldRegisterWithCF {
+            let center = CFNotificationCenterGetDarwinNotifyCenter()
+            let observerPtr = Unmanaged.passUnretained(self).toOpaque()
+            CFNotificationCenterAddObserver(
+                center,
+                observerPtr,
+                Self.darwinCallback,
+                event.rawValue as CFString,
+                nil,
+                .deliverImmediately
+            )
+        }
+
+        return CueKeyDarwinObserverToken(id: id, event: event)
+    }
+
+    fileprivate func removeObserver(id: UUID, event: CueKeyDarwinEvent) {
+        let shouldUnregisterFromCF: Bool
+
+        lock.lock()
+        if var bucket = handlersByEvent[event.rawValue] {
+            bucket.removeValue(forKey: id)
+            if bucket.isEmpty {
+                handlersByEvent.removeValue(forKey: event.rawValue)
+                shouldUnregisterFromCF = true
+            } else {
+                handlersByEvent[event.rawValue] = bucket
+                shouldUnregisterFromCF = false
+            }
+        } else {
+            shouldUnregisterFromCF = false
+        }
+        lock.unlock()
+
+        if shouldUnregisterFromCF {
+            let center = CFNotificationCenterGetDarwinNotifyCenter()
+            let observerPtr = Unmanaged.passUnretained(self).toOpaque()
+            CFNotificationCenterRemoveObserver(
+                center,
+                observerPtr,
+                CFNotificationName(event.rawValue as CFString),
+                nil
+            )
+        }
+    }
+
+    private func dispatch(eventName: String) {
+        lock.lock()
+        let handlers = Array(handlersByEvent[eventName]?.values ?? [:].values)
+        lock.unlock()
+        for handler in handlers {
+            handler()
+        }
+    }
+
+    private static let darwinCallback: CFNotificationCallback = { _, observer, name, _, _ in
+        guard let observer, let rawName = name?.rawValue as String? else { return }
+        let notifier = Unmanaged<CueKeyDarwinNotifier>.fromOpaque(observer).takeUnretainedValue()
+        notifier.dispatch(eventName: rawName)
+    }
+}
+
+// MARK: - App Group Atomic File Store (Zero File-Lock, Mapped Read-Only)
+
+/// Lock-free cross-process JSON storage under the App Group shared container.
+/// Writes via `.atomic` (temporary file + POSIX `rename(2)`), preventing `cfprefsd` lag and
+/// `0xdead10cc` suspended-file-lock terminations. Reads via `.mappedIfSafe` to minimize keyboard dirty RAM.
+public final class CueKeyAtomicFileStore: @unchecked Sendable {
+    public let baseDirectory: URL
+    private let fileManager: FileManager
+    private let encoder = JSONEncoder()
+    private let decoder = JSONDecoder()
+    private let ioQueue = DispatchQueue(label: "chat.jiaqi.cuekey.atomic.io", attributes: .concurrent)
+
+    public init(baseDirectory: URL, fileManager: FileManager = .default) {
+        self.baseDirectory = baseDirectory
+        self.fileManager = fileManager
+        try? fileManager.createDirectory(at: baseDirectory, withIntermediateDirectories: true)
+    }
+
+    public static func appGroupIPCStore(appGroupId: String = CueKeyConstants.appGroupId()) -> CueKeyAtomicFileStore? {
+        guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupId) else {
+            return nil
+        }
+        let ipcDir = container.appendingPathComponent("CueKeyIPC", isDirectory: true)
+        return CueKeyAtomicFileStore(baseDirectory: ipcDir)
+    }
+
+    public func fileURL(for name: String) -> URL {
+        baseDirectory.appendingPathComponent(name, isDirectory: false)
+    }
+
+    @discardableResult
+    public func write<T: Encodable>(_ value: T, fileName: String) -> Bool {
+        guard let data = try? encoder.encode(value) else { return false }
+        let url = fileURL(for: fileName)
+        return ioQueue.sync(flags: .barrier) {
+            do {
+                try fileManager.createDirectory(at: baseDirectory, withIntermediateDirectories: true)
+                try data.write(to: url, options: [.atomic])
+                return true
+            } catch {
+                return false
+            }
+        }
+    }
+
+    public func read<T: Decodable>(_ type: T.Type, fileName: String) -> T? {
+        let url = fileURL(for: fileName)
+        return ioQueue.sync {
+            guard let data = try? Data(contentsOf: url, options: [.mappedIfSafe]) else {
+                return nil
+            }
+            return try? decoder.decode(type, from: data)
+        }
+    }
+
+    public func remove(fileName: String) {
+        let url = fileURL(for: fileName)
+        ioQueue.sync(flags: .barrier) {
+            try? fileManager.removeItem(at: url)
+        }
+    }
+}
+
+// MARK: - Background Voice IPC Payloads
+
+public enum BackgroundVoiceAction: String, Codable, Equatable, Sendable {
+    case start
+    case stop
+    case cancel
+}
+
+public struct BackgroundVoiceCommand: Codable, Equatable, Sendable {
+    public let id: String
+    public let action: BackgroundVoiceAction
+    public let mode: VoiceRelayMode
+    public let requestedAtEpochMs: Int64
+
+    public init(
+        id: String = UUID().uuidString,
+        action: BackgroundVoiceAction,
+        mode: VoiceRelayMode,
+        requestedAtEpochMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
+    ) {
+        self.id = id
+        self.action = action
+        self.mode = mode
+        self.requestedAtEpochMs = requestedAtEpochMs
+    }
+}
+
+public enum BackgroundVoiceStatus: String, Codable, Equatable, Sendable {
+    case idle
+    case ready
+    case recording
+    case processing
+    case completed
+    case failed
+}
+
+public struct BackgroundVoiceState: Codable, Equatable, Sendable {
+    public let sessionId: String
+    public var status: BackgroundVoiceStatus
+    public var mode: VoiceRelayMode
+    public var level01: Float
+    public var dbfs: Int
+    public var elapsedSeconds: Double
+    public var statusMessage: String
+    public var rawTranscript: String
+    public var candidates: [ReplyCandidate]
+    public var errorMessage: String?
+    public var updatedAtEpochMs: Int64
+    public var consumed: Bool
+
+    public init(
+        sessionId: String = UUID().uuidString,
+        status: BackgroundVoiceStatus = .idle,
+        mode: VoiceRelayMode = .direct,
+        level01: Float = 0,
+        dbfs: Int = -60,
+        elapsedSeconds: Double = 0,
+        statusMessage: String = "",
+        rawTranscript: String = "",
+        candidates: [ReplyCandidate] = [],
+        errorMessage: String? = nil,
+        updatedAtEpochMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000),
+        consumed: Bool = false
+    ) {
+        self.sessionId = sessionId
+        self.status = status
+        self.mode = mode
+        self.level01 = level01
+        self.dbfs = dbfs
+        self.elapsedSeconds = elapsedSeconds
+        self.statusMessage = statusMessage
+        self.rawTranscript = rawTranscript
+        self.candidates = candidates
+        self.errorMessage = errorMessage
+        self.updatedAtEpochMs = updatedAtEpochMs
+        self.consumed = consumed
+    }
+
+    public func isFresh(maxAgeSeconds: TimeInterval = 300, now: Date = Date()) -> Bool {
+        let age = now.timeIntervalSince1970 - Double(updatedAtEpochMs) / 1000.0
+        return age >= -5 && age <= maxAgeSeconds
+    }
+}
+
+/// Written periodically by `BackgroundVoiceBridge` while the silent audio keep-alive channel is active.
+public struct BackgroundVoiceHeartbeat: Codable, Equatable, Sendable {
+    public let isActive: Bool
+    public let heartbeatAtEpochMs: Int64
+    public let idleTimeoutSeconds: TimeInterval
+
+    public init(
+        isActive: Bool,
+        heartbeatAtEpochMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000),
+        idleTimeoutSeconds: TimeInterval = 600
+    ) {
+        self.isActive = isActive
+        self.heartbeatAtEpochMs = heartbeatAtEpochMs
+        self.idleTimeoutSeconds = idleTimeoutSeconds
+    }
+
+    public func isAlive(maxAgeSeconds: TimeInterval = 12, now: Date = Date()) -> Bool {
+        guard isActive else { return false }
+        let age = now.timeIntervalSince1970 - Double(heartbeatAtEpochMs) / 1000.0
+        return age >= -5 && age <= maxAgeSeconds
+    }
+}
+
+// MARK: - Keyboard Security & Compliance Guard (Guideline 4.4.1)
+
+/// Pure Foundation security guard so password-field interception and globe-key visibility
+/// are strictly unit-tested in `CueKeyCoreTests`.
+public enum KeyboardSecurityGuard {
+    private static let sensitiveContentTypes: Set<String> = [
+        "password",
+        "new-password",
+        "one-time-code",
+        "credit-card-number",
+        "credit-card-security-code"
+    ]
+
+    public static func shouldBlockAiAndClipboard(
+        isSecureTextEntry: Bool,
+        textContentTypeRawValue: String? = nil
+    ) -> Bool {
+        if isSecureTextEntry { return true }
+        if let raw = textContentTypeRawValue?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           sensitiveContentTypes.contains(raw) {
+            return true
+        }
+        return false
+    }
+
+    public static func shouldShowInKeyboardSwitchKey(needsInputModeSwitchKey: Bool) -> Bool {
+        needsInputModeSwitchKey
+    }
+}
