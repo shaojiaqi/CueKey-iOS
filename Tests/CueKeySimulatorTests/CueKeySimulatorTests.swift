@@ -786,4 +786,62 @@ final class CueKeySimulatorTests: XCTestCase {
         assertNoLabelOverlap(in: kb.debugContentStackView, context: "LiveSiliconFlowAskAI")
         captureKeyboardPNG(kb, name: "keyboard_11_live_siliconflow_ask_ai_light")
     }
+
+    func testBundledShortcutExistsAndIsAppleSignedAEA() throws {
+        let url = try XCTUnwrap(
+            Bundle.main.url(forResource: "CueKeyAnalyzeScreenshot", withExtension: "shortcut"),
+            "CueKeyAnalyzeScreenshot.shortcut must be bundled in CueKeyApp"
+        )
+        let data = try Data(contentsOf: url)
+        XCTAssertGreaterThan(data.count, 10_000, "Signed shortcut should be >10KB")
+        XCTAssertEqual(String(data: data.prefix(4), encoding: .ascii), "AEA1", "Bundled shortcut must be Apple-signed AEA1")
+    }
+
+    func testKeyboardScreenshotCacheFeedbackAndToastVisual() {
+        let store = CueKeySharedStore()
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let transcript = "[对方] 周末要不要去美术馆看新展\n[我] 可以啊，周六下午有空"
+        let cache = SharedScreenshotCache(
+            transcript: transcript,
+            detectedContactName: "林溪",
+            timestamps: ["23:30"],
+            totalCharCount: transcript.count,
+            looksLikeImageHeavy: false,
+            isGroupChat: false,
+            capturedAtEpochMs: nowMs,
+            sourceLabel: "Shortcuts"
+        )
+        store.saveScreenshotCache(cache, notify: false)
+
+        for style in [UIUserInterfaceStyle.light, UIUserInterfaceStyle.dark] {
+            let suffix = style == .dark ? "dark" : "light"
+            let proxy = MockTextDocumentProxy()
+            proxy.returnKeyType = .send
+            let (_, kb, _) = makeHostedKeyboard(width: 375, screenHeight: 667, style: style, hasFullAccess: true, needsSwitchKey: true, proxy: proxy)
+            // First capture idle tile with dynamic fresh cache subtitle (no toast overlay)
+            captureKeyboardPNG(kb, name: "keyboard_12a_screenshot_tile_\(suffix)")
+            kb.debugSimulateScreenshotDarwinArrival(animated: false)
+            kb.view.layoutIfNeeded()
+            assertNoLabelOverlap(in: kb.debugContentStackView, context: "ScreenshotToast_\(suffix)")
+
+            var allTexts: [String] = []
+            func walkLabels(_ v: UIView) {
+                guard !v.isHidden, v.alpha > 0.01 else { return }
+                if let lbl = v as? UILabel, let t = lbl.text, !t.isEmpty {
+                    allTexts.append(t)
+                }
+                for sub in v.subviews { walkLabels(sub) }
+            }
+            walkLabels(kb.view)
+            XCTAssertTrue(
+                allTexts.contains(where: { $0.contains("已静默读屏") && $0.contains("点击读截图即可研判") }),
+                "Expected fresh screenshot toast in \(suffix); got \(allTexts)"
+            )
+            XCTAssertTrue(
+                allTexts.contains(where: { $0.contains("字(") && $0.contains("点击研判") }),
+                "Expected dynamic screenshot cache tile subtitle in \(suffix); got \(allTexts)"
+            )
+            captureKeyboardPNG(kb, name: "keyboard_12b_screenshot_toast_\(suffix)")
+        }
+    }
 }

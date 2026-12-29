@@ -1,9 +1,14 @@
 import SwiftUI
+import AppIntents
 import CueKeyCore
 
 @main
 struct CueKeyApp: App {
     @StateObject private var appState = AppStateStore()
+
+    init() {
+        CueKeyShortcutsProvider.updateAppShortcutParameters()
+    }
 
     var body: some Scene {
         WindowGroup {

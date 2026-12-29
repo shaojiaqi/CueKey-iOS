@@ -65,6 +65,8 @@ fi
   -scheme CueKeyApp \
   -destination "platform=iOS Simulator,id=$SE_UDID" \
   -configuration Debug \
+  -only-testing:CueKeyCoreTests \
+  -only-testing:CueKeySimulatorTests \
   CODE_SIGNING_ALLOWED=NO)
 unset TEST_RUNNER_CUEKEY_SIM_SILICONFLOW_KEY
 
@@ -117,7 +119,7 @@ sleep 1.8
 xcrun simctl io "$SE_UDID" screenshot "$OUT_DIR/app_tab0_home_keyboard_enabled.png" >/dev/null
 echo "  Captured app_tab0_home_keyboard_enabled.png"
 
-echo "=== [6/6] Running Secret & AppIntents Trademark Audit ==="
+echo "=== [6/6] Running Secret, Shortcut Structure & AppIntents Trademark Audit ==="
 if (cd "$REPO_ROOT" && git grep -nE -- "-----BEGIN (EC |RSA )?PRIVATE KEY-----|(sk|pk)-[A-Za-z0-9]{16,}|AuthKey_[A-Z0-9]{8,}\.p8" -- . ':!scripts/sim_qa.sh'); then
   echo "ERROR: Secret match detected!"
   exit 1
@@ -129,6 +131,54 @@ if [ -f "$ACTIONS_FILE" ]; then
     exit 1
   fi
 fi
+python3 - "$REPO_ROOT/CueKeyApp/Resources/CueKeyAnalyzeScreenshot.shortcut" <<'PYEOF'
+import os, plistlib, shutil, struct, subprocess, sys, tempfile
+
+src = sys.argv[1]
+data = open(src, "rb").read()
+assert data[:4] == b"AEA1", "Shortcut must be Apple-signed AEA1"
+auth_len = struct.unpack("<I", data[8:12])[0]
+auth = plistlib.loads(data[12:12+auth_len])
+cert_der = auth["SigningCertificateChain"][0]
+tmp = tempfile.mkdtemp(prefix="cuekey-sc-verify-")
+try:
+    der_p = os.path.join(tmp, "leaf.der")
+    pem_p = os.path.join(tmp, "leaf.pem")
+    aar_p = os.path.join(tmp, "out.aar")
+    out_d = os.path.join(tmp, "unpacked")
+    os.makedirs(out_d, exist_ok=True)
+    open(der_p, "wb").write(cert_der)
+    pem = subprocess.check_output(["openssl", "x509", "-inform", "DER", "-in", der_p, "-pubkey", "-noout"])
+    open(pem_p, "wb").write(pem)
+    subprocess.run(["aea", "decrypt", "-i", src, "-o", aar_p, "-sign-pub", pem_p], check=True)
+    subprocess.run(["aa", "extract", "-i", aar_p, "-d", out_d], check=True)
+    wf = plistlib.load(open(os.path.join(out_d, "Shortcut.wflow"), "rb"))
+    assert "WFWorkflowNoInputBehavior" not in wf, f"Must NOT set WFWorkflowNoInputBehavior: {wf.get('WFWorkflowNoInputBehavior')}"
+    assert len(wf.get("WFWorkflowInputContentItemClasses", [])) >= 10, "WFWorkflowInputContentItemClasses must match native Apple shortcut"
+    assert wf.get("WFWorkflowMinimumClientVersion", 9999) <= 900, "WFWorkflowMinimumClientVersion should be <= 900"
+    actions = wf["WFWorkflowActions"]
+    assert len(actions) == 2
+    assert actions[0]["WFWorkflowActionIdentifier"] == "is.workflow.actions.takescreenshot"
+    a0_uuid = actions[0]["WFWorkflowActionParameters"]["UUID"]
+    assert actions[1]["WFWorkflowActionIdentifier"] == "chat.jiaqi.cuekey.AnalyzeScreenshotIntent"
+    p1 = actions[1]["WFWorkflowActionParameters"]
+    desc = p1["AppIntentDescriptor"]
+    assert desc["BundleIdentifier"] == "chat.jiaqi.cuekey"
+    assert desc["AppIntentIdentifier"] == "AnalyzeScreenshotIntent"
+    expected_team = os.environ.get("CUEKEY_TEAM_ID", "").strip()
+    team_id = desc.get("TeamIdentifier", "")
+    if expected_team:
+        assert team_id == expected_team, f"Expected TeamIdentifier {expected_team}, got {team_id}"
+    else:
+        assert len(team_id) == 10 and team_id.isalnum(), f"Invalid TeamIdentifier: {team_id}"
+    shot = p1["screenshot"]
+    assert shot["WFSerializationType"] == "WFTextTokenAttachment"
+    assert shot["Value"]["Type"] == "ActionOutput"
+    assert shot["Value"]["OutputUUID"] == a0_uuid
+    print("  Verified signed CueKeyAnalyzeScreenshot.shortcut structure OK!")
+finally:
+    shutil.rmtree(tmp, ignore_errors=True)
+PYEOF
 
 echo ""
 echo "=== QA COMPLETE ==="

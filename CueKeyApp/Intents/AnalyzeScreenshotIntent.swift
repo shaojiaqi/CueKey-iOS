@@ -1,6 +1,7 @@
 import Foundation
 import AppIntents
 import UniformTypeIdentifiers
+import os
 import CueKeyCore
 
 /// Standard AppIntent for Shortcuts & Back Tap ("轻点背面" / Action Button).
@@ -8,9 +9,12 @@ import CueKeyCore
 /// vision OCR + geometric layout parsing in background without ever saving to Photos, and writes
 /// the structured transcript into App Group shared cache for CueKeyKeyboard to read in < 1s.
 public struct AnalyzeScreenshotIntent: AppIntent {
+    private static let logger = Logger(subsystem: "chat.jiaqi.cuekey", category: "AnalyzeScreenshotIntent")
+
     public static var title: LocalizedStringResource = "CueKey 分析截图"
     public static var description = IntentDescription("使用本机离线视觉引擎识别聊天截图并写入分寸键盘共享缓存（绝不写入系统相册）。")
     public static var openAppWhenRun: Bool = false
+    public static var isDiscoverable: Bool = true
 
     @Parameter(
         title: "截图",
@@ -29,13 +33,16 @@ public struct AnalyzeScreenshotIntent: AppIntent {
     public func perform() async throws -> some IntentResult {
         let store = CueKeySharedStore()
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        Self.logger.notice("AnalyzeScreenshotIntent.perform() invoked")
 
         let imageData = loadScreenshotDataSafely(from: screenshot)
         guard !imageData.isEmpty else {
+            Self.logger.error("AnalyzeScreenshotIntent received empty screenshot data")
             store.updateIpcDiagnostics { diag in
                 diag.lastShortcutRunEpochMs = nowMs
                 diag.lastShortcutStatus = "失败: 未收到截图数据(请检查快捷指令输入连接)"
             }
+            CueKeyDarwinNotifier.shared.post(.screenshotUpdated)
             return .result()
         }
 
@@ -67,10 +74,12 @@ public struct AnalyzeScreenshotIntent: AppIntent {
             }
 
             guard !finalTranscript.isEmpty else {
+                Self.logger.notice("AnalyzeScreenshotIntent OCR returned 0 text lines")
                 store.updateIpcDiagnostics { diag in
                     diag.lastShortcutRunEpochMs = nowMs
                     diag.lastShortcutStatus = "失败: 截图(\(imageData.count / 1024)KB)未识别出文字"
                 }
+                CueKeyDarwinNotifier.shared.post(.screenshotUpdated)
                 return .result()
             }
 
@@ -89,11 +98,14 @@ public struct AnalyzeScreenshotIntent: AppIntent {
                 diag.lastShortcutRunEpochMs = nowMs
                 diag.lastShortcutStatus = "成功: \(finalCharCount)字(\(rawLines.count)行)"
             }
+            Self.logger.notice("AnalyzeScreenshotIntent succeeded: \(finalCharCount) chars, \(rawLines.count) lines")
         } catch {
+            Self.logger.error("AnalyzeScreenshotIntent OCR failed")
             store.updateIpcDiagnostics { diag in
                 diag.lastShortcutRunEpochMs = nowMs
                 diag.lastShortcutStatus = "失败: \(error.localizedDescription)"
             }
+            CueKeyDarwinNotifier.shared.post(.screenshotUpdated)
         }
         return .result()
     }

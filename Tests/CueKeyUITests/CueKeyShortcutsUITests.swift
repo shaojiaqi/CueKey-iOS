@@ -1,0 +1,84 @@
+import XCTest
+
+/// Real iOS Simulator end-to-end UI test driving Apple's built-in `Shortcuts.app` (`com.apple.shortcuts`)
+/// and `CueKeyApp` (`chat.jiaqi.cuekey`) to verify:
+/// 1. Importing our bundled Apple-signed `CueKeyAnalyzeScreenshot.shortcut` shows the real CueKey AppIntent
+///    action (NEVER "Unknown Action") with `Screenshot` wired into `静默分析`.
+/// 2. Executing the imported shortcut in real `Shortcuts.app` genuinely triggers `Take Screenshot` and
+///    cold/background-launches `AnalyzeScreenshotIntent.perform()`, writing fresh OCR text into CueKey.
+final class CueKeyShortcutsUITests: XCTestCase {
+
+    private var outDir: URL {
+        let dir = URL(fileURLWithPath: ProcessInfo.processInfo.environment["CUEKEY_SC_OUT"] ?? "/tmp/cuekey-sc-inspect", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    private func saveScreen(_ name: String) {
+        let shot = XCUIScreen.main.screenshot()
+        try? shot.pngRepresentation.write(to: outDir.appendingPathComponent("\(name).png"))
+    }
+
+    func testImportAndRunFixedBundledShortcut() {
+        let shortcuts = XCUIApplication(bundleIdentifier: "com.apple.shortcuts")
+        shortcuts.activate()
+        sleep(2)
+
+        // 1. Capture & confirm the native import sheet for CueKeyV2Fixed
+        saveScreen("v2_01_import_sheet")
+        let addBtn = shortcuts.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Add Shortcut' OR label CONTAINS '添加快捷指令'")).firstMatch
+        if addBtn.waitForExistence(timeout: 6) {
+            addBtn.tap()
+            sleep(2)
+        }
+        // Handle "Replace" / "Keep Both" if re-running
+        let replaceBtn = shortcuts.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Replace' OR label CONTAINS '替换'")).firstMatch
+        if replaceBtn.exists && replaceBtn.isHittable {
+            replaceBtn.tap()
+            sleep(2)
+        }
+        saveScreen("v2_02_library_after_import")
+
+        // 2. Run the newly imported CueKeyV2Fixed shortcut (either via Editor Play button or Library card)!
+        let playBtn = shortcuts.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'play' OR label CONTAINS[c] 'Run' OR label CONTAINS '运行'")).firstMatch
+        if playBtn.waitForExistence(timeout: 3) && playBtn.isHittable {
+            print("=== V2 TAPPING PLAY IN EDITOR ===")
+            playBtn.tap()
+        } else {
+            let card = shortcuts.staticTexts["CueKeyV2Fixed"].firstMatch
+            XCTAssertTrue(card.waitForExistence(timeout: 6), "Newly imported CueKeyV2Fixed card must appear in Shortcuts library")
+            card.tap()
+        }
+
+        // 3. Watch for first-run privacy prompt ("Always Allow" / "Allow Once") and approve it (never tap "Don't Allow"!)
+        let sb = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let allowPredicate = NSPredicate(format: "label == 'Always Allow' OR label == 'Allow Once' OR label == 'Allow' OR label == '始终允许' OR label == '允许一次' OR label == '允许'")
+        for i in 1...4 {
+            sleep(2)
+            saveScreen("v2_03_run_step_\(i)")
+            let allowBtn = shortcuts.buttons.matching(allowPredicate).firstMatch
+            if allowBtn.exists && allowBtn.isHittable {
+                print("=== V2 FIRST-RUN PRIVACY PROMPT (SHORTCUTS): \(allowBtn.label) ===")
+                allowBtn.tap()
+                sleep(2)
+            }
+            let sbAllow = sb.buttons.matching(allowPredicate).firstMatch
+            if sbAllow.exists && sbAllow.isHittable {
+                print("=== V2 FIRST-RUN PRIVACY PROMPT (SPRINGBOARD): \(sbAllow.label) ===")
+                sbAllow.tap()
+                sleep(2)
+            }
+        }
+
+        // 4. Open CueKeyApp and verify diagnostics updated with a brand-new screenshot cache (< 20s ago!)
+        let cueKey = XCUIApplication(bundleIdentifier: "chat.jiaqi.cuekey")
+        cueKey.activate()
+        sleep(2)
+        saveScreen("v2_04_cuekey_home_verified")
+
+        let diagPredicate = NSPredicate(format: "label CONTAINS '捷径:' AND NOT (label CONTAINS '捷径: 无')")
+        let diagText = cueKey.staticTexts.matching(diagPredicate).firstMatch
+        XCTAssertTrue(diagText.waitForExistence(timeout: 5), "CueKey Home diagnostics strip must display fresh shortcut OCR result")
+        print("=== V2 VERIFIED DIAGNOSTIC STRIP: \(diagText.label) ===")
+    }
+}

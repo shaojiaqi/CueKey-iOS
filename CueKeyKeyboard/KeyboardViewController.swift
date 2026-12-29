@@ -123,6 +123,7 @@ public final class KeyboardViewController: UIInputViewController {
     private let toastIconView = UIImageView()
     private let toastLabel = UILabel()
     private var toastHideWorkItem: DispatchWorkItem?
+    private var lastObservedScreenshotEpochMs: Int64 = 0
 
     // MARK: - UI Hierarchy
 
@@ -158,6 +159,9 @@ public final class KeyboardViewController: UIInputViewController {
         reloadSharedState()
         setupViews()
         registerDarwinObservers()
+        if let existingShot = sharedStore.loadScreenshotCache() {
+            lastObservedScreenshotEpochMs = existingShot.capturedAtEpochMs
+        }
         refreshSecurityState()
         applyThemeAndStrings()
         renderPanel()
@@ -186,6 +190,7 @@ public final class KeyboardViewController: UIInputViewController {
         probeClipboardSilently()
         applyThemeAndStrings()
         consumePendingVoiceResultsIfAvailable()
+        checkFreshScreenshotArrival(showRecentToast: true)
         renderPanel()
     }
 
@@ -312,10 +317,7 @@ public final class KeyboardViewController: UIInputViewController {
         }
         screenshotObserver = CueKeyDarwinNotifier.shared.observe(.screenshotUpdated) { [weak self] in
             DispatchQueue.main.async {
-                guard let self, !self.isSecureFieldActive else { return }
-                if case .idle = self.panelState {
-                    self.renderPanel()
-                }
+                self?.handleDarwinScreenshotUpdated()
             }
         }
         liveSnapshotObserver = CueKeyDarwinNotifier.shared.observe(.liveSnapshotUpdated) { [weak self] in
@@ -327,6 +329,53 @@ public final class KeyboardViewController: UIInputViewController {
             }
         }
     }
+
+    private func handleDarwinScreenshotUpdated() {
+        guard !isSecureFieldActive else { return }
+        checkFreshScreenshotArrival(showRecentToast: false)
+        if case .idle = panelState {
+            renderPanel()
+        }
+    }
+
+    private func checkFreshScreenshotArrival(showRecentToast: Bool) {
+        if let cache = sharedStore.loadScreenshotCache(),
+           cache.isFresh(),
+           !cache.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let ageSeconds = max(0, Int(Date().timeIntervalSince1970 - Double(cache.capturedAtEpochMs) / 1000.0))
+            if cache.capturedAtEpochMs > lastObservedScreenshotEpochMs {
+                lastObservedScreenshotEpochMs = cache.capturedAtEpochMs
+                if !showRecentToast || ageSeconds <= 15 {
+                    lightHaptic.impactOccurred()
+                    showToast("已静默读屏 \(cache.totalCharCount) 字，点击读截图即可研判", isError: false, isSuccess: true)
+                }
+            }
+            return
+        }
+
+        let diag = sharedStore.loadIpcDiagnostics()
+        if diag.lastShortcutRunEpochMs > lastObservedScreenshotEpochMs,
+           diag.lastShortcutStatus.hasPrefix("失败") {
+            lastObservedScreenshotEpochMs = diag.lastShortcutRunEpochMs
+            if !showRecentToast {
+                showToast("快捷指令\(diag.lastShortcutStatus)", isError: true)
+            }
+        }
+    }
+
+    #if DEBUG
+    public func debugSimulateScreenshotDarwinArrival(animated: Bool = false) {
+        lastObservedScreenshotEpochMs = 0
+        guard !isSecureFieldActive else { return }
+        if let cache = sharedStore.loadScreenshotCache(), cache.isFresh() {
+            lastObservedScreenshotEpochMs = cache.capturedAtEpochMs
+            if case .idle = panelState {
+                renderPanel()
+            }
+            showToast("已静默读屏 \(cache.totalCharCount) 字，点击读截图即可研判", isError: false, isSuccess: true, animated: animated)
+        }
+    }
+    #endif
 
     private func handleDarwinVoiceStateChanged() {
         guard !isSecureFieldActive else { return }
@@ -496,13 +545,17 @@ public final class KeyboardViewController: UIInputViewController {
         ])
     }
 
-    private func showToast(_ message: String, isError: Bool = true, animated: Bool = true) {
+    private func showToast(_ message: String, isError: Bool = true, isSuccess: Bool = false, animated: Bool = true) {
         toastHideWorkItem?.cancel()
         toastContainer.layer.removeAllAnimations()
         // 100% opaque high-contrast background + pure white text (never translucent, never red-on-red!)
-        toastContainer.backgroundColor = isError
-            ? UIColor(red: 0.78, green: 0.16, blue: 0.16, alpha: 1.0)
-            : UIColor(white: 0.16, alpha: 1.0)
+        if isError {
+            toastContainer.backgroundColor = UIColor(red: 0.78, green: 0.16, blue: 0.16, alpha: 1.0)
+        } else if isSuccess {
+            toastContainer.backgroundColor = UIColor(red: 0.11, green: 0.54, blue: 0.29, alpha: 1.0)
+        } else {
+            toastContainer.backgroundColor = UIColor(white: 0.16, alpha: 1.0)
+        }
         toastIconView.image = symbolImage(isError ? CueKeySymbols.warning : CueKeySymbols.checkmark, size: 15, weight: .semibold)
         toastIconView.tintColor = .white
         toastLabel.textColor = .white
@@ -885,7 +938,16 @@ public final class KeyboardViewController: UIInputViewController {
         if liveAlive {
             shotSubtitle = liveCapturedCount > 0 ? "直播中 · 已捕获 \(liveCapturedCount) 条" : "直播中 · 等待聊天气泡"
         } else if let cache = shortcutCache, cache.isFresh() {
-            shotSubtitle = "缓存就绪 · \(cache.detectedContactName ?? "最新截图")"
+            let ageSeconds = max(0, Int(Date().timeIntervalSince1970 - Double(cache.capturedAtEpochMs) / 1000.0))
+            let ageText: String
+            if ageSeconds < 5 {
+                ageText = "刚刚"
+            } else if ageSeconds < 60 {
+                ageText = "\(ageSeconds)秒前"
+            } else {
+                ageText = "\(ageSeconds / 60)分前"
+            }
+            shotSubtitle = "\(cache.totalCharCount)字(\(ageText)) · 点击研判"
         } else {
             shotSubtitle = "快捷指令缓存 / 直播屏"
         }

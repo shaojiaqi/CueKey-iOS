@@ -104,6 +104,17 @@
                ReferencedContainer = "container:CueKey.xcodeproj">
             </BuildableReference>
          </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "B1B2C3D4E5F6000000000001"
+               BuildableName = "CueKeyUITests.xctest"
+               BlueprintName = "CueKeyUITests"
+               ReferencedContainer = "container:CueKey.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
       </Testables>
       <CommandLineArguments>
       </CommandLineArguments>

@@ -181,7 +181,7 @@ struct HomeTabView: View {
                 }
                 .buttonStyle(.borderedProminent)
 
-                Text("点上方按钮 → 在弹出菜单选「快捷指令」→「添加快捷指令」，再去「系统设置 → 辅助功能 → 触控 → 轻点背面」绑定「CueKey 静默读屏」即可。")
+                Text("1. 若曾导入旧版「CueKey 静默读屏」，请先在「快捷指令」App 长按删除旧版，再点上方按钮重新导入（选「快捷指令」→「添加快捷指令」）。\n2. 首次导入后请先在「快捷指令」App 内点一次该卡片并选「始终允许」，再去「系统设置 → 辅助功能 → 触控 → 轻点背面」绑定「CueKey 静默读屏」。")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
 
@@ -196,17 +196,19 @@ struct HomeTabView: View {
                         Text("1. 打开系统「快捷指令」App → 右上角 + 新建")
                         Text("2. 添加动作「截屏」(Take Screenshot)")
                         Text("3. 添加动作「CueKey 分析截图」（自动衔接上一步截屏且静默运行）")
-                        Text("4. 系统设置 → 辅助功能 → 触控 → 轻点背面（轻点两下）绑定该指令")
+                        Text("4. 先点一次运行并选「始终允许」，再去轻点背面绑定该指令")
                     }
                     .font(.caption)
                     .padding(.top, 4)
                 }
                 .font(.caption)
 
+                let shortcutDiag = appState.sharedStore.loadIpcDiagnostics()
                 if let cache = appState.latestScreenshotCache {
+                    let ageSec = max(0, Int(Date().timeIntervalSince1970 - Double(cache.capturedAtEpochMs) / 1000.0))
                     Divider()
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("最近缓存：\(cache.detectedContactName ?? "未识别昵称") · \(cache.totalCharCount) 字（\(cache.isFresh() ? "新鲜可用" : "已过期")）")
+                        Text("最近缓存：\(cache.detectedContactName ?? "未识别昵称") · \(cache.totalCharCount) 字（\(cache.isFresh() ? "\(ageSec)秒前 · 新鲜可用" : "已过期")）")
                             .font(.caption.bold())
                             .foregroundStyle(cache.isFresh() ? .green : .secondary)
                         Text(cache.transcript.prefix(100))
@@ -214,6 +216,11 @@ struct HomeTabView: View {
                             .foregroundStyle(.secondary)
                             .lineLimit(2)
                     }
+                } else if shortcutDiag.lastShortcutRunEpochMs > 0 {
+                    Divider()
+                    Text("最近执行状态：\(shortcutDiag.lastShortcutStatus)")
+                        .font(.caption2)
+                        .foregroundStyle(shortcutDiag.lastShortcutStatus.hasPrefix("失败") ? .orange : .secondary)
                 }
             }
         } label: {
