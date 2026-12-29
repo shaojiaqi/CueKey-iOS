@@ -589,18 +589,18 @@ public enum ChatScreenshotLayoutParser {
             }
         }
 
-        let isStrictLeftAvatarEdge = line.leftRatio < 0.20 && center <= 0.44 && rightMargin > leftMargin + 0.05
+        // Extreme far-left avatar/edge noise check (never overrides real colored wide/wrapped self bubbles,
+        // which on 375pt iPhone SE WeChat start around leftRatio ≈ 0.18 with rightRatio ≈ 0.80 or short tails).
+        let isExtremeLeftAvatarArtifact = line.leftRatio < 0.145 && line.rightRatio < 0.45
 
         let speaker: MessageSpeaker
-        if isStrongRightGeometry {
+        if line.pixelToneHint == .selfTint && !isExtremeLeftAvatarArtifact {
             speaker = .selfSpeaker
-        } else if line.pixelToneHint == .selfTint && !isStrictLeftAvatarEdge {
-            speaker = .selfSpeaker
-        } else if center <= 0.44 && rightMargin > leftMargin + 0.05 {
-            speaker = .other
-        } else if line.pixelToneHint == .selfTint {
+        } else if isStrongRightGeometry && line.pixelToneHint != .otherTint {
             speaker = .selfSpeaker
         } else if line.pixelToneHint == .otherTint {
+            speaker = .other
+        } else if center <= 0.44 && rightMargin > leftMargin + 0.05 {
             speaker = .other
         } else if isShort && center > 0.50 {
             speaker = .selfSpeaker
@@ -626,6 +626,8 @@ public enum ChatScreenshotLayoutParser {
         var bubbleRight = adjusted[0].line.rightRatio
         var prevLine = adjusted[0].line
 
+        // Forward pass: inherit SELF speaker onto wrapped left-aligned short tail lines
+        // inside wide self bubbles (on 375pt iPhone SE WeChat, leftRatio can reach ~0.18).
         for i in 1..<adjusted.count {
             let curr = adjusted[i]
             let hasInterveningTs = timestampYs.contains { $0 > prevLine.bottomRatio && $0 < curr.line.topRatio }
@@ -636,7 +638,7 @@ public enum ChatScreenshotLayoutParser {
                 curr.speaker == .other &&
                 !hasInterveningTs &&
                 verticalGap >= -0.008 && verticalGap <= maxIntraGap &&
-                curr.line.leftRatio >= 0.21 &&
+                curr.line.leftRatio >= 0.15 &&
                 abs(curr.line.leftRatio - bubbleLeft) <= 0.045 &&
                 curr.line.rightRatio <= bubbleRight + 0.04 &&
                 curr.line.pixelToneHint != .otherTint
@@ -656,6 +658,24 @@ public enum ChatScreenshotLayoutParser {
                 bubbleLeft = curr.line.leftRatio
                 bubbleRight = curr.line.rightRatio
                 prevLine = curr.line
+            }
+        }
+
+        // Backward consistency pass: if a lower line inside the same bubble carries explicit `.selfTint`,
+        // ensure preceding lines of that exact same bubble (not marked `.otherTint`) stay consistent `.selfSpeaker`.
+        for i in stride(from: adjusted.count - 1, through: 1, by: -1) {
+            let curr = adjusted[i]
+            let prev = adjusted[i - 1]
+            guard curr.speaker == .selfSpeaker && curr.line.pixelToneHint == .selfTint else { continue }
+            guard prev.speaker == .other && prev.line.pixelToneHint != .otherTint else { continue }
+            let hasInterveningTs = timestampYs.contains { $0 > prev.line.bottomRatio && $0 < curr.line.topRatio }
+            let verticalGap = curr.line.topRatio - prev.line.bottomRatio
+            let maxIntraGap = max(0.022, prev.line.heightRatio * 1.25)
+            if !hasInterveningTs &&
+                verticalGap >= -0.008 && verticalGap <= maxIntraGap &&
+                prev.line.leftRatio >= 0.15 &&
+                abs(prev.line.leftRatio - curr.line.leftRatio) <= 0.045 {
+                adjusted[i - 1].speaker = .selfSpeaker
             }
         }
         return adjusted

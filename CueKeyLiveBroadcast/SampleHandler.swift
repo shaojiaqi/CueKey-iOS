@@ -7,8 +7,9 @@ import CueKeyCore
 /// Optional ReplayKit Broadcast Upload Extension for live screen reading.
 /// Strict 50MB memory discipline:
 /// - Zero LLM / network requests inside this extension.
-/// - Samples 1 video frame every 2.0s inside `autoreleasepool`, downsampled to 720px grayscale.
-/// - Applies two-sided conversation gate (`hasTwoSidedConversation`) before persisting up to 6
+/// - Samples 1 video frame every 2.0s inside `autoreleasepool`, downsampled to 640px RGB (~2.9MB transient)
+///   so VisionChatOcrEngine retains full bubble background color + avatar column dual-signal accuracy.
+/// - Applies relaxed live conversation gate (`hasLiveChatContent`) before persisting up to 6
 ///   recent deduplicated OTHER messages into App Group shared storage.
 public final class SampleHandler: RPBroadcastSampleHandler {
 
@@ -70,7 +71,8 @@ public final class SampleHandler: RPBroadcastSampleHandler {
         guard shouldProcess else { return }
 
         // Extract and immediately downsample pixel buffer inside autoreleasepool so CVPixelBuffer is released fast.
-        let downsampledGray: CGImage? = autoreleasepool {
+        // Keeping 640px RGB (~2.9MB transient) enables real bubble color + avatar column sampling inside 50MB cap.
+        let downsampledFrame: CGImage? = autoreleasepool {
             guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return nil }
             let width = CVPixelBufferGetWidth(pixelBuffer)
             let height = CVPixelBufferGetHeight(pixelBuffer)
@@ -88,11 +90,11 @@ public final class SampleHandler: RPBroadcastSampleHandler {
             return VisionChatOcrEngine.resize(
                 cgImage: cgImg,
                 maxWidth: broadcastMaxWidth,
-                grayscale: true
+                grayscale: false
             ) ?? cgImg
         }
 
-        guard let frameImage = downsampledGray else {
+        guard let frameImage = downsampledFrame else {
             finishFrame()
             return
         }
@@ -107,7 +109,7 @@ public final class SampleHandler: RPBroadcastSampleHandler {
                     let parsed = try VisionChatOcrEngine.recognizeAndParse(
                         cgImage: frameImage,
                         maxWidth: self.broadcastMaxWidth,
-                        grayscale: true,
+                        grayscale: false,
                         alreadyPrepared: true
                     )
 

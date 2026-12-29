@@ -844,4 +844,186 @@ final class CueKeySimulatorTests: XCTestCase {
             captureKeyboardPNG(kb, name: "keyboard_12b_screenshot_toast_\(suffix)")
         }
     }
+
+    // MARK: - 10. Real Vision OCR Dual-Signal Bubble Color + Avatar Column (iPhone SE 375x667 WeChat Light/Dark/Grayscale)
+
+    /// Synthesizes a 1:1 iPhone SE 3 (375x667 @2x = 750x1334) WeChat chat screenshot with desensitized text,
+    /// exact WeChat Light/Dark colors, avatars on left/right rails, and wide multi-line SELF green bubbles
+    /// reaching left ≈ 0.185..0.80 plus a 2-character left-aligned wrapped tail line ("看看").
+    private func renderSyntheticWeChat375ptScreenshot(darkMode: Bool) -> Data {
+        let size = CGSize(width: 375, height: 667)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2.0
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
+
+        let canvasColor = darkMode
+            ? UIColor(red: 0x11 / 255.0, green: 0x11 / 255.0, blue: 0x11 / 255.0, alpha: 1)
+            : UIColor(red: 0xED / 255.0, green: 0xED / 255.0, blue: 0xED / 255.0, alpha: 1)
+        let selfBubbleColor = darkMode
+            ? UIColor(red: 0x3E / 255.0, green: 0xB5 / 255.0, blue: 0x75 / 255.0, alpha: 1)
+            : UIColor(red: 0x95 / 255.0, green: 0xEC / 255.0, blue: 0x69 / 255.0, alpha: 1)
+        let otherBubbleColor = darkMode
+            ? UIColor(red: 0x2C / 255.0, green: 0x2C / 255.0, blue: 0x2C / 255.0, alpha: 1)
+            : UIColor.white
+        let selfTextColor = darkMode ? UIColor(white: 0.06, alpha: 1) : UIColor(white: 0.08, alpha: 1)
+        let otherTextColor = darkMode ? UIColor(white: 0.92, alpha: 1) : UIColor(white: 0.08, alpha: 1)
+        let headerTextColor = darkMode ? UIColor.white : UIColor.black
+
+        let image = renderer.image { ctx in
+            let cg = ctx.cgContext
+            canvasColor.setFill()
+            cg.fill(CGRect(origin: .zero, size: size))
+
+            // Top nav bar header (y: 36..58)
+            let headerAttrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 17, weight: .semibold),
+                .foregroundColor: headerTextColor
+            ]
+            NSString(string: "林溪").draw(at: CGPoint(x: 170, y: 40), withAttributes: headerAttrs)
+
+            // Centered timestamp (y: 88..104)
+            let tsAttrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 12),
+                .foregroundColor: UIColor.gray
+            ]
+            NSString(string: "下午 7:20").draw(at: CGPoint(x: 158, y: 88), withAttributes: tsAttrs)
+
+            let bodyFont = UIFont.systemFont(ofSize: 16, weight: .regular)
+            let selfAttrs: [NSAttributedString.Key: Any] = [.font: bodyFont, .foregroundColor: selfTextColor]
+            let otherAttrs: [NSAttributedString.Key: Any] = [.font: bodyFont, .foregroundColor: otherTextColor]
+
+            // 1. Wide multi-line SELF green bubble on right:
+            //    Bubble rect x: 58..312 (0.155..0.832), text starts at x=70 (leftRatio ≈ 0.186) to x=300 (rightRatio ≈ 0.80)
+            //    Right avatar square at x: 325..363 (0.867..0.968)
+            let selfAvatarColor = UIColor(red: 0.25, green: 0.45, blue: 0.72, alpha: 1)
+            let otherAvatarColor = UIColor(red: 0.78, green: 0.42, blue: 0.36, alpha: 1)
+
+            let b1Rect = CGRect(x: 58, y: 128, width: 254, height: 68)
+            selfBubbleColor.setFill()
+            UIBezierPath(roundedRect: b1Rect, cornerRadius: 8).fill()
+            selfAvatarColor.setFill()
+            UIBezierPath(roundedRect: CGRect(x: 325, y: 128, width: 38, height: 38), cornerRadius: 6).fill()
+            NSString(string: "今天还在港岛办公室赶项目 抽空").draw(at: CGPoint(x: 70, y: 138), withAttributes: selfAttrs)
+            NSString(string: "看看").draw(at: CGPoint(x: 70, y: 164), withAttributes: selfAttrs)
+
+            // 2. Wide OTHER white/dark-gray bubble on left:
+            //    Bubble rect x: 60..308 (0.160..0.821), left avatar square at x: 12..50 (0.032..0.133)
+            let b2Rect = CGRect(x: 60, y: 224, width: 248, height: 44)
+            otherBubbleColor.setFill()
+            UIBezierPath(roundedRect: b2Rect, cornerRadius: 8).fill()
+            otherAvatarColor.setFill()
+            UIBezierPath(roundedRect: CGRect(x: 12, y: 224, width: 38, height: 38), cornerRadius: 6).fill()
+            NSString(string: "太厉害啦，一个人当好几个人用").draw(at: CGPoint(x: 72, y: 235), withAttributes: otherAttrs)
+
+            // 3. Second wide multi-line SELF green bubble on right:
+            let b3Rect = CGRect(x: 58, y: 296, width: 254, height: 68)
+            selfBubbleColor.setFill()
+            UIBezierPath(roundedRect: b3Rect, cornerRadius: 8).fill()
+            selfAvatarColor.setFill()
+            UIBezierPath(roundedRect: CGRect(x: 325, y: 296, width: 38, height: 38), cornerRadius: 6).fill()
+            NSString(string: "哈哈 一个人当几个人用 累也是真").draw(at: CGPoint(x: 70, y: 306), withAttributes: selfAttrs)
+            NSString(string: "的").draw(at: CGPoint(x: 70, y: 332), withAttributes: selfAttrs)
+
+            // Bottom input bar chrome
+            let barColor = darkMode ? UIColor(white: 0.14, alpha: 1) : UIColor(white: 0.96, alpha: 1)
+            barColor.setFill()
+            cg.fill(CGRect(x: 0, y: 615, width: 375, height: 52))
+            NSString(string: "按住 说话").draw(at: CGPoint(x: 155, y: 632), withAttributes: tsAttrs)
+        }
+        return image.pngData() ?? Data()
+    }
+
+    func testWeChat375ptWideMultiLineSelfBubblePixelSamplingLightDarkAndGrayscale() async throws {
+        // 1. Light mode (#EDEDED canvas, #95EC69 self green, #FFFFFF other white)
+        let lightPng = renderSyntheticWeChat375ptScreenshot(darkMode: false)
+        try? lightPng.write(to: screenshotOutputDir.appendingPathComponent("ocr_wechat_375pt_light.png"))
+
+        let lightLines = try VisionChatOcrEngine.recognizeLines(imageData: lightPng, grayscale: false)
+        let lightParsed = ChatScreenshotLayoutParser.parse(lightLines)
+
+        let lightSelfLine = lightLines.first(where: { $0.text.contains("办公室") })
+        let lightTailLine = lightLines.first(where: { $0.text == "看看" })
+        let lightOtherLine = lightLines.first(where: { $0.text.contains("太厉害") })
+        XCTAssertEqual(lightSelfLine?.pixelToneHint, .selfTint, "Light mode wide green line must be sampled as .selfTint")
+        XCTAssertEqual(lightTailLine?.pixelToneHint, .selfTint, "Light mode 2-char wrapped tail inside green bubble must be .selfTint")
+        XCTAssertEqual(lightOtherLine?.pixelToneHint, .otherTint, "Light mode white bubble must be sampled as .otherTint")
+
+        let lightSelfMsgs = lightParsed.messages.filter { $0.speaker == .selfSpeaker }
+        let lightOtherMsgs = lightParsed.messages.filter { $0.speaker == .other }
+        XCTAssertTrue(
+            lightSelfMsgs.contains(where: { $0.text.contains("港岛办公室") && $0.text.contains("看看") }),
+            "Light mode SELF wide bubble + tail must merge into [我]; got \(lightParsed.formattedTranscript)"
+        )
+        XCTAssertTrue(
+            lightSelfMsgs.contains(where: { $0.text.contains("累也是真的") || ($0.text.contains("一个人当几个人用") && $0.text.contains("累")) }),
+            "Light mode second SELF wide bubble must belong to [我]; got \(lightParsed.formattedTranscript)"
+        )
+        XCTAssertFalse(
+            lightOtherMsgs.contains(where: { $0.text.contains("办公室") || $0.text.contains("看看") }),
+            "SELF office message must NEVER be inverted into [对方]!"
+        )
+        XCTAssertTrue(
+            lightOtherMsgs.contains(where: { $0.text.contains("太厉害") }),
+            "OTHER white bubble must remain [对方]; got \(lightParsed.formattedTranscript)"
+        )
+
+        // 2. Dark mode (#111111 canvas, #3EB575 self green, #2C2C2C other dark gray)
+        let darkPng = renderSyntheticWeChat375ptScreenshot(darkMode: true)
+        try? darkPng.write(to: screenshotOutputDir.appendingPathComponent("ocr_wechat_375pt_dark.png"))
+
+        let darkLines = try VisionChatOcrEngine.recognizeLines(imageData: darkPng, grayscale: false)
+        let darkParsed = ChatScreenshotLayoutParser.parse(darkLines)
+        XCTAssertEqual(darkLines.first(where: { $0.text.contains("办公室") })?.pixelToneHint, .selfTint)
+        XCTAssertEqual(darkLines.first(where: { $0.text.contains("太厉害") })?.pixelToneHint, .otherTint)
+        XCTAssertTrue(
+            darkParsed.messages.contains(where: { $0.speaker == .selfSpeaker && $0.text.contains("办公室") && $0.text.contains("看看") }),
+            "Dark mode SELF wide bubble + tail must belong to [我]; got \(darkParsed.formattedTranscript)"
+        )
+        XCTAssertTrue(
+            darkParsed.messages.contains(where: { $0.speaker == .other && $0.text.contains("太厉害") }),
+            "Dark mode OTHER bubble must belong to [对方]; got \(darkParsed.formattedTranscript)"
+        )
+
+        // 3. Grayscale fallback mode (Signal B avatar column + bubble continuation)
+        let grayLines = try VisionChatOcrEngine.recognizeLines(imageData: lightPng, grayscale: true)
+        let grayParsed = ChatScreenshotLayoutParser.parse(grayLines)
+        XCTAssertEqual(grayLines.first(where: { $0.text.contains("办公室") })?.pixelToneHint, .selfTint, "Grayscale Signal B right avatar column must detect .selfTint")
+        XCTAssertEqual(grayLines.first(where: { $0.text.contains("太厉害") })?.pixelToneHint, .otherTint, "Grayscale Signal B left avatar column must detect .otherTint")
+        XCTAssertTrue(
+            grayParsed.messages.contains(where: { $0.speaker == .selfSpeaker && $0.text.contains("办公室") && $0.text.contains("看看") }),
+            "Grayscale fallback must still attribute wide SELF bubble + tail to [我]; got \(grayParsed.formattedTranscript)"
+        )
+
+        // 4. Optional live SiliconFlow Judge verification (when simulator key is present):
+        //    Confirm real Judge model reads [我] vs [对方] accurately and does NOT claim the other person is in the office.
+        guard let apiKey = ProcessInfo.processInfo.environment["CUEKEY_SIM_SILICONFLOW_KEY"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+              !apiKey.isEmpty else {
+            return
+        }
+        let client = AiApiClient()
+        let pipeline = JudgeDraftPipeline(gateway: client)
+        var config = AiConfig()
+        config.baseUrl = AiConfig.defaultSiliconFlowBaseUrl
+        config.textModel = AiConfig.defaultTextModel
+        config.fallbackTextModel = AiConfig.defaultFallbackTextModel
+        config.disableThinking = true
+
+        let liveResp = try await pipeline.execute(
+            mode: .screenshotReply,
+            contextText: lightParsed.formattedTranscript,
+            persona: .generic,
+            tones: BuiltInScenarioPacks.friends.tones,
+            config: config,
+            apiKey: apiKey,
+            selfProfile: SelfProfile(facts: "在港岛办公室工作", styleAndTaboos: "自然口语", strictNoFabrication: true),
+            scenarioPack: BuiltInScenarioPacks.friends
+        )
+        let judgeJoined = "\(liveResp.judge.intent) \(liveResp.judge.subtext) \(liveResp.judge.riskReason)"
+        XCTAssertFalse(
+            judgeJoined.contains("她在港岛办公室") || judgeJoined.contains("他在港岛办公室") || judgeJoined.contains("对方在港岛办公室"),
+            "Live Judge inverted speaker attribution: \(judgeJoined)"
+        )
+    }
 }

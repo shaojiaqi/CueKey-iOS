@@ -855,6 +855,42 @@ final class CueKeyCoreTests: XCTestCase {
 
         XCTAssertEqual(WavEncoder.extractPcm16FromWav(customWav), payload)
     }
+
+    func testWideMultiLineSelfBubbleOn375ptScreenNeverInvertsSpeaker() {
+        // Exact iPhone SE 3 (375x667) WeChat proportions where a wide SELF green bubble reaches
+        // leftRatio ≈ 0.185, rightRatio ≈ 0.80, centerX ≈ 0.49, followed by a 2-char left-aligned tail.
+        let tintedLines: [OcrTextLine] = [
+            OcrTextLine(text: "19:20", leftRatio: 0.05, topRatio: 0.01, rightRatio: 0.16, bottomRatio: 0.03),
+            OcrTextLine(text: "林溪", leftRatio: 0.44, topRatio: 0.055, rightRatio: 0.56, bottomRatio: 0.082),
+            // Wide SELF green bubble #1 (2 lines, short tail at left=0.185, right=0.27)
+            OcrTextLine(text: "今天还在港岛办公室赶项目 抽空", leftRatio: 0.185, topRatio: 0.22, rightRatio: 0.80, bottomRatio: 0.25, pixelToneHint: .selfTint),
+            OcrTextLine(text: "看看", leftRatio: 0.185, topRatio: 0.258, rightRatio: 0.27, bottomRatio: 0.288, pixelToneHint: .selfTint),
+            // Wide OTHER white bubble
+            OcrTextLine(text: "太厉害啦，一个人当好几个人用", leftRatio: 0.17, topRatio: 0.34, rightRatio: 0.78, bottomRatio: 0.37, pixelToneHint: .otherTint),
+            // Wide SELF green bubble #2 where line 1 has selfTint (e.g., avatar column) and line 2 is .unknown
+            OcrTextLine(text: "哈哈 一个人当几个人用 累也是真", leftRatio: 0.185, topRatio: 0.43, rightRatio: 0.80, bottomRatio: 0.46, pixelToneHint: .selfTint),
+            OcrTextLine(text: "的", leftRatio: 0.185, topRatio: 0.468, rightRatio: 0.23, bottomRatio: 0.498, pixelToneHint: .unknown)
+        ]
+
+        let parsed = ChatScreenshotLayoutParser.parse(tintedLines)
+        XCTAssertEqual(parsed.messages.count, 3, "Expected 3 merged messages, got \(parsed.messages)")
+        XCTAssertEqual(parsed.messages[0].speaker, .selfSpeaker)
+        XCTAssertEqual(parsed.messages[0].text, "今天还在港岛办公室赶项目 抽空看看")
+        XCTAssertEqual(parsed.messages[1].speaker, .other)
+        XCTAssertEqual(parsed.messages[1].text, "太厉害啦，一个人当好几个人用")
+        XCTAssertEqual(parsed.messages[2].speaker, .selfSpeaker)
+        XCTAssertEqual(parsed.messages[2].text, "哈哈 一个人当几个人用 累也是真的")
+
+        // Backward consistency: even if line 1 lost tint (.unknown) while line 2 has .selfTint
+        let backwardLines: [OcrTextLine] = [
+            OcrTextLine(text: "今天还在港岛办公室赶项目 抽空", leftRatio: 0.185, topRatio: 0.22, rightRatio: 0.80, bottomRatio: 0.25, pixelToneHint: .unknown),
+            OcrTextLine(text: "看看", leftRatio: 0.185, topRatio: 0.258, rightRatio: 0.27, bottomRatio: 0.288, pixelToneHint: .selfTint)
+        ]
+        let backParsed = ChatScreenshotLayoutParser.parse(backwardLines)
+        XCTAssertEqual(backParsed.messages.count, 1)
+        XCTAssertEqual(backParsed.messages[0].speaker, .selfSpeaker)
+        XCTAssertEqual(backParsed.messages[0].text, "今天还在港岛办公室赶项目 抽空看看")
+    }
 }
 
 private final class MockLlmGateway: LlmGateway, @unchecked Sendable {
