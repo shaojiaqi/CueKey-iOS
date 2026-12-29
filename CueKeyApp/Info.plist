@@ -39,6 +39,8 @@
 	<string>$(CUEKEY_BROADCAST_BUNDLE_ID)</string>
 	<key>CueKeyKeychainAccessGroup</key>
 	<string>$(AppIdentifierPrefix)$(CUEKEY_KEYCHAIN_GROUP_SUFFIX)</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>CueKey 需要使用麦克风进行语音直出与第一人称语音润色，录音仅用于转写，不会在本地长期留存。</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
@@ -49,6 +51,8 @@
 	</array>
 	<key>UILaunchScreen</key>
 	<dict/>
+	<key>UIRequiresFullScreen</key>
+	<true/>
 	<key>UIRequiredDeviceCapabilities</key>
 	<array>
 		<string>arm64</string>
@@ -56,6 +60,13 @@
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+	<key>UISupportedInterfaceOrientations~ipad</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationPortraitUpsideDown</string>
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>

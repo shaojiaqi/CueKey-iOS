@@ -437,7 +437,11 @@ final class CueKeyCoreTests: XCTestCase {
     // MARK: - 9. SharedStore Dual-Backend Persistence (App Groups + Personal Team Fallback)
 
     func testSharedStorePersistenceRoundTrip() {
-        let suiteName = "com.shaojiaqi.cuekey.tests.\(UUID().uuidString)"
+        XCTAssertEqual(CueKeyConstants.defaultBundlePrefix, "chat.jiaqi.cuekey")
+        XCTAssertEqual(CueKeyConstants.defaultAppGroupId, "group.chat.jiaqi.cuekey")
+        XCTAssertEqual(CueKeyConstants.defaultBroadcastBundleId, "chat.jiaqi.cuekey.live")
+
+        let suiteName = "chat.jiaqi.cuekey.tests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
 

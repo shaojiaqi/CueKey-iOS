@@ -35,7 +35,7 @@
      - `CueKeyApp`
      - `CueKeyKeyboard`
      - `CueKeyLiveBroadcast`
-   - **免费 Personal Team 开箱即签**：默认 Entitlements 已针对免费个人账号移除付费专属的 `App Groups` 能力，改为全 3 个 Target 共享 **Keychain Sharing**（`CueKeySharedStore` 自动无缝降级至共享 Keychain 同步配置、截图缓存、直播快照与语音接力）；如果你使用的是付费开发者账号，也可按需在 Xcode 手动添加 `App Groups`（`group.<你的前缀>`），代码会自动优先使用 App Group。
+   - **App Groups 共享容器 + 免费 Personal Team 自动兜底**：默认 Entitlements 已在 3 个 Target 启用 `App Groups`（`group.chat.jiaqi.cuekey`）与 `Keychain Sharing`，适配付费开发者账号与 TestFlight；如使用免费个人账号，只需移除 `com.apple.security.application-groups`，`CueKeySharedStore` 会自动无缝降级至共享 Keychain 同步数据。
 3. **插上 iPhone 按 `Cmd+R` 安装并启用键盘**：
    - 顶部设备栏选中你的 iPhone，按 **`Cmd+R`** 编译安装；
    - 在 iPhone 上打开：**设置 → 通用 → VPN 与设备管理** → 信任你的开发者证书；

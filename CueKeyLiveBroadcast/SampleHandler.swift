@@ -17,7 +17,7 @@ public final class SampleHandler: RPBroadcastSampleHandler {
         .cacheIntermediates: false,
         .workingColorSpace: NSNull()
     ])
-    private let ocrQueue = DispatchQueue(label: "com.shaojiaqi.cuekey.live.ocr", qos: .utility)
+    private let ocrQueue = DispatchQueue(label: "chat.jiaqi.cuekey.live.ocr", qos: .utility)
 
     private let sampleIntervalSeconds: TimeInterval = 2.0
     private var lastProcessedTimestamp: TimeInterval = 0

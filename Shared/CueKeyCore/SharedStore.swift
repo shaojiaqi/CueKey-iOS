@@ -1,9 +1,9 @@
 import Foundation
 
 public enum CueKeyConstants {
-    public static let defaultBundlePrefix = "com.shaojiaqi.cuekey.ios"
-    public static let defaultAppGroupId = "group.com.shaojiaqi.cuekey.ios"
-    public static let defaultBroadcastBundleId = "com.shaojiaqi.cuekey.ios.live"
+    public static let defaultBundlePrefix = "chat.jiaqi.cuekey"
+    public static let defaultAppGroupId = "group.chat.jiaqi.cuekey"
+    public static let defaultBroadcastBundleId = "chat.jiaqi.cuekey.live"
     public static let urlScheme = "cuekey"
 
     public static func appGroupId() -> String {
@@ -175,7 +175,7 @@ public final class CueKeySharedStore: @unchecked Sendable {
         static let keyboardLastSeenEpochMs = "cuekey.v1.keyboardLastSeenEpochMs"
     }
 
-    public static let sharedStateKeychainService = "com.shaojiaqi.cuekey.ios.sharedstate"
+    public static let sharedStateKeychainService = "chat.jiaqi.cuekey.sharedstate"
 
     private let defaults: UserDefaults
     private let hasAppGroupAccess: Bool

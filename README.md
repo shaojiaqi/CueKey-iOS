@@ -51,7 +51,7 @@ No paid Apple Developer account required — a free personal Apple ID works for 
      - `CueKeyApp`
      - `CueKeyKeyboard`
      - `CueKeyLiveBroadcast`
-   - **Free Personal Team Ready**: Default entitlements use **Keychain Sharing** (`keychain-access-groups`) across all 3 targets and omit `com.apple.security.application-groups`, so free Personal Teams sign with zero App Groups capability errors while still sharing settings, OCR caches, live snapshots, and voice relay via `CueKeySharedStore`'s automatic Keychain fallback. (Paid Apple Developer accounts can optionally add the **App Groups** capability `group.<your-prefix>` in Xcode, which `CueKeySharedStore` detects automatically.)
+   - **App Groups + Free Personal Team Fallback**: Default entitlements include **App Groups** (`group.chat.jiaqi.cuekey`) + **Keychain Sharing** across all 3 targets for paid Apple Developer Teams & TestFlight. If signing with a free Personal Team, simply remove the `com.apple.security.application-groups` entitlement — `CueKeySharedStore` automatically falls back to shared Keychain storage.
 3. **Build, Run (`Cmd+R`), and Enable the Keyboard**:
    - Connect your iPhone, select it as the Run destination, and press **`Cmd+R`**.
    - On your iPhone: **Settings → General → VPN & Device Management** → Trust your developer certificate.

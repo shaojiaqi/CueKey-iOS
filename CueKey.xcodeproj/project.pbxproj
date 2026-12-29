@@ -13,6 +13,7 @@
 		08ADF166F0AD0845032C7EF3 /* VisionChatOcrEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9820381C80731F01DE87E67 /* VisionChatOcrEngine.swift */; };
 		0F0C7294DB2AF04A227820EE /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE2A1545DB75089B1E7377EF /* Models.swift */; };
 		10393F84D09140F3775E3024 /* JudgeParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A3B8EF7A3D723C125F13212 /* JudgeParser.swift */; };
+		142B3594650AE36905FABE85 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B8B39B3EB29BE37CBB72620E /* Assets.xcassets */; };
 		1F28E8836FC9A53508175603 /* CueKeyLiveBroadcast.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 8AC4B350B392D52A6995F985 /* CueKeyLiveBroadcast.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		222B131D7EECE94A8629E45A /* SharedStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE6D2D9B0F0F97FEDC8EF2A4 /* SharedStore.swift */; };
 		2CA70FA20514D2C7C05C02C4 /* ProfilesTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72CA60EF4A7A029DB6CB0191 /* ProfilesTabView.swift */; };
@@ -154,6 +155,7 @@
 		AE2A1545DB75089B1E7377EF /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
 		AF001C2C9E7CB9B46AAFD457 /* KeyboardViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardViewController.swift; sourceTree = "<group>"; };
 		B3F75736890CAC3451C85511 /* CoreImage.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreImage.framework; path = System/Library/Frameworks/CoreImage.framework; sourceTree = SDKROOT; };
+		B8B39B3EB29BE37CBB72620E /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		BC6D3E746958D662DAFBB21B /* AppStateStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppStateStore.swift; sourceTree = "<group>"; };
 		C4EDC1194E8E6733B75F8D49 /* CueKeyApp.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = CueKeyApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		C9F8203157ACBA23491F71F9 /* AskAiSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AskAiSession.swift; sourceTree = "<group>"; };
@@ -233,6 +235,7 @@
 			isa = PBXGroup;
 			children = (
 				BC6D3E746958D662DAFBB21B /* AppStateStore.swift */,
+				B8B39B3EB29BE37CBB72620E /* Assets.xcassets */,
 				58860468D5755939ED6EFEFA /* CueKeyApp.swift */,
 				8F358F388B69A7BD14A7AC20 /* Intents */,
 				8C869BF5206F882011B5725D /* Views */,
@@ -391,6 +394,7 @@
 			buildConfigurationList = 7016F8FDA3EBD3B498750078 /* Build configuration list for PBXNativeTarget "CueKeyApp" */;
 			buildPhases = (
 				CF24AF9207F2E8DCE227E630 /* Sources */,
+				1FC32670C42CDC4B6741E6FB /* Resources */,
 				E786FF889D3624BB89CD3FC9 /* Frameworks */,
 				E7CBFF81B07EA774CE327EDD /* Embed Foundation Extensions */,
 			);
@@ -512,6 +516,17 @@
 			);
 		};
 /* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		1FC32670C42CDC4B6741E6FB /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				142B3594650AE36905FABE85 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
 		81F58DD041D013B52A5E7E89 /* Copy Swift Objective-C Interface Header */ = {
@@ -646,7 +661,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.shaojiaqi.cuekey.CueKeyCore;
+				PRODUCT_BUNDLE_IDENTIFIER = chat.jiaqi.CueKeyCore;
 				PRODUCT_NAME = CueKeyCore;
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
@@ -685,7 +700,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.shaojiaqi.cuekey.CueKeyCore;
+				PRODUCT_BUNDLE_IDENTIFIER = chat.jiaqi.CueKeyCore;
 				PRODUCT_NAME = CueKeyCore;
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
@@ -720,6 +735,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = CueKeyApp/CueKeyApp.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				INFOPLIST_FILE = CueKeyApp/Info.plist;
@@ -934,6 +950,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = CueKeyApp/CueKeyApp.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				INFOPLIST_FILE = CueKeyApp/Info.plist;
