@@ -109,8 +109,10 @@ capture_tab light 0 zhHK "app_tab0_home_zhHK"
 capture_tab light 2 en "app_tab2_models_voice_en"
 capture_tab light 3 en "app_tab3_system_en"
 
-echo "=== [5/6] Registering CueKeyKeyboard in Simulator & Verifying Detection ==="
-xcrun simctl spawn "$SE_UDID" defaults write -g AppleKeyboards -array "en_US@hw=Automatic;sw=QWERTY" "zh_Hans-Pinyin@sw=Pinyin-Simplified;hw=Automatic" "$KB_BUNDLE_ID"
+echo "=== [5/7] Registering CueKeyKeyboard & Running REAL CueKeyKeyboard.appex Survival Gate ==="
+APPEX_CRASH_MARKER="$OUT_DIR/.appex_crash_marker"
+touch "$APPEX_CRASH_MARKER"
+xcrun simctl spawn "$SE_UDID" defaults write -g AppleKeyboards -array "$KB_BUNDLE_ID" "en_US@hw=Automatic;sw=QWERTY"
 xcrun simctl spawn "$SE_UDID" defaults write -g AppleKeyboardsExpanded -int 1
 xcrun simctl terminate "$SE_UDID" "$BUNDLE_ID" 2>/dev/null || true
 xcrun simctl ui "$SE_UDID" appearance light
@@ -119,7 +121,30 @@ sleep 1.8
 xcrun simctl io "$SE_UDID" screenshot "$OUT_DIR/app_tab0_home_keyboard_enabled.png" >/dev/null
 echo "  Captured app_tab0_home_keyboard_enabled.png"
 
-echo "=== [6/6] Running Secret, Shortcut Structure & AppIntents Trademark Audit ==="
+echo "=== [6/7] Stress-Testing Independent CueKeyKeyboard.appex Process (Launch + Switch + Zero .ips Crashes) ==="
+export CUEKEY_SC_OUT="$OUT_DIR"
+export TEST_RUNNER_CUEKEY_SC_OUT="$OUT_DIR"
+(cd "$REPO_ROOT" && xcodebuild test \
+  -project CueKey.xcodeproj \
+  -scheme CueKeyApp \
+  -destination "platform=iOS Simulator,id=$SE_UDID" \
+  -configuration Debug \
+  -only-testing:CueKeyUITests/CueKeyShortcutsUITests/testRealKeyboardExtensionProcessLaunchAndSwitch \
+  CODE_SIGNING_ALLOWED=NO)
+
+NEW_KB_CRASHES="$(find "$HOME/Library/Logs/DiagnosticReports" -name 'CueKeyKeyboard*.ips' -newer "$APPEX_CRASH_MARKER" 2>/dev/null || true)"
+if [ -n "$NEW_KB_CRASHES" ]; then
+  echo "ERROR: Real CueKeyKeyboard.appex CRASHED during survival gate!"
+  echo "$NEW_KB_CRASHES"
+  exit 1
+fi
+if [ ! -f "$OUT_DIR/appex_real_keyboard_live.png" ]; then
+  echo "ERROR: Missing appex_real_keyboard_live.png from real .appex survival test!"
+  exit 1
+fi
+echo "  Real CueKeyKeyboard.appex survival gate PASSED (0 crash reports)!"
+
+echo "=== [7/7] Running Secret, Shortcut Structure & AppIntents Trademark Audit ==="
 if (cd "$REPO_ROOT" && git grep -nE -- "-----BEGIN (EC |RSA )?PRIVATE KEY-----|(sk|pk)-[A-Za-z0-9]{16,}|AuthKey_[A-Z0-9]{8,}\.p8" -- . ':!scripts/sim_qa.sh'); then
   echo "ERROR: Secret match detected!"
   exit 1

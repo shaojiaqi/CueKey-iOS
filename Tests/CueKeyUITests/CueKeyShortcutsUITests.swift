@@ -81,4 +81,72 @@ final class CueKeyShortcutsUITests: XCTestCase {
         XCTAssertTrue(diagText.waitForExistence(timeout: 5), "CueKey Home diagnostics strip must display fresh shortcut OCR result")
         print("=== V2 VERIFIED DIAGNOSTIC STRIP: \(diagText.label) ===")
     }
+
+    /// Launches REAL host apps (`CueKeyApp` sandbox TextField & `Safari` URL bar) and repeatedly
+    /// switches into/out of the REAL independent `CueKeyKeyboard.appex` extension process to guarantee
+    /// zero extension crash, zero flash-switch, and clean rendering across multiple host inputs.
+    func testRealKeyboardExtensionProcessLaunchAndSwitch() {
+        let app = XCUIApplication(bundleIdentifier: "chat.jiaqi.cuekey")
+        app.launch()
+        sleep(2)
+
+        // 1. Scroll down to sandbox TextField on HomeTabView and focus it -> launches CueKeyKeyboard.appex
+        for _ in 0..<4 {
+            app.swipeUp()
+            usleep(350_000)
+        }
+        let textField = app.textFields.firstMatch
+        let textView = app.textViews.firstMatch
+        if textField.waitForExistence(timeout: 3) {
+            textField.tap()
+        } else if textView.waitForExistence(timeout: 3) {
+            textView.tap()
+        } else {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72)).tap()
+        }
+        sleep(2)
+        saveScreen("appex_real_keyboard_live")
+
+        // Verify system QWERTY did NOT kick CueKeyKeyboard out on first render!
+        let systemQKey = app.keys["q"].firstMatch
+        let systemCapQKey = app.keys["Q"].firstMatch
+        XCTAssertFalse(
+            systemQKey.exists || systemCapQKey.exists,
+            "Real CueKeyKeyboard.appex crashed or flash-switched back to system QWERTY on initial launch!"
+        )
+
+        // 2. Repeatedly switch out to system keyboard and back into CueKeyKeyboard.appex (2 full cycles)
+        for cycle in 1...2 {
+            // Tap CueKey's bottom Globe key (4th of 5 icon buttons on bottom utility bar: x≈0.54, y≈0.955)
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.54, dy: 0.955)).tap()
+            sleep(2)
+            saveScreen("appex_switch_out_cycle_\(cycle)")
+
+            // Now tap system keyboard's Globe key ("Next keyboard") to switch back into CueKeyKeyboard.appex
+            let sysGlobe = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Next keyboard' OR label CONTAINS '下一个键盘'")).firstMatch
+            if sysGlobe.waitForExistence(timeout: 3) && sysGlobe.isHittable {
+                sysGlobe.tap()
+            } else {
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.19, dy: 0.955)).tap()
+            }
+            sleep(2)
+            saveScreen("appex_switch_back_cycle_\(cycle)")
+
+            XCTAssertFalse(
+                app.keys["q"].firstMatch.exists || app.keys["Q"].firstMatch.exists,
+                "CueKeyKeyboard.appex crashed or flash-switched away on switch cycle \(cycle)!"
+            )
+        }
+
+        // 3. Switch to a completely different host app (Safari URL bar) to exercise real cross-app documentIdentifier switch
+        let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
+        safari.launch()
+        sleep(2)
+        let addressBar = safari.textFields.firstMatch
+        if addressBar.waitForExistence(timeout: 3) {
+            addressBar.tap()
+            sleep(2)
+            saveScreen("appex_real_keyboard_safari")
+        }
+    }
 }

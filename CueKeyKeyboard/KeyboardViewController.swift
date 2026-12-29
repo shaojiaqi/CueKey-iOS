@@ -79,6 +79,7 @@ public final class KeyboardViewController: UIInputViewController {
     private var lastContextText: String = ""
     private var lastDetectedContactName: String?
     private var activeDocumentId: UUID?
+    private var isSyncingDocumentSession: Bool = false
     private var personaWasAutoBound: Bool = false
     private var clipboardBuffer: [String] = []
     private var undoInsertedLengths: [Int] = []
@@ -161,7 +162,7 @@ public final class KeyboardViewController: UIInputViewController {
         reloadSharedState()
         setupViews()
         registerDarwinObservers()
-        activeDocumentId = textDocumentProxy.documentIdentifier
+        activeDocumentId = safeDocumentIdentifier()
         if let existingShot = sharedStore.loadScreenshotCache() {
             lastObservedScreenshotEpochMs = existingShot.capturedAtEpochMs
         }
@@ -230,11 +231,13 @@ public final class KeyboardViewController: UIInputViewController {
 
     public override func textWillChange(_ textInput: UITextInput?) {
         super.textWillChange(textInput)
+        guard isViewLoaded else { return }
         syncActiveDocumentSessionIfNeeded(shouldRender: true)
     }
 
     public override func textDidChange(_ textInput: UITextInput?) {
         super.textDidChange(textInput)
+        guard isViewLoaded else { return }
         syncActiveDocumentSessionIfNeeded(shouldRender: true)
         let wasSecure = isSecureFieldActive
         refreshSecurityState()
@@ -249,16 +252,46 @@ public final class KeyboardViewController: UIInputViewController {
         }
     }
 
+    /// Nil-safe reader for `UITextDocumentProxy.documentIdentifier`.
+    /// UIKit's Objective-C header declares `documentIdentifier` as `nonnull` (`UUID` in Swift),
+    /// yet inside real `UIInputViewController` keyboard extensions it returns ObjC `nil` during
+    /// `viewDidLoad()` and host-proxy transitions, which otherwise traps Swift's
+    /// `UUID._unconditionallyBridgeFromObjectiveC(nil)` with `EXC_BREAKPOINT (SIGTRAP)`.
+    private func safeDocumentIdentifier() -> UUID? {
+        let proxyObj = textDocumentProxy as AnyObject
+        let sel = NSSelectorFromString("documentIdentifier")
+        guard proxyObj.responds(to: sel),
+              let unmanaged = proxyObj.perform(sel) else {
+            return nil
+        }
+        let rawValue = unmanaged.takeUnretainedValue()
+        if let uuid = rawValue as? UUID {
+            return uuid
+        }
+        if let nsuuid = rawValue as? NSUUID {
+            return nsuuid as UUID
+        }
+        return nil
+    }
+
+    private var currentDocumentIdString: String? {
+        (activeDocumentId ?? safeDocumentIdentifier())?.uuidString
+    }
+
     /// Detects host conversation switches via iOS 16+ `UITextDocumentProxy.documentIdentifier`.
     /// Immediately clears stale results, cancels in-flight async LLM requests, clears Ask AI turns,
     /// and unbinds any auto-bound persona back to generic so Chat A's suggestions never leak into Chat B.
     private func syncActiveDocumentSessionIfNeeded(shouldRender: Bool) {
-        let currentDocId = textDocumentProxy.documentIdentifier
+        guard isViewLoaded, !isSyncingDocumentSession else { return }
+        guard let currentDocId = safeDocumentIdentifier() else { return }
         guard let previousDocId = activeDocumentId else {
             activeDocumentId = currentDocId
             return
         }
         guard previousDocId != currentDocId else { return }
+
+        isSyncingDocumentSession = true
+        defer { isSyncingDocumentSession = false }
 
         activeDocumentId = currentDocId
         activeTask?.cancel()
@@ -391,7 +424,7 @@ public final class KeyboardViewController: UIInputViewController {
 
     @discardableResult
     private func checkFreshScreenshotArrival(showRecentToast: Bool) -> Bool {
-        let currentDocStr = (activeDocumentId ?? textDocumentProxy.documentIdentifier).uuidString
+        let currentDocStr = currentDocumentIdString
         let validation = ScreenshotCacheGuard.validate(
             cache: sharedStore.loadScreenshotCache(),
             currentDocumentId: currentDocStr,
@@ -443,7 +476,7 @@ public final class KeyboardViewController: UIInputViewController {
     public func debugSimulateScreenshotDarwinArrival(animated: Bool = false) {
         lastObservedScreenshotEpochMs = 0
         guard !isSecureFieldActive else { return }
-        let currentDocStr = (activeDocumentId ?? textDocumentProxy.documentIdentifier).uuidString
+        let currentDocStr = currentDocumentIdString
         let validation = ScreenshotCacheGuard.validate(
             cache: sharedStore.loadScreenshotCache(),
             currentDocumentId: currentDocStr,
@@ -476,7 +509,7 @@ public final class KeyboardViewController: UIInputViewController {
 
     public func debugMarkScreenshotConsumedInCurrentDocument(contactName: String? = nil) {
         guard let cache = sharedStore.loadScreenshotCache() else { return }
-        let docId = (activeDocumentId ?? textDocumentProxy.documentIdentifier).uuidString
+        let docId = currentDocumentIdString ?? ""
         sharedStore.saveScreenshotConsumption(ScreenshotConsumptionRecord(
             screenshotEpochMs: cache.capturedAtEpochMs,
             documentId: docId,
@@ -1047,7 +1080,7 @@ public final class KeyboardViewController: UIInputViewController {
         }
 
         // 2. Strict 2x2 Equal Grid (50pt on compact iPhone SE, 54pt on standard screens)
-        let currentDocStr = (activeDocumentId ?? textDocumentProxy.documentIdentifier).uuidString
+        let currentDocStr = currentDocumentIdString
         let shotValidation = ScreenshotCacheGuard.validate(
             cache: sharedStore.loadScreenshotCache(),
             currentDocumentId: currentDocStr,
@@ -2251,7 +2284,7 @@ public final class KeyboardViewController: UIInputViewController {
             }
         }
 
-        let currentDocStr = (activeDocumentId ?? textDocumentProxy.documentIdentifier).uuidString
+        let currentDocStr = currentDocumentIdString
         let validation = ScreenshotCacheGuard.validate(
             cache: sharedStore.loadScreenshotCache(),
             currentDocumentId: currentDocStr,
@@ -2261,11 +2294,13 @@ public final class KeyboardViewController: UIInputViewController {
 
         switch validation {
         case .valid(let cache):
-            sharedStore.saveScreenshotConsumption(ScreenshotConsumptionRecord(
-                screenshotEpochMs: cache.capturedAtEpochMs,
-                documentId: currentDocStr,
-                contactName: cache.detectedContactName
-            ))
+            if let currentDocStr, !currentDocStr.isEmpty {
+                sharedStore.saveScreenshotConsumption(ScreenshotConsumptionRecord(
+                    screenshotEpochMs: cache.capturedAtEpochMs,
+                    documentId: currentDocStr,
+                    contactName: cache.detectedContactName
+                ))
+            }
             applyContactAutoBinding(detectedName: cache.detectedContactName)
             runReplyPipeline(mode: .screenshotReply, contextText: cache.transcript)
             return
@@ -2738,7 +2773,7 @@ public final class KeyboardViewController: UIInputViewController {
 
     @objc private func handleAskFromScreenshot() {
         lightHaptic.impactOccurred()
-        let currentDocStr = (activeDocumentId ?? textDocumentProxy.documentIdentifier).uuidString
+        let currentDocStr = currentDocumentIdString
         let validation = ScreenshotCacheGuard.validate(
             cache: sharedStore.loadScreenshotCache(),
             currentDocumentId: currentDocStr,
@@ -2747,11 +2782,13 @@ public final class KeyboardViewController: UIInputViewController {
         )
         switch validation {
         case .valid(let cache):
-            sharedStore.saveScreenshotConsumption(ScreenshotConsumptionRecord(
-                screenshotEpochMs: cache.capturedAtEpochMs,
-                documentId: currentDocStr,
-                contactName: cache.detectedContactName
-            ))
+            if let currentDocStr, !currentDocStr.isEmpty {
+                sharedStore.saveScreenshotConsumption(ScreenshotConsumptionRecord(
+                    screenshotEpochMs: cache.capturedAtEpochMs,
+                    documentId: currentDocStr,
+                    contactName: cache.detectedContactName
+                ))
+            }
             runAskAiTurn(question: "请分析以下截图内容并给出清晰结论：\n\(cache.transcript)", sourceTag: "截图")
         case .alreadyConsumedInOtherConversation:
             showToast("缓存为上一对话的旧截图，请轻点背面重新截取当前屏幕", isError: true)

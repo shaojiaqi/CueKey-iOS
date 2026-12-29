@@ -1118,4 +1118,60 @@ final class CueKeySimulatorTests: XCTestCase {
             "Live Judge inverted speaker attribution: \(judgeJoined)"
         )
     }
+
+    // MARK: - 12. Real iOS Extension Nil ObjC documentIdentifier Crash Regression
+
+    /// Mimics real iOS `UIInputViewController` keyboard extension runtime where ObjC
+    /// `UITextDocumentProxy.documentIdentifier` returns `nil` despite UIKit's `nonnull` header annotation.
+    private final class NilDocumentIdProxy: NSObject, UITextDocumentProxy {
+        private static let installNilImp: Void = {
+            let sel = NSSelectorFromString("documentIdentifier")
+            let block: @convention(block) (AnyObject) -> AnyObject? = { _ in nil }
+            let imp = imp_implementationWithBlock(block)
+            class_replaceMethod(NilDocumentIdProxy.self, sel, imp, "@@:")
+        }()
+
+        override init() {
+            _ = Self.installNilImp
+            super.init()
+        }
+
+        var documentContextBeforeInput: String? { nil }
+        var documentContextAfterInput: String? { nil }
+        var selectedText: String? { nil }
+        var documentInputMode: UITextInputMode? { nil }
+        var documentIdentifier: UUID = UUID()
+        var hasText: Bool { false }
+        var isSecureTextEntry: Bool = false
+        var returnKeyType: UIReturnKeyType = .default
+        var textContentType: UITextContentType? = nil
+        var keyboardType: UIKeyboardType = .default
+        func adjustTextPosition(byCharacterOffset offset: Int) {}
+        func setMarkedText(_ markedText: String, selectedRange: NSRange) {}
+        func unmarkText() {}
+        func insertText(_ text: String) {}
+        func deleteBackward() {}
+    }
+
+    func testKeyboardSurvivesNilObjCDocumentIdentifierAcrossFullLifecycle() {
+        let proxy = NilDocumentIdProxy()
+        let kb = KeyboardViewController()
+        kb.debugHasFullAccessOverride = true
+        kb.debugNeedsInputModeSwitchKeyOverride = true
+        kb.debugTextDocumentProxyOverride = proxy
+
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 375, height: 667))
+        window.overrideUserInterfaceStyle = .light
+        window.rootViewController = kb
+        window.makeKeyAndVisible()
+        kb.view.layoutIfNeeded()
+
+        // Must NEVER trap in UUID._unconditionallyBridgeFromObjectiveC(nil) across any lifecycle hook!
+        kb.viewWillAppear(false)
+        kb.textWillChange(nil)
+        kb.textDidChange(nil)
+        kb.debugTriggerReadShortcutOrLive()
+        kb.debugSimulateScreenshotDarwinArrival(animated: false)
+        XCTAssertTrue(kb.debugIsPanelIdle)
+    }
 }
