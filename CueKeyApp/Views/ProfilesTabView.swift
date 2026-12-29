@@ -47,6 +47,16 @@ struct ProfilesTabView: View {
                 .onChange(of: appState.selfProfile.strictNoFabrication) { _, _ in appState.saveSelfProfile() }
 
             VStack(alignment: .leading, spacing: 4) {
+                Text("我的常用昵称 / 群名片（防群聊或引用误判为他人）")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                TextField("如 Jiaqi / 小明（可选，仅本地存储）", text: $appState.selfProfile.displayName)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .onChange(of: appState.selfProfile.displayName) { _, _ in appState.saveSelfProfile() }
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
                 Text("我的真实情况（仅本地存储）")
                     .font(.caption)
                     .foregroundStyle(.secondary)

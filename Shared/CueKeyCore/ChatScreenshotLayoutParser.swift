@@ -254,10 +254,16 @@ public enum ChatScreenshotLayoutParser {
             }
         }
 
-        let initialClassified = chatLines.map { classifyLine($0, contactName: detectedContactName) }
+        let filteredChatLines = stripPinnedGroupAnnouncementBanner(
+            chatLines,
+            headerCutoffY: headerCutoffY,
+            isGroupChat: headerResult.isGroupChat
+        )
+
+        let initialClassified = filteredChatLines.map { classifyLine($0, contactName: detectedContactName) }
         let timestampYs = timestampLines.map(\.topRatio)
         let reconciled = reconcileSameBubbleContinuations(initialClassified, timestampYs: timestampYs)
-        let referenceBodyHeight = computeReferenceBodyHeight(chatLines)
+        let referenceBodyHeight = computeReferenceBodyHeight(filteredChatLines)
         let classified = collapseDenseTinyImageBlocks(reconciled, timestampYs: timestampYs, referenceBodyHeight: referenceBodyHeight)
         let messages = mergeBubblesAndGroupSenders(classified, timestampYs: timestampYs)
 
@@ -358,7 +364,7 @@ public enum ChatScreenshotLayoutParser {
            let match = mockRegex.firstMatch(in: mockHeader.text, range: NSRange(mockHeader.text.startIndex..., in: mockHeader.text)),
            let r = Range(match.range(at: 1), in: mockHeader.text) {
             let rawGroup = String(mockHeader.text[r]).trimmingCharacters(in: .whitespacesAndNewlines)
-            let isGroup = matchesRegex(rawGroup, pattern: "\\s*[（(]\\s*\\d+\\s*[)）]\\s*$")
+            let isGroup = containsRegex(rawGroup, pattern: "\\s*[（(]\\s*\\d+\\s*[)）]\\s*$")
             return HeaderExtraction(contactName: cleanContactName(rawGroup), cutoffY: mockHeader.bottomRatio + 0.008, isGroupChat: isGroup)
         }
 
@@ -416,7 +422,7 @@ public enum ChatScreenshotLayoutParser {
             cutoffY = 0
         }
 
-        let isGroup = bestLine.map { matchesRegex($0.text, pattern: "\\s*[（(]\\s*\\d+\\s*[)）]\\s*$") } ?? false
+        let isGroup = bestLine.map { containsRegex($0.text, pattern: "\\s*[（(]\\s*\\d+\\s*[)）]\\s*$") } ?? false
         return HeaderExtraction(contactName: bestName, cutoffY: cutoffY, isGroupChat: isGroup)
     }
 
@@ -463,6 +469,81 @@ public enum ChatScreenshotLayoutParser {
 
     private static func isSystemNotice(_ line: OcrTextLine) -> Bool {
         containsRegex(line.text.trimmingCharacters(in: .whitespacesAndNewlines), pattern: systemNoticePattern)
+    }
+
+    /// Filters WeChat's pinned group announcement / notice banner pinned directly below the navigation bar
+    /// (e.g. `Jiaqi: hello 各位小伙伴～！ 我想了想，还是需...` or `[群公告] ...`), which spans nearly
+    /// full screen width and otherwise leaks into the transcript as an `[对方]` message.
+    private static func stripPinnedGroupAnnouncementBanner(
+        _ chatLines: [OcrTextLine],
+        headerCutoffY: Float,
+        isGroupChat: Bool
+    ) -> [OcrTextLine] {
+        guard !chatLines.isEmpty else { return chatLines }
+        let bannerStartMaxY = max(headerCutoffY + 0.085, 0.195)
+        let bannerEndMaxY = max(headerCutoffY + 0.125, 0.225)
+        let first = chatLines[0]
+        guard first.topRatio <= bannerStartMaxY,
+              first.pixelToneHint != .selfTint,
+              !(first.leftRatio >= 0.25 && first.centerXRatio >= 0.55) else {
+            return chatLines
+        }
+
+        // Gather the tight top banner cluster (1-3 wrapped lines inside the same pinned card).
+        var clusterEnd = 1
+        var prev = first
+        while clusterEnd < min(chatLines.count, 3) {
+            let next = chatLines[clusterEnd]
+            let gap = next.topRatio - prev.bottomRatio
+            let maxWrapGap = max(0.024, prev.heightRatio * 1.40)
+            guard next.topRatio <= bannerEndMaxY,
+                  next.pixelToneHint != .selfTint,
+                  !(next.leftRatio >= 0.25 && next.centerXRatio >= 0.55),
+                  gap >= -0.008 && gap <= maxWrapGap,
+                  abs(next.leftRatio - first.leftRatio) <= 0.06 else {
+                break
+            }
+            prev = next
+            clusterEnd += 1
+        }
+
+        let cluster = Array(chatLines[0..<clusterEnd])
+        let firstText = first.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lastText = cluster[cluster.count - 1].text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let minLeft = cluster.map(\.leftRatio).min() ?? first.leftRatio
+        let maxRight = cluster.map(\.rightRatio).max() ?? first.rightRatio
+        let combinedSpan = maxRight - minLeft
+
+        let hasExplicitAnnouncementPrefix =
+            firstText.hasPrefix("群公告") ||
+            firstText.hasPrefix("[群公告]") ||
+            firstText.hasPrefix("【群公告】") ||
+            firstText.hasPrefix("公告：") ||
+            firstText.hasPrefix("公告:") ||
+            firstText.hasPrefix("群待办") ||
+            firstText.hasPrefix("置顶")
+
+        let spansIntoAvatarMargin = cluster.contains { $0.leftRatio < 0.145 && $0.rightRatio >= 0.70 }
+        let endsWithTruncationEllipsis = lastText.hasSuffix("...") || lastText.hasSuffix("…") || lastText.hasSuffix("..")
+        let looksLikeTopPinnedAuthorNotice =
+            first.topRatio <= max(headerCutoffY + 0.060, 0.175) &&
+            combinedSpan >= 0.54 &&
+            looksLikeQuoteBarText(firstText) &&
+            (endsWithTruncationEllipsis || minLeft < 0.165 || first.widthRatio >= 0.58)
+
+        let looksLikeTruncatedGroupBanner =
+            isGroupChat &&
+            first.topRatio <= max(headerCutoffY + 0.075, 0.185) &&
+            combinedSpan >= 0.56 &&
+            endsWithTruncationEllipsis
+
+        let isPinnedBanner = hasExplicitAnnouncementPrefix ||
+            (isGroupChat && spansIntoAvatarMargin) ||
+            looksLikeTruncatedGroupBanner ||
+            (isGroupChat && looksLikeTopPinnedAuthorNotice)
+
+        guard isPinnedBanner else { return chatLines }
+        return Array(chatLines.dropFirst(clusterEnd))
     }
 
     private static func isChatTimestamp(_ line: OcrTextLine) -> Bool {
@@ -905,19 +986,22 @@ public enum ChatScreenshotLayoutParser {
             return false
         }
         let verticalGap = cand.line.topRatio - parentLastLine.bottomRatio
-        let maxQuoteGap = max(0.042, parentLastLine.heightRatio * 2.4)
-        if verticalGap < 0 || verticalGap > maxQuoteGap { return false }
+        let maxQuoteGap = max(0.058, parentLastLine.heightRatio * 2.8)
+        if verticalGap < -0.004 || verticalGap > maxQuoteGap { return false }
         if !looksLikeQuoteBarText(cand.line.text) { return false }
 
         switch parentSpeaker {
         case .selfSpeaker:
             if cand.line.pixelToneHint == .selfTint { return false }
-            if cand.line.leftRatio < 0.22 { return false }
-            let rightAligned = cand.line.rightRatio >= 0.72 ||
-                abs(cand.line.rightRatio - parentBubbleRight) <= 0.08 ||
-                cand.line.centerXRatio >= 0.54
+            // On 375pt iPhone SE WeChat, a wide right green SELF bubble starts around leftRatio ≈ 0.175-0.19,
+            // and the light-gray attached quote box directly below it can start around leftRatio ≈ 0.155-0.21.
+            let minAllowedLeft = max(Float(0.14), min(Float(0.22), parentBubbleLeft - 0.045))
+            if cand.line.leftRatio < minAllowedLeft { return false }
+            let rightAligned = cand.line.rightRatio >= 0.68 ||
+                abs(cand.line.rightRatio - parentBubbleRight) <= 0.09 ||
+                cand.line.centerXRatio >= 0.50
             let tintTransitionOrCompact = (parentHasSelfTint && cand.line.pixelToneHint != .selfTint) ||
-                cand.line.heightRatio <= parentLastLine.heightRatio * 1.05
+                cand.line.heightRatio <= parentLastLine.heightRatio * 1.08
             return rightAligned && tintTransitionOrCompact
         case .other:
             let leftAligned = abs(cand.line.leftRatio - parentBubbleLeft) <= 0.06 && cand.line.centerXRatio <= 0.62

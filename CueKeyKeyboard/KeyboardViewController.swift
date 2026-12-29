@@ -1808,6 +1808,26 @@ public final class KeyboardViewController: UIInputViewController {
         header.lineBreakMode = .byTruncatingTail
         stack.addArrangedSubview(header)
 
+        if judge.isLastMessageFromSelf {
+            let selfBanner = UIView()
+            selfBanner.backgroundColor = theme.accentSoft
+            selfBanner.layer.cornerRadius = 6
+            let selfLabel = UILabel()
+            selfLabel.font = .systemFont(ofSize: 11.5, weight: .semibold)
+            selfLabel.textColor = theme.accent
+            selfLabel.text = "最新一条是你自己发的 · 以下为你的补充 / 续聊建议"
+            selfLabel.numberOfLines = 2
+            selfLabel.translatesAutoresizingMaskIntoConstraints = false
+            selfBanner.addSubview(selfLabel)
+            NSLayoutConstraint.activate([
+                selfLabel.topAnchor.constraint(equalTo: selfBanner.topAnchor, constant: 4),
+                selfLabel.bottomAnchor.constraint(equalTo: selfBanner.bottomAnchor, constant: -4),
+                selfLabel.leadingAnchor.constraint(equalTo: selfBanner.leadingAnchor, constant: 8),
+                selfLabel.trailingAnchor.constraint(equalTo: selfBanner.trailingAnchor, constant: -8)
+            ])
+            stack.addArrangedSubview(selfBanner)
+        }
+
         if CrossLingualResolver.shouldDisplayOriginalGist(
             detectedOtherLanguage: judge.detectedOtherLanguage,
             originalGistInUiLang: judge.originalGistInUiLang,

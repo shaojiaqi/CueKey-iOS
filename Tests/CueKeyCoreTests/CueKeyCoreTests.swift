@@ -961,6 +961,140 @@ final class CueKeyCoreTests: XCTestCase {
         store.saveScreenshotConsumption(consumedInA)
         XCTAssertEqual(store.loadScreenshotConsumption(), consumedInA)
     }
+
+    // MARK: - 14. v1.1.10 Group Pinned Announcement, Wide SELF Quote Box, Self-Last Perspective & Punctuation
+
+    func testGroupPinnedAnnouncementAndWideSelfAttachedQuoteBox() {
+        let lines: [OcrTextLine] = [
+            // Status bar
+            OcrTextLine(text: "09:41", leftRatio: 0.05, topRatio: 0.01, rightRatio: 0.16, bottomRatio: 0.03),
+            // Group header
+            OcrTextLine(text: "Slow Productivity Lab (19)", leftRatio: 0.18, topRatio: 0.055, rightRatio: 0.82, bottomRatio: 0.085),
+            // WeChat pinned group announcement banner directly under nav bar (wide card ending in "...")
+            OcrTextLine(
+                text: "Alex: hello 各位小伙伴～！ 我想了想，还是需...",
+                leftRatio: 0.07, topRatio: 0.118, rightRatio: 0.91, bottomRatio: 0.148,
+                pixelToneHint: .otherTint
+            ),
+            // Wide right green SELF bubble on 375pt iPhone SE (leftRatio ≈ 0.18)
+            OcrTextLine(
+                text: "昨天睡着了，不知道在打什么了，开发者账号",
+                leftRatio: 0.18, topRatio: 0.250, rightRatio: 0.81, bottomRatio: 0.278,
+                pixelToneHint: .selfTint
+            ),
+            OcrTextLine(
+                text: "没有认证被封了，要重新注册一个",
+                leftRatio: 0.18, topRatio: 0.285, rightRatio: 0.72, bottomRatio: 0.312,
+                pixelToneHint: .selfTint
+            ),
+            // Light-gray attached quote box directly below the wide SELF bubble (leftRatio ≈ 0.175, non-selfTint)
+            OcrTextLine(
+                text: "Alex：另外还有应用商店测试账号被限制的问题",
+                leftRatio: 0.175, topRatio: 0.344, rightRatio: 0.81, bottomRatio: 0.368,
+                pixelToneHint: .otherTint
+            )
+        ]
+
+        let parsed = ChatScreenshotLayoutParser.parse(lines)
+        XCTAssertTrue(parsed.isGroupChat)
+        XCTAssertEqual(parsed.detectedContactName, "Slow Productivity Lab")
+        XCTAssertFalse(parsed.formattedTranscript.contains("各位小伙伴"), "Pinned group announcement banner must be filtered out")
+        XCTAssertEqual(parsed.messages.count, 1, "Attached gray quote box must merge into the parent [我] bubble; got \(parsed.formattedTranscript)")
+        XCTAssertEqual(parsed.messages[0].speaker, .selfSpeaker)
+        XCTAssertTrue(parsed.messages[0].text.contains("开发者账号"))
+        XCTAssertTrue(parsed.messages[0].text.contains("（引用：Alex：另外还有应用商店测试账号被限制的问题）"))
+        XCTAssertEqual(
+            PromptBuilder.analyzeLastSpeakerState(contextText: parsed.formattedTranscript, mode: .screenshotReply),
+            .selfOnly
+        )
+    }
+
+    func testSelfLastPerspectiveDisplayNameAndPunctuationRules() async throws {
+        // 1. analyzeLastSpeakerState covers selfOnly, selfLastAfterOther, and normal
+        let selfOnlyCtx = "聊天对象：测试群\n[时间: 09:30]\n[我] 开发者账号被封了，要重新注册一个"
+        XCTAssertEqual(PromptBuilder.analyzeLastSpeakerState(contextText: selfOnlyCtx, mode: .screenshotReply), .selfOnly)
+
+        let selfLastCtx = "聊天对象：林溪\n[对方] 昨晚忙到几点？\n[我] 刚忙完准备睡了"
+        XCTAssertEqual(PromptBuilder.analyzeLastSpeakerState(contextText: selfLastCtx, mode: .screenshotReply), .selfLastAfterOther)
+
+        let normalCtx = "聊天对象：林溪\n[我] 昨晚忙到几点？\n[对方] 刚忙完"
+        XCTAssertEqual(PromptBuilder.analyzeLastSpeakerState(contextText: normalCtx, mode: .screenshotReply), .normal)
+        XCTAssertEqual(PromptBuilder.analyzeLastSpeakerState(contextText: selfOnlyCtx, mode: .draftCheck), .normal)
+
+        // 2. Backward-compatible Codable decoding for SelfProfile (without displayName) and JudgeResult (without isLastMessageFromSelf)
+        let oldSelfJson = Data("{\"facts\":\"程序员\",\"styleAndTaboos\":\"自然\",\"strictNoFabrication\":true}".utf8)
+        let decodedSelf = try JSONDecoder().decode(SelfProfile.self, from: oldSelfJson)
+        XCTAssertEqual(decodedSelf.displayName, "")
+        XCTAssertEqual(decodedSelf.facts, "程序员")
+
+        let oldJudgeJson = Data("{\"intent\":\"自然沟通\",\"confidence\":0.8,\"subtext\":\"轻松\",\"risk\":1,\"riskReason\":\"无\",\"pacing\":\"平缓接话\",\"recommendedTones\":[\"自然接话\"],\"track\":\"Track A · LLM\",\"fromCache\":false,\"riskLabel\":\"翻车风险\",\"extractedFacts\":[],\"detectedOtherLanguage\":\"ZH_CN\",\"originalGistInUiLang\":\"\"}".utf8)
+        let decodedJudge = try JSONDecoder().decode(JudgeResult.self, from: oldJudgeJson)
+        XCTAssertFalse(decodedJudge.isLastMessageFromSelf)
+
+        // 3. SelfProfile.displayName injected into prompts & self-last perspective lock present
+        let profile = SelfProfile(facts: "独立开发者", styleAndTaboos: "自然口语", strictNoFabrication: true, displayName: "Alex")
+        let judgeUser = PromptBuilder.buildJudgeUserPrompt(
+            mode: .screenshotReply,
+            contextText: selfOnlyCtx,
+            persona: .generic,
+            selfProfile: profile,
+            scenarioPack: BuiltInScenarioPacks.friends
+        )
+        XCTAssertTrue(judgeUser.contains("我的常用昵称 / 群名片：Alex"))
+        XCTAssertTrue(judgeUser.contains("最高优先级视角锁死"))
+
+        let draftSys = PromptBuilder.buildDraftSystemPrompt(
+            selfProfile: profile,
+            scenarioPack: BuiltInScenarioPacks.friends,
+            replyLanguage: .zh,
+            selfLastState: .selfOnly
+        )
+        XCTAssertTrue(draftSys.contains("严格第一人称「我」的补充/续聊"))
+        XCTAssertTrue(draftSys.contains("严禁用空格代替逗号"))
+        XCTAssertTrue(draftSys.contains("中文逗号「，」"))
+        XCTAssertFalse(draftSys.contains("短分句优先用空格"))
+
+        let datingDraftSys = PromptBuilder.buildDraftSystemPrompt(
+            selfProfile: profile,
+            scenarioPack: BuiltInScenarioPacks.dating,
+            replyLanguage: .zh
+        )
+        XCTAssertFalse(datingDraftSys.contains("两小句用空格断句"))
+        XCTAssertTrue(datingDraftSys.contains("中文逗号「，」"))
+
+        let voiceSys = PromptBuilder.buildVoicePolishSystemPrompt(
+            selfProfile: profile,
+            scenarioPack: BuiltInScenarioPacks.friends,
+            replyLanguage: .zh
+        )
+        XCTAssertTrue(voiceSys.contains("中文标点自然完整"))
+        XCTAssertTrue(voiceSys.contains("严禁用空格代替逗号"))
+
+        // 4. CandidateSanitizer & VoiceFillerCleaner preserve internal Chinese punctuation
+        XCTAssertEqual(
+            CandidateSanitizer.cleanReplyText("昨天睡着了，不知道在打什么，账号被封了。", scenarioPackId: BuiltInScenarioPacks.idFriends),
+            "昨天睡着了，不知道在打什么，账号被封了"
+        )
+        XCTAssertEqual(
+            VoiceFillerCleaner.clean("嗯，昨天睡着了，账号被封了，怎么办？"),
+            "昨天睡着了，账号被封了，怎么办？"
+        )
+
+        // 5. Pipeline sets judge.isLastMessageFromSelf = true when last speaker is [我]
+        let mockGateway = MockLlmGateway()
+        let pipeline = JudgeDraftPipeline(gateway: mockGateway)
+        let resp = try await pipeline.execute(
+            mode: .screenshotReply,
+            contextText: selfOnlyCtx,
+            persona: .generic,
+            tones: BuiltInScenarioPacks.friends.tones,
+            config: AiConfig(),
+            apiKey: "test-key",
+            selfProfile: profile,
+            scenarioPack: BuiltInScenarioPacks.friends
+        )
+        XCTAssertTrue(resp.judge.isLastMessageFromSelf)
+    }
 }
 
 private final class MockLlmGateway: LlmGateway, @unchecked Sendable {

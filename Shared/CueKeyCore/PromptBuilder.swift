@@ -1,6 +1,44 @@
 import Foundation
 
+public enum SelfLastContextState: String, Equatable, Sendable {
+    case normal
+    case selfOnly
+    case selfLastAfterOther
+}
+
 public enum PromptBuilder {
+    /// Detects whether the conversation context consists exclusively of `[我]` messages
+    /// or ends with `[我]` as the latest speaker (meaning the other party / group hasn't replied yet).
+    public static func analyzeLastSpeakerState(contextText: String, mode: AssistMode) -> SelfLastContextState {
+        guard mode == .screenshotReply || mode == .clipboardReply || mode == .refine else {
+            return .normal
+        }
+        let lines = contextText
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+
+        var hasSelf = false
+        var hasOther = false
+        var lastSpeaker: MessageSpeaker?
+
+        for line in lines {
+            if line.range(of: "^(?:聊天对象[:：]|截图类型[:：]|\\[时间[:：]|氛围线索[:：])", options: .regularExpression) != nil {
+                continue
+            }
+            if line.range(of: "^(?:\\[我\\]|我[:：])", options: .regularExpression) != nil {
+                hasSelf = true
+                lastSpeaker = .selfSpeaker
+            } else if line.range(of: "^(?:\\[对方(?:[·•][^\\]]*)?\\]|对方[:：])", options: .regularExpression) != nil {
+                hasOther = true
+                lastSpeaker = .other
+            }
+        }
+
+        guard lastSpeaker == .selfSpeaker, hasSelf else { return .normal }
+        return hasOther ? .selfLastAfterOther : .selfOnly
+    }
+
     public static func buildJudgeSystemPrompt(
         availableTones: [ToneStyle],
         scenarioPack: ScenarioPack = BuiltInScenarioPacks.dating,
@@ -36,7 +74,7 @@ public enum PromptBuilder {
         \(TimeContextProvider.temporalReasoningRules)
 
         视角锁死、末句归属与群聊多发言人隔离规则：
-        - 【末句归属防连发保护】先严格核对聊天记录最后一条消息是 `[对方]` 还是 `[我]` 发出的：若最后一条明确是 `[我]` 发出的问句且对方尚未回复，严禁把更早的旧消息误判成最新回复，必须在 `subtext` 或 `riskReason` / 节奏建议中明确提醒「你刚抛出问题，建议先等对方回复，别连发追问」，避免盲目连发查户口。
+        - 【最高优先级 · 末句为 `[我]` 视角锁死】先严格核对聊天记录是否全部为 `[我]` 或最后一条消息是 `[我]` 发出的（对方/群友尚未回复）：此时你正在协助「我本人」，严禁把「我」当成第三方或站在群友/旁观者视角点评/安慰我（例如严禁写「某人在群里吐槽…」「对方账号被封很焦急」）！`subtext` 必须站在协助「我」的立场写（如「你刚发完这条，对方/群友还没回，可根据需要轻补充或留白」）；若最后一条是 `[我]` 发出的问句，更要提醒先等对方回复，别连发追问。
         - 若对方在消息中 @ 了某个名字（如 @Jiaqi），默认被 @ 的就是「我（用户本人）」，研判潜台词和雷区必须站在「我是被点名当事人」的立场，绝不把被 @ 的人当成第三方。
         - 【群聊多发言人严格隔离】当上下文包含群成员发言标签（如 `[对方·A]`、`[对方·B]`，或混有 `[对方]` 与 `[对方·B]`）时，必须严格按每条消息各自的发言人标签区分归属，严禁把成员 A 发的吐槽、长段说明或 `[图片]` 截图内容算到仅回复短句围观/附和的成员 B 头上！潜台词和雷区必须明确区分「谁在吐槽/抛问题」与「谁在围观接茬」，绝不将两位群成员混为一谈。\(datingCalibrationRule)
 
@@ -69,6 +107,16 @@ public enum PromptBuilder {
         let selfBlock = formatSelfProfile(selfProfile)
         let personaBlock = formatPersona(persona)
         let knowledgeBlock = formatKnowledge(contextText, scenarioPack: scenarioPack)
+        let selfLastState = analyzeLastSpeakerState(contextText: contextText, mode: mode)
+        let selfLastJudgeDirective: String
+        switch selfLastState {
+        case .selfOnly:
+            selfLastJudgeDirective = "\n\n【⚠️ 最高优先级视角锁死：当前截图中全部消息均为「我（用户本人）」发出！】\n对方或群友目前尚未回复。你正在协助「我本人」，严禁把「我」当成「对方」或用第三人称旁观评价（绝不输出「XXX在群里吐槽…」「对方很烦躁」等旁观者描述）。`subtext` 必须站在帮「我」判断的角度说明「你刚发完这段，目前还没人接话…」，`riskReason` 提醒避免连续刷屏或过度情绪化。"
+        case .selfLastAfterOther:
+            selfLastJudgeDirective = "\n\n【⚠️ 最高优先级视角锁死：当前对话最后一条消息是「我（用户本人）」刚发出的！】\n对方或群友尚未回复你这条最新消息。你正在协助「我本人」判断是否需要补充、轻自嘲或留白等待，严禁站在对方/群友立场安慰或追问「我」！"
+        case .normal:
+            selfLastJudgeDirective = ""
+        }
         let taskDesc: String
         switch mode {
         case .clipboardReply:
@@ -95,7 +143,7 @@ public enum PromptBuilder {
 
         【当前模式】\(mode.label)
         【\(taskDesc)】
-        \(contextText)
+        \(contextText)\(selfLastJudgeDirective)
 
         请结合「真实时间锚点」与对话中的「[时间: ...]」进行跨天相对日期换算，严格按 JSON Schema 输出研判结论。
         """
@@ -107,24 +155,25 @@ public enum PromptBuilder {
         replyLanguage: ReplyLanguage = .auto,
         splitIntoTwo: Bool = false,
         uiLanguage: AppLanguage = .zhCN,
-        requireBackTranslation: Bool = false
+        requireBackTranslation: Bool = false,
+        selfLastState: SelfLastContextState = .normal
     ) -> String {
         let isAiPromptPack = scenarioPack.id == BuiltInScenarioPacks.idAiPrompt
         let scenarioLengthRule: String
         switch scenarioPack.id {
         case BuiltInScenarioPacks.idFriends:
-            scenarioLengthRule = "5. 【字数与场景分层 · 熟人/日常朋友】默认 4～18 字，允许省略主语、懒散、轻自嘲或反将一军，说完就停不圆场。"
+            scenarioLengthRule = "5. 【字数与场景分层 · 熟人/日常朋友】默认 4～20 字，允许省略主语、懒散、轻自嘲或反将一军，说完就停不圆场。"
         case BuiltInScenarioPacks.idDating:
-            scenarioLengthRule = "5. 【字数与场景分层 · 恋爱/一对一社交】默认 10～25 字，单条尽量 <= 20 字（两小句用空格断句、少用句号），保留口语呼吸感，禁用「看到你也…刚好我也…」式铺垫胶水词和 AI 交友套话，只顺 1 个具体细节轻接半步。"
+            scenarioLengthRule = "5. 【字数与场景分层 · 恋爱/一对一社交】默认 10～25 字，单条尽量 <= 22 字（多小句用中文逗号「，」自然停顿，疑问句带「？」），保留口语呼吸感，禁用「看到你也…刚好我也…」式铺垫胶水词和 AI 交友套话，只顺 1 个具体细节轻接半步。"
         default:
             scenarioLengthRule = "5. 【字数与场景分层 · 职场/专业顾问】默认 12～35 字，直给结论、时间点或边界，删掉「没问题收到 / 我这边抓紧 / 旨在 / 非常抱歉」等公文客服腔。"
         }
 
         let punctuationRule: String
         if scenarioPack.id == BuiltInScenarioPacks.idFriends || scenarioPack.id == BuiltInScenarioPacks.idDating {
-            punctuationRule = "6. 【标点去书面化（非正式场景硬约束）】句尾严禁加中文实心句号「。」；短分句优先用空格自然停顿（或最多 1 个逗号），严禁破折号「——」、感叹号连发与默认 Emoji（严禁主动输出 😂🙏🔥✨🎉）。"
+            punctuationRule = "6. 【中文标点自然规则（严禁用空格代替逗号）】包含多个分句或长句时，必须使用中文逗号「，」自然停顿，疑问句必须带中文问号「？」，严禁用空格代替逗号把多个分句硬粘在一起；仅在单句简短口语的句尾省略僵硬句号（句尾严禁加中文实心句号「。」）；严禁破折号「——」、感叹号连发与默认 Emoji（严禁主动输出 😂🙏🔥✨🎉）。"
         } else {
-            punctuationRule = "6. 【标点克制】自然简洁，严禁破折号堆砌、感叹号连发与默认 Emoji（严禁主动输出 😂🙏🔥✨🎉）。"
+            punctuationRule = "6. 【标点克制规范】多小句必须使用中文逗号「，」自然停顿，疑问句带「？」，严禁用空格代替逗号；保持简洁克制，严禁破折号堆砌、感叹号连发与默认 Emoji（严禁主动输出 😂🙏🔥✨🎉）。"
         }
 
         var rules: [String]
@@ -146,8 +195,15 @@ public enum PromptBuilder {
                 punctuationRule,
                 "7. 【禁词与高频网梗黑名单】严格禁用：行啊（句首应承）、蹲个链接、别到时候又鸽了、懂的都懂、这波稳了、安排上了、笑死我了、超级治愈、看到你也…刚好我也…、确实（句首垫词）、某种意义上、咱们、您（非极正式外部商务不用）、完全理解你的感受、这听起来太棒了、无论发生什么我都支持你。",
                 "8. 【最高优先级硬禁令 · 绝对服从第一阶段研判雷区】下方「局势研判结论」中的雷区（riskReason）与高风险警戒提示（caution）属于最高优先级硬禁令，所有候选回复必须逐条严守——凡是雷区明确禁止的行为（如「别查户口」「别连环追问细节」「别催回」「别把客套当热情」），草稿中绝不可输出任何触犯该雷区的句子或变相追问。",
-                "9. 【末句为「[我]」未获回复防连发保护】若上下文最后一条明确是 `[我]` 发出的问句且对方尚未回复，严禁继续连发追问或替对方猜答案；仅在必要时给极低压力的不催回轻缓冲或留白收住，绝不连环查户口。"
+                "9. 【末句为「[我]」第一人称视角锁死】若上下文最后一条（或全部内容）是 `[我]` 发出的消息且对方/群友尚未回复，3 条候选必须严格站在「我本人」的第一人称立场作为补充说明、轻自嘲缓解尴尬或给群友/对方抛一个轻松好接的话口；严禁站在旁观者/群友角度去安慰、评价或反问「我」（绝不输出「这也太糟心了」「你账号还找得回来吗」「辛苦了先休息」「抱抱」等他人视角句子）；若我刚发出的是问句，更不可连环追问催回。"
             ]
+        }
+
+        if !isAiPromptPack && selfLastState != .normal {
+            rules.insert(
+                "0. 【🚨 本轮最高优先级硬禁令 · 严格第一人称「我」的补充/续聊】当前最新一条消息是「我（用户本人）」刚发的，对方或群友还没回复！你生成的 3 条候选必须是「我」本人接着自己刚说的话往外发的内容（1 条自然补充/收尾、1 条轻松自嘲缓解冷场、1 条给群友/对方留出低压力接话口）。绝对禁止任何把「我」当成倾诉对象的旁观者安慰、同情或反问（例如严禁出现「这也太糟心了」「账号还找得回来吗」「你别急」「辛苦了」「太难了抱抱」等群友视角的回复）！",
+                at: 0
+            )
         }
 
         if scenarioPack.id == BuiltInScenarioPacks.idDating {
@@ -187,16 +243,19 @@ public enum PromptBuilder {
         【反 AI 味正反 Few-Shot 对比样例（务必内化语感，绝不照抄）】
         1) 熟人群起哄：对方发「明天复刻后天开源@Jiaqi」
            ❌ AI味翻车：「行啊，明天复刻后天开源，那我先蹲个链接，别到时候又鸽了。」（立场错位+复读原话+四段拼盘+烂梗+句尾句号）
-           ✅ 真人单拍：「你出算力我就写」 / 「先把需求文档交了」 / 「别捧杀 我连需求都没看」
+           ✅ 真人单拍：「你出算力我就写」 / 「先把需求文档交了」 / 「别捧杀，我连需求都没看」
         2) 朋友吐槽：对方发「刚加完班回家，方案又被推翻了」
            ❌ AI味翻车：「完全理解你的感受，加班方案被推翻确实让人崩溃，先早点休息吧。」
-           ✅ 真人单拍：「甲方又半夜发癫了？」 / 「先点顿好的 明天再撕」
+           ✅ 真人单拍：「甲方又半夜发癫了？」 / 「先点顿好的，明天再撕」
         3) 恋爱轻接：对方发「这周想去看新开的展，但怕人太多」
            ❌ AI味翻车：「看到你也想看展刚好我也想去！这周一定超级治愈，咱们一起去吧！」
-           ✅ 真人单拍：「周中晚上去人少点 你想看哪个展」 / 「我也嫌挤 要不挑个工作日下班去」
+           ✅ 真人单拍：「周中晚上去人少点，你想看哪个展？」 / 「我也嫌挤，要不挑个工作日下班去？」
         4) 职场直给：对方发「这个接口明天上午能给到吗？」
            ❌ AI味翻车：「没问题收到！我这边抓紧帮您推进，旨在明天上午尽快给到，非常抱歉让您久等了。」
            ✅ 真人单拍：「明天 11 点前给到联调地址」 / 「主流程明天 11 点前出，异常码下午补齐」
+        5) 自己刚发完话对方还没回（第一人称补充）：上下文只有 `[我] 昨晚困迷糊了，开发者账号没过认证被封了，得重新注册一个`
+           ❌ 视角错位翻车：「这也太糟心了，账号还找得回来吗？」（错把自己当旁观群友安慰用户！）
+           ✅ 真人第一人称续聊：「先吐槽到这，有踩过同款坑的朋友欢迎支招」 / 「算了，当积累经验重新折腾一遍吧」 / 「顺便问下，大家最近新号认证顺不顺利？」
         """
 
         let jsonSchemaHint: String
@@ -245,9 +304,11 @@ public enum PromptBuilder {
         scenarioPack: ScenarioPack = BuiltInScenarioPacks.dating,
         now: Date = Date(),
         timeZone: TimeZone? = nil,
-        replyLanguage: ReplyLanguage = .auto
+        replyLanguage: ReplyLanguage = .auto,
+        selfLastState: SelfLastContextState? = nil
     ) -> String {
         let timeAnchor = TimeContextProvider.anchor(date: now, timeZone: timeZone)
+        let effectiveSelfLast = selfLastState ?? analyzeLastSpeakerState(contextText: contextText, mode: mode)
         let modeInstruction: String
         if scenarioPack.id == BuiltInScenarioPacks.idAiPrompt {
             switch mode {
@@ -256,6 +317,8 @@ public enum PromptBuilder {
             default:
                 modeInstruction = "请结合上下文起草 3 个可直接发给其他 AI 的高质量提问 Prompt（或精准追问 Prompt），按适配度排序。"
             }
+        } else if effectiveSelfLast != .normal {
+            modeInstruction = "【⚠️ 严格第一人称补充/续聊】最新一条消息是「我」本人刚发的，对方/群友尚未回复。请以「我」本人的第一人称视角，起草 3 条可以直接接着往下发的自然补充、轻自嘲或低压力抛话口候选（绝不站在群友/旁观者角度安慰或反问「我」），多小句必须带中文逗号「，」、疑问句带「？」。"
         } else {
             switch mode {
             case .clipboardReply:
@@ -391,12 +454,12 @@ public enum PromptBuilder {
         }
 
         let punctuationRule = (scenarioPack.id == BuiltInScenarioPacks.idFriends || scenarioPack.id == BuiltInScenarioPacks.idDating)
-            ? "5. 【标点去书面化】中文非正式短句句尾严禁加实心句号「。」；禁止破折号堆砌、感叹号连发与默认 Emoji（😂🙏🔥✨🎉）。"
-            : "5. 【标点克制】自然简洁，禁止感叹号连发与默认 Emoji。"
+            ? "5. 【中文标点自然完整（严禁用空格代替逗号）】语音转写往往缺少标点，润色时必须按语义自然补齐中文逗号「，」、问号「？」或感叹号「！」；长语音包含多个完整意思时，句间正常用句号「。」或逗号「，」分隔，严禁用空格代替逗号把多个分句硬粘在一起；仅在单条简短口语的句尾省略僵硬句号；禁止破折号堆砌、感叹号连发与默认 Emoji（😂🙏🔥✨🎉）。"
+            : "5. 【中文标点规范完整】语音转写往往缺少标点，润色时必须按语义自然补齐中文逗号「，」、句号「。」、问号「？」，严禁用空格代替逗号；禁止感叹号连发与默认 Emoji。"
 
         var rules = [
             "1. 【最高优先级铁律 · 严禁立场反转】下方「用户语音转写文本」来自【我（用户本人）】，绝不是对方发来的消息！严禁回答、评价、附和或顺着接茬这段语音（例如用户说「WhatsApp也能用啊」，严禁生成「这也挺方便的」「确实不错」「那太好了」等把它当对方话来回复的句子）。",
-            "2. 【自动区分两类语音输入，一律以第一人称「我」输出要发给对方的消息】\n   - 类型 A（用户直接说出想发的内容，如「WhatsApp也能用啊」「我晚上七点到」「刚下班还没吃」）：忠实保留原意与专有名词（可轻度纠偏同音词/语序），直接润色成 2～3 条更顺口自然的发送版，或转成目标回复语言（例如「WhatsApp 也能用」「WhatsApp 上也能直接用」/「Works on WhatsApp too」）。\n   - 类型 B（用户说出的是代拟指令，如「告诉她我这周在香港」「委婉拒绝今晚」「问他明天几点开会」）：按指令以第一人称「我」代拟可直接发给对方的自然口语（例如「我这周都在香港」「今晚临时有点事 改天再约」）。",
+            "2. 【自动区分两类语音输入，一律以第一人称「我」输出要发给对方的消息】\n   - 类型 A（用户直接说出想发的内容，如「WhatsApp也能用啊」「我晚上七点到」「刚下班还没吃」）：忠实保留原意与专有名词（可轻度纠偏同音词/语序），直接润色成 2～3 条更顺口自然的发送版，或转成目标回复语言（例如「WhatsApp 也能用」「WhatsApp 上也能直接用」/「Works on WhatsApp too」）。\n   - 类型 B（用户说出的是代拟指令，如「告诉她我这周在香港」「委婉拒绝今晚」「问他明天几点开会」）：按指令以第一人称「我」代拟可直接发给对方的自然口语（例如「我这周都在香港」「今晚临时有点事，改天再约」）。",
             "3. 【单拍自然，反 AI 味】只表达用户想说的那件事，不强行扩写长文、不加多余寒暄、不用「行啊/确实/超级治愈/安排上了」等 AI 腔和烂梗。",
             scenarioLengthRule,
             punctuationRule,
@@ -434,7 +497,10 @@ public enum PromptBuilder {
            ✅ 正确第一人称润色（EN）："I'm free Thursday evening"（backTranslation: "我周四晚上有空"）
         4) 用户语音（说普通话跨语言润色为地道上海话）：「告诉他没关系不用客气，明天再说」
            ❌ 假上海话翻车：「阿拉跟侬讲没关系不用客气，明天再说」（普通话硬塞阿拉） / 「搿个勿哪能 夜到再讲呢」（生僻辞典字与硬拼词）
-           ✅ 正确第一人称润色（ZH_SH，现代微信轻口语，禁用「搿个」「勿哪能」「夜到」「呢」）：「勿要紧额 覅客气 明朝再讲」（backTranslation: "没关系不用客气，明天再说"）
+           ✅ 正确第一人称润色（ZH_SH，现代微信轻口语，禁用「搿个」「勿哪能」「夜到」「呢」）：「勿要紧额，覅客气，明朝再讲」（backTranslation: "没关系不用客气，明天再说"）
+        5) 用户语音（多小句无标点口述）：「昨天睡着了不知道在打什么了开发者账号没有认证被封了要重新注册一个」
+           ❌ 缺标点翻车：「昨天睡着了 不知道在打什么 账号没认证被封了 要重新注册一个」（用空格硬粘无逗号）
+           ✅ 正确第一人称润色：「昨天睡着了，都不知道在打什么，开发者账号没认证被封了，得重新注册一个」 / 「昨晚困迷糊了，开发者账号没过认证被封了，只能重新注册一个」
 
         只输出严格 JSON 对象，包含 2～3 条按自然度从高到低排序的候选：
         {
@@ -546,6 +612,9 @@ public enum PromptBuilder {
     }
 
     private static func formatSelfProfile(_ selfProfile: SelfProfile) -> String {
+        let nameLine = selfProfile.hasDisplayName()
+            ? "- 我的常用昵称 / 群名片：\(selfProfile.displayName.trimmingCharacters(in: .whitespacesAndNewlines))（上下文、引用框或 @ 中出现此名字即代表「我」本人，绝不是第三方！）\n"
+            : ""
         let factsLine = selfProfile.hasFacts()
             ? "- 我的真实情况：\(selfProfile.facts.trimmingCharacters(in: .whitespacesAndNewlines))"
             : "- 我的真实情况：（未填写，不得自行假设或补全用户背景）"
@@ -558,7 +627,7 @@ public enum PromptBuilder {
 
         return """
         【全局我的档案（个人事实记忆）】
-        \(factsLine)
+        \(nameLine)\(factsLine)
         \(styleLine)
         \(guardLine)
         """

@@ -447,6 +447,7 @@ public struct JudgeResult: Codable, Equatable, Sendable {
     public var extractedFacts: [String]
     public var detectedOtherLanguage: String
     public var originalGistInUiLang: String
+    public var isLastMessageFromSelf: Bool
 
     public init(
         intent: String,
@@ -463,7 +464,8 @@ public struct JudgeResult: Codable, Equatable, Sendable {
         optionalNoReplyHint: String? = nil,
         extractedFacts: [String] = [],
         detectedOtherLanguage: String = "",
-        originalGistInUiLang: String = ""
+        originalGistInUiLang: String = "",
+        isLastMessageFromSelf: Bool = false
     ) {
         self.intent = intent
         self.confidence = confidence
@@ -480,6 +482,27 @@ public struct JudgeResult: Codable, Equatable, Sendable {
         self.extractedFacts = extractedFacts
         self.detectedOtherLanguage = detectedOtherLanguage
         self.originalGistInUiLang = originalGistInUiLang
+        self.isLastMessageFromSelf = isLastMessageFromSelf
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.intent = try c.decodeIfPresent(String.self, forKey: .intent) ?? "自然沟通"
+        self.confidence = try c.decodeIfPresent(Float.self, forKey: .confidence) ?? 0.7
+        self.subtext = try c.decodeIfPresent(String.self, forKey: .subtext) ?? ""
+        self.risk = try c.decodeIfPresent(Int.self, forKey: .risk) ?? 2
+        self.riskReason = try c.decodeIfPresent(String.self, forKey: .riskReason) ?? ""
+        self.pacing = try c.decodeIfPresent(String.self, forKey: .pacing) ?? "平缓接话"
+        self.recommendedTones = try c.decodeIfPresent([String].self, forKey: .recommendedTones) ?? []
+        self.track = try c.decodeIfPresent(String.self, forKey: .track) ?? JudgeTrack.trackALLM.label
+        self.fromCache = try c.decodeIfPresent(Bool.self, forKey: .fromCache) ?? false
+        self.riskLabel = try c.decodeIfPresent(String.self, forKey: .riskLabel) ?? "翻车风险"
+        self.cautionBanner = try c.decodeIfPresent(String.self, forKey: .cautionBanner)
+        self.optionalNoReplyHint = try c.decodeIfPresent(String.self, forKey: .optionalNoReplyHint)
+        self.extractedFacts = try c.decodeIfPresent([String].self, forKey: .extractedFacts) ?? []
+        self.detectedOtherLanguage = try c.decodeIfPresent(String.self, forKey: .detectedOtherLanguage) ?? ""
+        self.originalGistInUiLang = try c.decodeIfPresent(String.self, forKey: .originalGistInUiLang) ?? ""
+        self.isLastMessageFromSelf = try c.decodeIfPresent(Bool.self, forKey: .isLastMessageFromSelf) ?? false
     }
 
     public var intentCategory: IntentCategory {
@@ -562,6 +585,7 @@ public struct PipelineResponse: Equatable, Sendable {
 // MARK: - Profile & Config Models
 
 public struct SelfProfile: Codable, Equatable, Sendable {
+    public var displayName: String
     public var facts: String
     public var styleAndTaboos: String
     public var strictNoFabrication: Bool
@@ -569,8 +593,10 @@ public struct SelfProfile: Codable, Equatable, Sendable {
     public init(
         facts: String = "",
         styleAndTaboos: String = "",
-        strictNoFabrication: Bool = true
+        strictNoFabrication: Bool = true,
+        displayName: String = ""
     ) {
+        self.displayName = displayName
         self.facts = facts
         self.styleAndTaboos = styleAndTaboos
         self.strictNoFabrication = strictNoFabrication
@@ -578,13 +604,18 @@ public struct SelfProfile: Codable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.displayName = try c.decodeIfPresent(String.self, forKey: .displayName) ?? ""
         self.facts = try c.decodeIfPresent(String.self, forKey: .facts) ?? ""
         self.styleAndTaboos = try c.decodeIfPresent(String.self, forKey: .styleAndTaboos) ?? ""
         self.strictNoFabrication = try c.decodeIfPresent(Bool.self, forKey: .strictNoFabrication) ?? true
     }
 
     public func fingerprint() -> String {
-        "\(facts.trimmingCharacters(in: .whitespacesAndNewlines))|\(styleAndTaboos.trimmingCharacters(in: .whitespacesAndNewlines))|\(strictNoFabrication)"
+        "\(displayName.trimmingCharacters(in: .whitespacesAndNewlines))|\(facts.trimmingCharacters(in: .whitespacesAndNewlines))|\(styleAndTaboos.trimmingCharacters(in: .whitespacesAndNewlines))|\(strictNoFabrication)"
+    }
+
+    public func hasDisplayName() -> Bool {
+        !displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     public func hasFacts() -> Bool {

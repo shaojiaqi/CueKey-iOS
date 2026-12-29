@@ -85,7 +85,9 @@ public final class JudgeDraftPipeline: @unchecked Sendable {
             rawJudge = fresh
         }
 
-        let judgeResult = NoReplyAdvisor.enrich(judge: rawJudge, contextText: effectiveContext, mode: mode)
+        let selfLastState = PromptBuilder.analyzeLastSpeakerState(contextText: effectiveContext, mode: mode)
+        var judgeResult = NoReplyAdvisor.enrich(judge: rawJudge, contextText: effectiveContext, mode: mode)
+        judgeResult.isLastMessageFromSelf = (selfLastState != .normal)
         if let onJudgeReady {
             await onJudgeReady(judgeResult)
         }
@@ -111,7 +113,8 @@ public final class JudgeDraftPipeline: @unchecked Sendable {
             replyLanguage: effectiveTargetLanguage,
             splitIntoTwo: false,
             uiLanguage: uiLanguage,
-            requireBackTranslation: requireBackTranslation
+            requireBackTranslation: requireBackTranslation,
+            selfLastState: selfLastState
         )
         let draftUser = PromptBuilder.buildDraftUserPrompt(
             mode: mode,
@@ -124,7 +127,8 @@ public final class JudgeDraftPipeline: @unchecked Sendable {
             scenarioPack: scenarioPack,
             now: now,
             timeZone: timeZone,
-            replyLanguage: effectiveTargetLanguage
+            replyLanguage: effectiveTargetLanguage,
+            selfLastState: selfLastState
         )
 
         let rawDraft = try await gateway.chatCompletion(
@@ -192,6 +196,12 @@ public final class JudgeDraftPipeline: @unchecked Sendable {
         )
         var cachedJudge = existingJudge
         cachedJudge.fromCache = true
+        let refineContext = contextText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? baseReply : contextText
+        let refineSelfLastState: SelfLastContextState = {
+            let analyzed = PromptBuilder.analyzeLastSpeakerState(contextText: refineContext, mode: .refine)
+            if analyzed != .normal { return analyzed }
+            return existingJudge.isLastMessageFromSelf ? .selfLastAfterOther : .normal
+        }()
 
         let draftSystem = PromptBuilder.buildDraftSystemPrompt(
             selfProfile: selfProfile,
@@ -199,12 +209,13 @@ public final class JudgeDraftPipeline: @unchecked Sendable {
             replyLanguage: effectiveLanguage,
             splitIntoTwo: splitIntoTwo,
             uiLanguage: uiLanguage,
-            requireBackTranslation: requireBackTranslation
+            requireBackTranslation: requireBackTranslation,
+            selfLastState: refineSelfLastState
         )
         let draftUser = PromptBuilder.buildRefineUserPrompt(
             baseReply: baseReply,
             refineInstruction: refineInstruction,
-            contextText: contextText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? baseReply : contextText,
+            contextText: refineContext,
             persona: persona,
             judge: cachedJudge,
             selectedTone: selectedTone,

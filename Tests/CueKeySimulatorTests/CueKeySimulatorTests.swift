@@ -1174,4 +1174,202 @@ final class CueKeySimulatorTests: XCTestCase {
         kb.debugSimulateScreenshotDarwinArrival(animated: false)
         XCTAssertTrue(kb.debugIsPanelIdle)
     }
+
+    // MARK: - 13. v1.1.10 WeChat Group Pinned Banner + Wide SELF Quote Box + Self-Last Perspective + Punctuation
+
+    /// Synthesizes a desensitized 1:1 iPhone SE 3 (375x667 @2x) WeChat group-chat screenshot:
+    /// top pinned group announcement banner ending in "...", wide right green SELF bubble,
+    /// and WeChat light-gray attached reply quote box directly beneath the SELF bubble.
+    private func renderSyntheticWeChatGroupSelfOnlyScreenshot() -> Data {
+        let size = CGSize(width: 375, height: 667)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2.0
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
+
+        let canvasColor = UIColor(red: 0xED / 255.0, green: 0xED / 255.0, blue: 0xED / 255.0, alpha: 1)
+        let selfBubbleColor = UIColor(red: 0x95 / 255.0, green: 0xEC / 255.0, blue: 0x69 / 255.0, alpha: 1)
+        let quoteBoxColor = UIColor(red: 0xE2 / 255.0, green: 0xE2 / 255.0, blue: 0xE2 / 255.0, alpha: 1)
+        let bannerColor = UIColor.white
+        let darkText = UIColor(white: 0.08, alpha: 1)
+        let quoteText = UIColor(white: 0.36, alpha: 1)
+
+        let image = renderer.image { ctx in
+            let cg = ctx.cgContext
+            canvasColor.setFill()
+            cg.fill(CGRect(origin: .zero, size: size))
+
+            // Top nav bar header (y: 38..60)
+            let headerAttrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 16, weight: .semibold),
+                .foregroundColor: UIColor.black
+            ]
+            NSString(string: "Slow Productivity Lab (19)").draw(at: CGPoint(x: 82, y: 40), withAttributes: headerAttrs)
+
+            // Pinned group announcement banner directly below nav bar (y: 74..112)
+            bannerColor.setFill()
+            UIBezierPath(roundedRect: CGRect(x: 10, y: 74, width: 355, height: 38), cornerRadius: 8).fill()
+            let bannerAttrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 13.5, weight: .regular),
+                .foregroundColor: UIColor(white: 0.22, alpha: 1)
+            ]
+            NSString(string: "Alex: hello 各位小伙伴～！ 我想了想，还是需...").draw(at: CGPoint(x: 24, y: 84), withAttributes: bannerAttrs)
+
+            // Wide right green SELF bubble (x: 58..312, y: 152..246) + right avatar (x: 325..363)
+            selfBubbleColor.setFill()
+            UIBezierPath(roundedRect: CGRect(x: 58, y: 152, width: 254, height: 94), cornerRadius: 8).fill()
+            UIColor(red: 0.24, green: 0.48, blue: 0.76, alpha: 1).setFill()
+            UIBezierPath(roundedRect: CGRect(x: 325, y: 152, width: 38, height: 38), cornerRadius: 6).fill()
+
+            let bodyAttrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 16, weight: .regular),
+                .foregroundColor: darkText
+            ]
+            NSString(string: "昨天睡着了，不知道在打什么了").draw(at: CGPoint(x: 70, y: 162), withAttributes: bodyAttrs)
+            NSString(string: "开发者账号没有认证被封了").draw(at: CGPoint(x: 70, y: 188), withAttributes: bodyAttrs)
+            NSString(string: "要重新注册一个").draw(at: CGPoint(x: 70, y: 214), withAttributes: bodyAttrs)
+
+            // Attached light-gray quote box directly below SELF green bubble (x: 58..312, y: 252..294)
+            quoteBoxColor.setFill()
+            UIBezierPath(roundedRect: CGRect(x: 58, y: 252, width: 254, height: 42), cornerRadius: 6).fill()
+            let quoteAttrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 13, weight: .regular),
+                .foregroundColor: quoteText
+            ]
+            NSString(string: "Alex：另外还有应用商店账号被限制的问题").draw(at: CGPoint(x: 68, y: 264), withAttributes: quoteAttrs)
+
+            // Bottom input bar
+            UIColor(white: 0.96, alpha: 1).setFill()
+            cg.fill(CGRect(x: 0, y: 615, width: 375, height: 52))
+            NSString(string: "按住 说话").draw(at: CGPoint(x: 155, y: 632), withAttributes: [
+                .font: UIFont.systemFont(ofSize: 13),
+                .foregroundColor: UIColor.gray
+            ])
+        }
+        return image.pngData() ?? Data()
+    }
+
+    func testWeChatGroupPinnedBannerQuoteBoxSelfOnlyAndLivePunctuation() async throws {
+        let png = renderSyntheticWeChatGroupSelfOnlyScreenshot()
+        try? png.write(to: screenshotOutputDir.appendingPathComponent("ocr_wechat_group_self_only_quote.png"))
+
+        let lines = try VisionChatOcrEngine.recognizeLines(imageData: png, grayscale: false)
+        let parsed = ChatScreenshotLayoutParser.parse(lines)
+
+        XCTAssertTrue(parsed.isGroupChat, "Expected group chat detection; got \(parsed.formattedTranscript)")
+        XCTAssertFalse(
+            parsed.formattedTranscript.contains("各位小伙伴"),
+            "Pinned group announcement banner must NOT leak into transcript; got \(parsed.formattedTranscript)"
+        )
+        XCTAssertTrue(
+            parsed.messages.filter { $0.speaker == .other }.isEmpty,
+            "Attached gray quote box under SELF bubble must NOT become an [对方] message; got \(parsed.formattedTranscript)"
+        )
+        XCTAssertEqual(parsed.messages.last?.speaker, .selfSpeaker)
+        XCTAssertTrue(
+            parsed.messages.last?.text.contains("（引用：") == true,
+            "Attached gray quote box must merge into [我] with （引用：...）; got \(parsed.formattedTranscript)"
+        )
+        XCTAssertEqual(
+            PromptBuilder.analyzeLastSpeakerState(contextText: parsed.formattedTranscript, mode: .screenshotReply),
+            .selfOnly
+        )
+
+        // Render keyboard Judge card with isLastMessageFromSelf == true and verify zero layout overlap
+        let (_, kb, _) = makeHostedKeyboard(width: 375, screenHeight: 667, style: .light, hasFullAccess: true, needsSwitchKey: true)
+        let selfLastResp = PipelineResponse(
+            mode: .screenshotReply,
+            contextSummary: "截图研判：[我] 昨天睡着了…",
+            judge: JudgeResult(
+                intent: "日常吐槽",
+                confidence: 0.92,
+                subtext: "你刚在群里同步完账号被封的事，目前群友还没接话",
+                risk: 1,
+                riskReason: "避免连续刷屏，给个轻松收尾或留白即可",
+                pacing: "适度留白",
+                recommendedTones: ["自然接话", "轻松幽默"],
+                isLastMessageFromSelf: true
+            ),
+            activeTone: "自然接话",
+            candidates: [
+                ReplyCandidate(text: "先吐槽到这，有踩过同款坑的朋友欢迎支招", fitScore: 95, angle: "抛个轻话口"),
+                ReplyCandidate(text: "算了，当积累经验，重新折腾一遍吧", fitScore: 90, angle: "轻自嘲收尾"),
+                ReplyCandidate(text: "顺便问下，大家最近新号认证顺不顺利？", fitScore: 86, angle: "顺手问一句")
+            ],
+            scenarioPackId: BuiltInScenarioPacks.idFriends
+        )
+        kb.debugSetResult(selfLastResp)
+        kb.view.layoutIfNeeded()
+        assertNoLabelOverlap(in: kb.view, context: "self_last_judge_light")
+        captureKeyboardPNG(kb, name: "keyboard_14_self_last_judge_light")
+
+        // Live SiliconFlow E2E checks (when local simulator key is injected by scripts/sim_qa.sh)
+        guard let apiKey = ProcessInfo.processInfo.environment["CUEKEY_SIM_SILICONFLOW_KEY"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+              !apiKey.isEmpty else {
+            return
+        }
+        let client = AiApiClient()
+        let pipeline = JudgeDraftPipeline(gateway: client)
+        var config = AiConfig()
+        config.baseUrl = AiConfig.defaultSiliconFlowBaseUrl
+        config.textModel = AiConfig.defaultTextModel
+        config.fallbackTextModel = AiConfig.defaultFallbackTextModel
+        config.disableThinking = true
+
+        // A. Live Self-Only perspective check: must stay first-person "me", NEVER bystander consolation!
+        let selfProfile = SelfProfile(
+            facts: "独立开发者",
+            styleAndTaboos: "自然口语",
+            strictNoFabrication: true,
+            displayName: "Alex"
+        )
+        let liveSelfResp = try await pipeline.execute(
+            mode: .screenshotReply,
+            contextText: parsed.formattedTranscript,
+            persona: .generic,
+            tones: BuiltInScenarioPacks.friends.tones,
+            config: config,
+            apiKey: apiKey,
+            selfProfile: selfProfile,
+            scenarioPack: BuiltInScenarioPacks.friends
+        )
+        XCTAssertTrue(liveSelfResp.judge.isLastMessageFromSelf)
+        let forbiddenBystanderPhrases = [
+            "这也太糟心了", "账号还找得回来吗", "你账号", "你的账号", "辛苦了", "抱抱", "别太难过", "太难了", "安慰"
+        ]
+        for candidate in liveSelfResp.candidates {
+            for bad in forbiddenBystanderPhrases {
+                XCTAssertFalse(
+                    candidate.text.contains(bad),
+                    "Live Self-Only candidate broke first-person perspective with bystander phrase '\(bad)': \(candidate.text)"
+                )
+            }
+        }
+
+        // B. Live Multi-Clause Chinese Voice Polish punctuation check: must include real Chinese commas/punctuation!
+        let voiceResp = try await pipeline.executeVoicePolish(
+            spokenNativeThought: "昨天睡着了不知道在打什么了开发者账号没有认证被封了要重新注册一个",
+            chatContext: "",
+            existingJudge: nil,
+            persona: .generic,
+            tones: BuiltInScenarioPacks.friends.tones,
+            activeToneName: "自然接话",
+            config: config,
+            apiKey: apiKey,
+            selfProfile: selfProfile,
+            scenarioPack: BuiltInScenarioPacks.friends
+        )
+        let topPolished = voiceResp.candidates.first?.text ?? ""
+        XCTAssertTrue(
+            topPolished.contains("，") || topPolished.contains("。") || topPolished.contains("？") || topPolished.contains("！"),
+            "Voice polish on multi-clause Chinese speech must include natural Chinese punctuation; got: \(topPolished)"
+        )
+        let spaceChunks = topPolished.components(separatedBy: " ").filter { !$0.isEmpty }
+        XCTAssertLessThan(
+            spaceChunks.count,
+            3,
+            "Voice polish must NOT replace Chinese commas with spaces across 3+ clauses; got: \(topPolished)"
+        )
+    }
 }
