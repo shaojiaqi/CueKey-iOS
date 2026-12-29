@@ -74,26 +74,34 @@ public enum CandidateSanitizer {
             .replacingOccurrences(of: "\n", with: " ")
             .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
         text = text.replacingOccurrences(of: "(\\*\\*|__|`)", with: "", options: .regularExpression)
-        text = stripLeadingNumbering(text)
-        text = unwrapMatchingQuotes(text)
-        text = stripLeadingNumbering(text)
-        text = text.replacingOccurrences(of: "[!！]{2,}", with: "！", options: .regularExpression)
-        text = text.replacingOccurrences(of: "[?？]{2,}", with: "？", options: .regularExpression)
 
-        if text.hasSuffix("！") && text.filter({ $0 == "！" || $0 == "!" }).count >= 2 {
-            text.removeLast()
-        }
+        // Run normalization passes until convergence (max 3 passes) so inputs like `"你好"。` or
+        // nested prefix+quote wrappers always unwrap cleanly and satisfy strict idempotency.
+        for _ in 0..<3 {
+            let before = text
+            text = stripLeadingNumbering(text)
+            text = unwrapMatchingQuotes(text)
+            text = stripLeadingNumbering(text)
+            text = text.replacingOccurrences(of: "[!！]{2,}", with: "！", options: .regularExpression)
+            text = text.replacingOccurrences(of: "[?？]{2,}", with: "？", options: .regularExpression)
 
-        // Programmatic de-AI safety net for informal Chinese chat (friends / dating):
-        // Strip formal trailing Chinese full-stop '。' on informal Chinese replies.
-        if isInformalScenario(scenarioPackId),
-           text.range(of: "[\\u4e00-\\u9fff]", options: .regularExpression) != nil {
-            if text.hasSuffix("。") && !text.hasSuffix("。。") {
+            if text.hasSuffix("！") && text.filter({ $0 == "！" || $0 == "!" }).count >= 2 {
                 text.removeLast()
-                while text.last?.isWhitespace == true { text.removeLast() }
             }
+
+            // Programmatic de-AI safety net for informal Chinese chat (friends / dating):
+            // Strip formal trailing Chinese full-stop '。' on informal Chinese replies.
+            if isInformalScenario(scenarioPackId),
+               text.range(of: "[\\u4e00-\\u9fff]", options: .regularExpression) != nil {
+                if text.hasSuffix("。") && !text.hasSuffix("。。") {
+                    text.removeLast()
+                    while text.last?.isWhitespace == true { text.removeLast() }
+                }
+            }
+            text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if text == before { break }
         }
-        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text
     }
 
     private static func stripLeadingNumbering(_ input: String) -> String {

@@ -1,0 +1,152 @@
+{
+  "schemaVersion": 1,
+  "description": "Cross-platform desensitized golden differential corpus shared between CueKey-iOS and CueKey-Android.",
+  "ocr_layout_cases": [
+    {
+      "id": "wechat_wide_self_bubble_with_2char_tail",
+      "lines": [
+        { "text": "19:20", "left": 0.05, "top": 0.01, "right": 0.16, "bottom": 0.03, "tone": "unknown" },
+        { "text": "林川", "left": 0.44, "top": 0.055, "right": 0.56, "bottom": 0.082, "tone": "unknown" },
+        { "text": "今天还在港岛办公室赶项目，抽空", "left": 0.185, "top": 0.22, "right": 0.80, "bottom": 0.25, "tone": "selfTint" },
+        { "text": "看看", "left": 0.185, "top": 0.258, "right": 0.27, "bottom": 0.288, "tone": "selfTint" }
+      ],
+      "expected": {
+        "detectedContactName": "林川",
+        "messageCount": 1,
+        "speakers": ["SELF"],
+        "lastSpeaker": "SELF",
+        "mustContain": ["今天还在港岛办公室赶项目，抽空看看"]
+      }
+    },
+    {
+      "id": "wechat_group_pinned_and_gray_quote",
+      "lines": [
+        { "text": "09:41", "left": 0.05, "top": 0.01, "right": 0.16, "bottom": 0.03, "tone": "unknown" },
+        { "text": "AI研发群(19)", "left": 0.26, "top": 0.055, "right": 0.74, "bottom": 0.085, "tone": "unknown" },
+        { "text": "Alex: hello 各位小伙伴～！ 我想了想，还是需...", "left": 0.07, "top": 0.118, "right": 0.91, "bottom": 0.148, "tone": "otherTint" },
+        { "text": "昨天睡着了，账号被封了", "left": 0.18, "top": 0.25, "right": 0.81, "bottom": 0.278, "tone": "selfTint" },
+        { "text": "Alex：另外还有账号问题", "left": 0.175, "top": 0.308, "right": 0.81, "bottom": 0.332, "tone": "otherTint" }
+      ],
+      "expected": {
+        "detectedContactName": "AI研发群",
+        "isGroupChat": true,
+        "messageCount": 1,
+        "speakers": ["SELF"],
+        "lastSpeaker": "SELF",
+        "mustContain": ["昨天睡着了，账号被封了", "（引用：Alex：另外还有账号问题）"],
+        "mustNotContain": ["hello 各位"]
+      }
+    },
+    {
+      "id": "wechat_embedded_screenshot_microtext_and_sticker",
+      "lines": [
+        { "text": "09:41", "left": 0.05, "top": 0.01, "right": 0.16, "bottom": 0.03, "tone": "unknown" },
+        { "text": "林溪", "left": 0.44, "top": 0.055, "right": 0.56, "bottom": 0.082, "tone": "unknown" },
+        { "text": "嗯嗯，那我睡了，你也早点休息", "left": 0.16, "top": 0.14, "right": 0.72, "bottom": 0.168, "tone": "otherTint" },
+        { "text": "ZZZ", "left": 0.35, "top": 0.20, "right": 0.41, "bottom": 0.214, "tone": "unknown" },
+        { "text": "Workspace Build Status OK", "left": 0.50, "top": 0.300, "right": 0.79, "bottom": 0.308, "tone": "otherTint" },
+        { "text": "小）", "left": 0.52, "top": 0.340, "right": 0.57, "bottom": 0.348, "tone": "otherTint" },
+        { "text": "早上好，你的设备是什么型号的？", "left": 0.22, "top": 0.52, "right": 0.84, "bottom": 0.548, "tone": "selfTint" }
+      ],
+      "expected": {
+        "detectedContactName": "林溪",
+        "nonImageMessageCount": 2,
+        "nonImageSpeakers": ["OTHER", "SELF"],
+        "lastSpeaker": "SELF",
+        "mustContain": ["嗯嗯，那我睡了，你也早点休息", "早上好，你的设备是什么型号的？"],
+        "mustNotContain": ["小）", "ZZZ", "Workspace Build"]
+      }
+    },
+    {
+      "id": "wechat_unread_badge_contact_header",
+      "lines": [
+        { "text": "22:15", "left": 0.05, "top": 0.01, "right": 0.16, "bottom": 0.03, "tone": "unknown" },
+        { "text": "(3) 林川", "left": 0.34, "top": 0.055, "right": 0.66, "bottom": 0.082, "tone": "unknown" },
+        { "text": "下班了吗？", "left": 0.16, "top": 0.20, "right": 0.48, "bottom": 0.23, "tone": "otherTint" }
+      ],
+      "expected": {
+        "detectedContactName": "林川",
+        "messageCount": 1,
+        "speakers": ["OTHER"],
+        "lastSpeaker": "OTHER",
+        "mustContain": ["下班了吗？"]
+      }
+    },
+    {
+      "id": "cross_day_timestamps",
+      "lines": [
+        { "text": "07:15", "left": 0.05, "top": 0.01, "right": 0.16, "bottom": 0.03, "tone": "unknown" },
+        { "text": "周明", "left": 0.44, "top": 0.055, "right": 0.56, "bottom": 0.082, "tone": "unknown" },
+        { "text": "昨天 23:40", "left": 0.38, "top": 0.14, "right": 0.62, "bottom": 0.164, "tone": "unknown" },
+        { "text": "明天一早去医院", "left": 0.16, "top": 0.19, "right": 0.58, "bottom": 0.22, "tone": "otherTint" },
+        { "text": "上午 7:11", "left": 0.40, "top": 0.26, "right": 0.60, "bottom": 0.284, "tone": "unknown" },
+        { "text": "出发了吗", "left": 0.54, "top": 0.31, "right": 0.84, "bottom": 0.34, "tone": "selfTint" }
+      ],
+      "expected": {
+        "detectedContactName": "周明",
+        "messageCount": 2,
+        "speakers": ["OTHER", "SELF"],
+        "lastSpeaker": "SELF",
+        "expectedTimestamps": ["昨天 23:40", "上午 7:11"],
+        "mustContain": ["[时间: 昨天 23:40]", "[时间: 上午 7:11]", "明天一早去医院", "出发了吗"]
+      }
+    },
+    {
+      "id": "non_chat_settings_page",
+      "lines": [
+        { "text": "09:41", "left": 0.05, "top": 0.01, "right": 0.16, "bottom": 0.03, "tone": "unknown" },
+        { "text": "设置", "left": 0.44, "top": 0.055, "right": 0.56, "bottom": 0.082, "tone": "unknown" },
+        { "text": "飞行模式", "left": 0.16, "top": 0.18, "right": 0.45, "bottom": 0.21, "tone": "unknown" },
+        { "text": "无线局域网", "left": 0.16, "top": 0.24, "right": 0.48, "bottom": 0.27, "tone": "unknown" },
+        { "text": "蓝牙", "left": 0.16, "top": 0.30, "right": 0.35, "bottom": 0.33, "tone": "unknown" }
+      ],
+      "expected": {
+        "hasLiveChatContent": false
+      }
+    }
+  ],
+  "sanitizer_cases": [
+    {
+      "id": "friends_strip_trailing_period_keep_question",
+      "scenarioPackId": "friends",
+      "input": "账号还找得回来吗？还是只能重来。",
+      "expected": "账号还找得回来吗？还是只能重来"
+    },
+    {
+      "id": "friends_keep_internal_commas_strip_trailing_period",
+      "scenarioPackId": "friends",
+      "input": "昨天睡着了，不知道在打什么，要重新注册一个。",
+      "expected": "昨天睡着了，不知道在打什么，要重新注册一个"
+    },
+    {
+      "id": "workplace_keep_commas_and_trailing_period",
+      "scenarioPackId": "workplace",
+      "input": "收到，我下午三点前把方案发过去。",
+      "expected": "收到，我下午三点前把方案发过去。"
+    },
+    {
+      "id": "strip_numbering_prefix_and_quotes",
+      "scenarioPackId": "friends",
+      "input": "建议1. \"好的，马上看\"",
+      "expected": "好的，马上看"
+    },
+    {
+      "id": "collapse_repeated_exclamations",
+      "scenarioPackId": "friends",
+      "input": "太棒了！！！",
+      "expected": "太棒了！"
+    }
+  ],
+  "backup_compat_cases": [
+    {
+      "id": "legacy_v1_0_minimal_missing_new_fields",
+      "mode": "decode_legacy",
+      "json": "{\"schemaVersion\":1,\"exportedAtEpochMs\":1700000000000,\"apiKeysExcluded\":true,\"config\":{\"baseUrl\":\"https://api.siliconflow.cn/v1\",\"textModel\":\"deepseek-ai/DeepSeek-V3\",\"keyboardHeightPercent\":46,\"themeMode\":\"SYSTEM\",\"appLanguage\":\"ZH_CN\"},\"personas\":[{\"id\":\"p_legacy\",\"name\":\"林川\",\"relationshipStage\":\"好友\",\"preferencesAndTaboos\":\"自然\",\"myPositioning\":\"朋友\",\"scenarioId\":\"friends\"}],\"scenarioPacks\":[{\"id\":\"friends\",\"name\":\"日常朋友\",\"description\":\"熟人闲聊\"}]}"
+    },
+    {
+      "id": "full_cross_platform_roundtrip",
+      "mode": "roundtrip",
+      "json": "{\"schemaVersion\":1,\"exportedAtEpochMs\":1735512000000,\"apiKeysExcluded\":true,\"config\":{\"baseUrl\":\"https://api.siliconflow.cn/v1\",\"textModel\":\"deepseek-ai/DeepSeek-V4.1-Flash\",\"fallbackTextModel\":\"Qwen/Qwen3-30B-A3B-Instruct-2507\",\"visionModel\":\"Qwen/Qwen3-VL-30B-A3B-Instruct\",\"asrModel\":\"FunAudioLLM/SenseVoiceSmall\",\"voiceEngineType\":\"CLOUD_ASR\",\"localAsrModelType\":\"SENSEVOICE_MULTI\",\"voiceAutoCleanFillers\":true,\"voiceHotwordsAndReplacements\":\"分词=分寸, CueKey\",\"enableBackgroundVoiceKeepAlive\":true,\"voiceIdleTimeoutSeconds\":60,\"disableThinking\":true,\"enableJevTrackB\":false,\"jevBaseUrl\":\"\",\"jevModel\":\"systemone\",\"replyLanguage\":\"AUTO\",\"screenshotEngineMode\":\"OFFLINE_OCR_FIRST\",\"oneTapCapturePreference\":\"FOLLOW_SYSTEM\",\"keyboardHeightPercent\":46,\"themeMode\":\"DARK\",\"colorPalette\":\"SLATE_BLUE\",\"appLanguage\":\"ZH_HK\",\"updateMirrorPrefix\":\"\"},\"selfProfile\":{\"displayName\":\"Alex\",\"facts\":\"独立开发者\",\"styleAndTaboos\":\"口语短句\",\"strictNoFabrication\":true},\"personas\":[{\"id\":\"p_1\",\"name\":\"林溪\",\"relationshipStage\":\"好友\",\"preferencesAndTaboos\":\"轻松幽默\",\"myPositioning\":\"松弛\",\"scenarioId\":\"friends\",\"extraFields\":{\"city\":\"HK\"}}],\"activePersonaId\":\"p_1\",\"scenarioPacks\":[{\"schemaVersion\":1,\"id\":\"friends\",\"name\":\"日常朋友\",\"icon\":\"🍻\",\"description\":\"熟人闲聊\",\"defaultLanguage\":\"AUTO\",\"boundPackages\":[\"com.tencent.mm\"],\"judgeSchema\":{\"intents\":[\"闲聊\"],\"riskLabel\":\"分寸风险\",\"riskDescription\":\"0-9\",\"pacingOptions\":[\"平缓接话\"],\"cautionThreshold\":7,\"cautionHint\":\"留白\"},\"tones\":[{\"id\":\"natural\",\"name\":\"自然接话\",\"guidance\":\"顺口\"}],\"quickRefines\":[],\"guardrails\":[\"自然口语\"],\"entityFields\":[],\"knowledgeSnippets\":[],\"quickFollowUps\":[],\"builtIn\":true}],\"activeScenarioPackId\":\"friends\",\"appPackageBindings\":{\"com.tencent.mm\":\"friends\"}}"
+    }
+  ]
+}

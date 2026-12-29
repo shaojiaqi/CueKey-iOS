@@ -46,6 +46,7 @@
 		828C6EA86EFB1FC7AAFE6A5E /* Vision.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = E62E4BB3CFD498A63A4E2AA5 /* Vision.framework */; };
 		82AE4ABE33519D79DD443305 /* CandidateSanitizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD63362827AE72D048365508 /* CandidateSanitizer.swift */; };
 		8FB730D0264B434176D924B1 /* CueKeyCoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F40C6500BBDCFF95E4A5F41F /* CueKeyCoreTests.swift */; };
+		B1C2D3E4F5061728394A5B6C /* SharedGoldenDifferentialTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C2D3E4F5061728394A5B6D /* SharedGoldenDifferentialTests.swift */; };
 		8FED4ACB5BA95F83ECCA734D /* TimeContextProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = EFAB2B0D91065B94DC655023 /* TimeContextProvider.swift */; };
 		93D744E2A29910D170189488 /* ModelsVoiceTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3ED9E658337B802FE52895C9 /* ModelsVoiceTabView.swift */; };
 		A8120E0212EFCCDF30E43C2F /* ContactPersonaMatcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAAE5BF92C250B2CF26C59DB /* ContactPersonaMatcher.swift */; };
@@ -204,6 +205,7 @@
 		81EF8C5AA7E7647FDF7412B9 /* BackgroundVoiceBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundVoiceBridge.swift; sourceTree = "<group>"; };
 		EFAB2B0D91065B94DC655023 /* TimeContextProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimeContextProvider.swift; sourceTree = "<group>"; };
 		F40C6500BBDCFF95E4A5F41F /* CueKeyCoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CueKeyCoreTests.swift; sourceTree = "<group>"; };
+		B1C2D3E4F5061728394A5B6D /* SharedGoldenDifferentialTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedGoldenDifferentialTests.swift; sourceTree = "<group>"; };
 		F720DEF5CD4C365301EDB65B /* Security.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Security.framework; path = System/Library/Frameworks/Security.framework; sourceTree = SDKROOT; };
 		F72ABA640EE6C214D3ABFECA /* AppearanceSystemTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppearanceSystemTabView.swift; sourceTree = "<group>"; };
 		F8AF9BAC3768D81F8A3ABEC2 /* AVFoundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AVFoundation.framework; path = System/Library/Frameworks/AVFoundation.framework; sourceTree = SDKROOT; };
@@ -359,6 +361,7 @@
 			isa = PBXGroup;
 			children = (
 				F40C6500BBDCFF95E4A5F41F /* CueKeyCoreTests.swift */,
+				B1C2D3E4F5061728394A5B6D /* SharedGoldenDifferentialTests.swift */,
 			);
 			name = CueKeyCoreTests;
 			path = Tests/CueKeyCoreTests;
@@ -695,6 +698,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				8FB730D0264B434176D924B1 /* CueKeyCoreTests.swift in Sources */,
+				B1C2D3E4F5061728394A5B6C /* SharedGoldenDifferentialTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

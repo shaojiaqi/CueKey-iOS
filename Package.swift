@@ -21,7 +21,10 @@ let package = Package(
         .testTarget(
             name: "CueKeyCoreTests",
             dependencies: ["CueKeyCore"],
-            path: "Tests/CueKeyCoreTests"
+            path: "Tests/CueKeyCoreTests",
+            resources: [
+                .copy("Fixtures")
+            ]
         )
     ]
 )
