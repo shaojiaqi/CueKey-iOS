@@ -672,10 +672,18 @@ final class CueKeyCoreTests: XCTestCase {
         XCTAssertEqual(CueKeyFormatter.returnKeyTitle(forReturnKeyTypeRawValue: 0, language: .en), "Return")
     }
 
-    func testBackgroundVoiceThreeMinuteIdleThreshold() {
-        XCTAssertEqual(BackgroundVoiceHeartbeat.defaultIdleTimeoutSeconds, 180)
+    func testBackgroundVoiceSixtySecondIdleThresholdAndDeactivateEvent() {
+        XCTAssertEqual(BackgroundVoiceHeartbeat.defaultIdleTimeoutSeconds, 60)
         let hb = BackgroundVoiceHeartbeat(isActive: true)
-        XCTAssertEqual(hb.idleTimeoutSeconds, 180)
+        XCTAssertEqual(hb.idleTimeoutSeconds, 60)
+
+        let exp = expectation(description: "Darwin voiceRequestDeactivate delivered")
+        let token = CueKeyDarwinNotifier.shared.observe(.voiceRequestDeactivate) {
+            exp.fulfill()
+        }
+        defer { token.invalidate() }
+        CueKeyDarwinNotifier.shared.post(.voiceRequestDeactivate)
+        wait(for: [exp], timeout: 2.0)
     }
 
     func testSilentWavGenerationAndDataChunkExtraction() {

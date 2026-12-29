@@ -67,6 +67,7 @@ public enum CueKeySymbols {
     // Live broadcast & Voice
     public static let liveBroadcast = "record.circle"
     public static let mic = "mic.fill"
+    public static let micSlash = "mic.slash.fill"
     public static let stopMic = "stop.circle.fill"
     public static let waveform = "waveform"
     public static let bolt = "bolt.fill"

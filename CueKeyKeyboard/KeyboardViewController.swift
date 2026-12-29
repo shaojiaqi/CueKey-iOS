@@ -370,12 +370,13 @@ public final class KeyboardViewController: UIInputViewController {
     private func setupFloatingToastOverlay() {
         toastContainer.isHidden = true
         toastContainer.alpha = 0
-        toastContainer.layer.cornerRadius = 11
-        toastContainer.layer.borderWidth = CueKeyMetrics.hairlineBorderWidth
+        toastContainer.isOpaque = true
+        toastContainer.layer.cornerRadius = 12
+        toastContainer.layer.borderWidth = 0
         toastContainer.layer.shadowColor = UIColor.black.cgColor
-        toastContainer.layer.shadowOpacity = 0.14
-        toastContainer.layer.shadowOffset = CGSize(width: 0, height: 2)
-        toastContainer.layer.shadowRadius = 6
+        toastContainer.layer.shadowOpacity = 0.28
+        toastContainer.layer.shadowOffset = CGSize(width: 0, height: 4)
+        toastContainer.layer.shadowRadius = 10
         toastContainer.translatesAutoresizingMaskIntoConstraints = false
         toastContainer.addTarget(self, action: #selector(handleDismissToast), for: .touchUpInside)
 
@@ -383,7 +384,8 @@ public final class KeyboardViewController: UIInputViewController {
         toastIconView.setContentHuggingPriority(.required, for: .horizontal)
         toastIconView.isUserInteractionEnabled = false
 
-        toastLabel.font = .systemFont(ofSize: 12, weight: .medium)
+        toastLabel.font = .systemFont(ofSize: 12.5, weight: .semibold)
+        toastLabel.textColor = .white
         toastLabel.numberOfLines = 2
         toastLabel.lineBreakMode = .byTruncatingTail
         toastLabel.isUserInteractionEnabled = false
@@ -391,17 +393,17 @@ public final class KeyboardViewController: UIInputViewController {
         let hStack = UIStackView(arrangedSubviews: [toastIconView, toastLabel])
         hStack.axis = .horizontal
         hStack.alignment = .center
-        hStack.spacing = 6
+        hStack.spacing = 8
         hStack.isUserInteractionEnabled = false
         hStack.translatesAutoresizingMaskIntoConstraints = false
         toastContainer.addSubview(hStack)
         view.addSubview(toastContainer)
 
         NSLayoutConstraint.activate([
-            hStack.topAnchor.constraint(equalTo: toastContainer.topAnchor, constant: 8),
-            hStack.bottomAnchor.constraint(equalTo: toastContainer.bottomAnchor, constant: -8),
-            hStack.leadingAnchor.constraint(equalTo: toastContainer.leadingAnchor, constant: 10),
-            hStack.trailingAnchor.constraint(equalTo: toastContainer.trailingAnchor, constant: -10),
+            hStack.topAnchor.constraint(equalTo: toastContainer.topAnchor, constant: 10),
+            hStack.bottomAnchor.constraint(equalTo: toastContainer.bottomAnchor, constant: -10),
+            hStack.leadingAnchor.constraint(equalTo: toastContainer.leadingAnchor, constant: 12),
+            hStack.trailingAnchor.constraint(equalTo: toastContainer.trailingAnchor, constant: -12),
 
             toastContainer.topAnchor.constraint(equalTo: contentScrollView.topAnchor, constant: 4),
             toastContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12),
@@ -411,13 +413,13 @@ public final class KeyboardViewController: UIInputViewController {
 
     private func showToast(_ message: String, isError: Bool = true) {
         toastHideWorkItem?.cancel()
+        // 100% opaque high-contrast background + pure white text (never translucent, never red-on-red!)
         toastContainer.backgroundColor = isError
-            ? theme.cautionBg.withAlphaComponent(0.96)
-            : theme.cardBackground.withAlphaComponent(0.96)
-        toastContainer.layer.borderColor = (isError ? theme.cautionText : theme.accent).withAlphaComponent(0.45).cgColor
-        toastIconView.image = symbolImage(isError ? CueKeySymbols.warning : CueKeySymbols.checkmark, size: 14, weight: .semibold)
-        toastIconView.tintColor = isError ? theme.cautionText : theme.accent
-        toastLabel.textColor = isError ? theme.cautionText : theme.primaryText
+            ? UIColor(red: 0.78, green: 0.16, blue: 0.16, alpha: 1.0)
+            : UIColor(white: 0.16, alpha: 1.0)
+        toastIconView.image = symbolImage(isError ? CueKeySymbols.warning : CueKeySymbols.checkmark, size: 15, weight: .semibold)
+        toastIconView.tintColor = .white
+        toastLabel.textColor = .white
         toastLabel.text = message
         toastContainer.isHidden = false
         view.bringSubviewToFront(toastContainer)
@@ -1161,9 +1163,9 @@ public final class KeyboardViewController: UIInputViewController {
         } else if isProcessing {
             subLabel.text = "完成后自动回传，无需切 App"
         } else if heartbeatAlive {
-            subLabel.text = "免跳转就绪 · 后台语音通道在线"
+            subLabel.text = "免跳转就绪 · 60秒自动关麦"
         } else {
-            subLabel.text = "点此激活免跳转语音（首次需跳一下主 App）"
+            subLabel.text = "点此激活免跳转语音（首次跳一下主 App）"
         }
 
         let subRow = UIStackView(arrangedSubviews: [statusDot, subLabel])
@@ -1185,20 +1187,50 @@ public final class KeyboardViewController: UIInputViewController {
         btnContent.translatesAutoresizingMaskIntoConstraints = false
         voiceBtn.addSubview(btnContent)
         NSLayoutConstraint.activate([
-            btnContent.leadingAnchor.constraint(equalTo: voiceBtn.leadingAnchor, constant: 12),
-            btnContent.trailingAnchor.constraint(equalTo: voiceBtn.trailingAnchor, constant: -10),
+            btnContent.leadingAnchor.constraint(equalTo: voiceBtn.leadingAnchor, constant: 10),
+            btnContent.trailingAnchor.constraint(equalTo: voiceBtn.trailingAnchor, constant: -8),
             btnContent.centerYAnchor.constraint(equalTo: voiceBtn.centerYAnchor)
         ])
 
-        let row = UIStackView(arrangedSubviews: [modeControl, voiceBtn])
+        var rowItems: [UIView] = [modeControl, voiceBtn]
+
+        // One-tap "关麦" button when background voice channel is alive -> instant orange-bar dismissal!
+        if heartbeatAlive && !isProcessing {
+            let micOffBtn = UIButton(type: .system)
+            var offCfg = UIButton.Configuration.plain()
+            offCfg.image = symbolImage(CueKeySymbols.micSlash, size: 13, weight: .semibold)
+            offCfg.imagePlacement = .top
+            offCfg.imagePadding = 2
+            var offTitle = AttributedString("关麦")
+            offTitle.font = .systemFont(ofSize: 10, weight: .semibold)
+            offCfg.attributedTitle = offTitle
+            offCfg.baseForegroundColor = theme.riskHigh
+            offCfg.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 4)
+            micOffBtn.configuration = offCfg
+            micOffBtn.backgroundColor = theme.riskHigh.withAlphaComponent(0.12)
+            micOffBtn.layer.cornerRadius = 10
+            micOffBtn.layer.borderWidth = CueKeyMetrics.hairlineBorderWidth
+            micOffBtn.layer.borderColor = theme.riskHigh.withAlphaComponent(0.35).cgColor
+            micOffBtn.clipsToBounds = true
+            micOffBtn.setContentHuggingPriority(.required, for: .horizontal)
+            micOffBtn.setContentCompressionResistancePriority(.required, for: .horizontal)
+            NSLayoutConstraint.activate([
+                micOffBtn.widthAnchor.constraint(equalToConstant: isCompactScreen ? 42 : 46),
+                micOffBtn.heightAnchor.constraint(equalToConstant: voiceBtnH)
+            ])
+            micOffBtn.addTarget(self, action: #selector(handleDeactivateBackgroundMic), for: .touchUpInside)
+            rowItems.append(micOffBtn)
+        }
+
+        let row = UIStackView(arrangedSubviews: rowItems)
         row.axis = .horizontal
         row.alignment = .center
-        row.spacing = 8
+        row.spacing = 6
         row.translatesAutoresizingMaskIntoConstraints = false
         panel.addSubview(row)
         NSLayoutConstraint.activate([
-            row.topAnchor.constraint(equalTo: panel.topAnchor, constant: 8),
-            row.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -8),
+            row.topAnchor.constraint(equalTo: panel.topAnchor, constant: 7),
+            row.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -7),
             row.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 8),
             row.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -8)
         ])
@@ -1868,6 +1900,16 @@ public final class KeyboardViewController: UIInputViewController {
         lightHaptic.impactOccurred()
         selectedVoiceMode = (sender.selectedSegmentIndex == 0) ? .direct : .polish
         renderPanel()
+    }
+
+    @objc private func handleDeactivateBackgroundMic() {
+        lightHaptic.impactOccurred()
+        sharedStore.saveBackgroundVoiceHeartbeat(BackgroundVoiceHeartbeat(isActive: false))
+        CueKeyDarwinNotifier.shared.post(.voiceRequestDeactivate)
+        latestVoiceState = BackgroundVoiceState(status: .idle, mode: selectedVoiceMode, consumed: true)
+        syncVoicePollTimerIfNeeded()
+        renderPanel()
+        showToast("已关闭后台麦克风，橙色状态条将自动消失", isError: false)
     }
 
     @objc private func handleVoicePrimaryTap() {

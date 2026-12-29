@@ -9,6 +9,7 @@ import CoreFoundation
 public enum CueKeyDarwinEvent: String, CaseIterable, Sendable {
     case voiceRequestStart = "chat.jiaqi.cuekey.ipc.voiceRequestStart"
     case voiceRequestStop = "chat.jiaqi.cuekey.ipc.voiceRequestStop"
+    case voiceRequestDeactivate = "chat.jiaqi.cuekey.ipc.voiceRequestDeactivate"
     case voiceStateChanged = "chat.jiaqi.cuekey.ipc.voiceStateChanged"
     case screenshotUpdated = "chat.jiaqi.cuekey.ipc.screenshotUpdated"
     case liveSnapshotUpdated = "chat.jiaqi.cuekey.ipc.liveSnapshotUpdated"
@@ -287,7 +288,7 @@ public struct BackgroundVoiceState: Codable, Equatable, Sendable {
 
 /// Written periodically by `BackgroundVoiceBridge` while the silent audio keep-alive channel is active.
 public struct BackgroundVoiceHeartbeat: Codable, Equatable, Sendable {
-    public static let defaultIdleTimeoutSeconds: TimeInterval = 180 // 3 minutes
+    public static let defaultIdleTimeoutSeconds: TimeInterval = 60 // 60 seconds auto mic-off
 
     public let isActive: Bool
     public let heartbeatAtEpochMs: Int64
