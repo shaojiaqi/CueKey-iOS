@@ -1,0 +1,36 @@
+appId: chat.jiaqi.cuekey
+name: Sandbox Input and Keyboard Smoke
+---
+- launchApp:
+    clearState: false
+    arguments:
+      -cuekey-qa-reset: true
+      -cuekey-qa-lang: zhCN
+      -cuekey-qa-theme: light
+      -cuekey-qa-tab: 0
+
+- assertVisible:
+    id: "cuekey_home_hero"
+
+# Scroll down to Sandbox Input card
+- scrollUntilVisible:
+    element:
+      id: "cuekey_sandbox_input"
+    direction: DOWN
+    timeout: 12000
+
+# Populate draft via quick button, focus TextField, type text, verify
+- tapOn:
+    id: "cuekey_sandbox_fill_draft"
+- assertVisible: "你明天到底几点有空啊，怎么一直不回我消息"
+- tapOn:
+    id: "cuekey_sandbox_input"
+- inputText: " OK"
+- takeScreenshot: "maestro_06_sandbox_input"
+
+# Dismiss keyboard and verify main UI remains responsive
+- hideKeyboard
+- tapOn: "外观与系统"
+- assertVisible: "外观与系统"
+- tapOn: "首页"
+- assertVisible: "首页"

@@ -35,6 +35,7 @@ struct ModelsVoiceTabView: View {
                         appState.saveSecrets()
                         savedBanner = true
                     }
+                    .accessibilityIdentifier("cuekey_models_save_btn")
                 }
             }
             .alert("已保存", isPresented: $savedBanner) {
@@ -158,6 +159,7 @@ struct ModelsVoiceTabView: View {
                         appState.backgroundVoiceBridge.deactivateChannel(reason: "已关闭免跳转保活并立即释放麦克风")
                     }
                 }
+                .accessibilityIdentifier("cuekey_voice_keep_alive_toggle")
 
             if appState.config.enableBackgroundVoiceKeepAlive {
                 Picker(appState.strings.voiceSettingsIdleTimeoutLabel, selection: $appState.config.voiceIdleTimeoutSeconds) {
@@ -169,6 +171,7 @@ struct ModelsVoiceTabView: View {
                 .onChange(of: appState.config.voiceIdleTimeoutSeconds) { _, _ in
                     appState.saveConfig()
                 }
+                .accessibilityIdentifier("cuekey_voice_timeout_picker")
             }
 
             VStack(alignment: .leading, spacing: 4) {
@@ -177,6 +180,7 @@ struct ModelsVoiceTabView: View {
                     .foregroundStyle(.secondary)
                 TextEditor(text: $appState.config.voiceHotwordsAndReplacements)
                     .frame(minHeight: 54)
+                    .accessibilityIdentifier("cuekey_voice_hotwords_editor")
             }
 
             HStack(spacing: 12) {
@@ -195,6 +199,7 @@ struct ModelsVoiceTabView: View {
                 }
                 .buttonStyle(.bordered)
                 .frame(maxWidth: .infinity, minHeight: CueKeyMetrics.appButtonHeight, maxHeight: CueKeyMetrics.appButtonHeight)
+                .accessibilityIdentifier("cuekey_voice_test_direct_btn")
 
                 Button {
                     appState.saveConfig()
@@ -212,6 +217,7 @@ struct ModelsVoiceTabView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .frame(maxWidth: .infinity, minHeight: CueKeyMetrics.appButtonHeight, maxHeight: CueKeyMetrics.appButtonHeight)
+                .accessibilityIdentifier("cuekey_voice_test_polish_btn")
             }
             .id("voiceEngineBottomRow")
         } header: {

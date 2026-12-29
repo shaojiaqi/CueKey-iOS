@@ -168,12 +168,17 @@ public struct LiveScreenSnapshot: Codable, Equatable, Sendable {
         self.isGroupChat = isGroupChat
     }
 
+    public var isBroadcastActive: Bool {
+        get { isBroadcasting }
+        set { isBroadcasting = newValue }
+    }
+
     public var latestOtherMessage: String? {
-        recentOtherMessages.last
+        recentOtherMessages.last(where: { !ChatScreenshotLayoutParser.isOcrNoiseFragment($0) })
     }
 
     public func isHeartbeatAlive(maxAgeSeconds: TimeInterval = 15, now: Date = Date()) -> Bool {
-        guard isBroadcasting else { return false }
+        guard isBroadcasting, heartbeatAtEpochMs > 0 else { return false }
         let age = now.timeIntervalSince1970 - Double(heartbeatAtEpochMs) / 1000.0
         return age >= -5 && age <= maxAgeSeconds
     }

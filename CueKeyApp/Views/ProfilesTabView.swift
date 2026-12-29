@@ -45,6 +45,7 @@ struct ProfilesTabView: View {
         Section {
             Toggle("严禁捏造个人事实（防幻觉硬约束）", isOn: $appState.selfProfile.strictNoFabrication)
                 .onChange(of: appState.selfProfile.strictNoFabrication) { _, _ in appState.saveSelfProfile() }
+                .accessibilityIdentifier("cuekey_self_no_fabrication_toggle")
 
             VStack(alignment: .leading, spacing: 4) {
                 Text("我的常用昵称 / 群名片（防群聊或引用误判为他人）")
@@ -54,6 +55,7 @@ struct ProfilesTabView: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .onChange(of: appState.selfProfile.displayName) { _, _ in appState.saveSelfProfile() }
+                    .accessibilityIdentifier("cuekey_self_display_name")
             }
 
             VStack(alignment: .leading, spacing: 4) {

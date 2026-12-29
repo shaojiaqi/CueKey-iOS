@@ -166,9 +166,10 @@ final class CueKeySimulatorTests: XCTestCase {
         return rect
     }
 
-    private func assertNoLabelOverlap(in container: UIView, context: String) {
+    private func assertNoLabelOverlap(in container: UIView, ignoring ignoredSubtree: UIView? = nil, context: String) {
         var labels: [UILabel] = []
         func collect(_ v: UIView) {
+            if let ignoredSubtree, v === ignoredSubtree { return }
             guard !v.isHidden && v.alpha > 0.01 else { return }
             if let lbl = v as? UILabel, let txt = lbl.text, !txt.isEmpty {
                 labels.append(lbl)
@@ -1498,5 +1499,710 @@ final class CueKeySimulatorTests: XCTestCase {
         kbNoAccess.textDidChange(nil)
         kbNoAccess.debugTapQuickSymbol(id: "question_zh")
         XCTAssertEqual(proxyNoAccess.insertedTexts, ["@", "？"], "Quick symbol bar must work safely for local input in password fields")
+    }
+
+    // MARK: - 15. v1.1.12 Industry 4-Layer Anti-Regression Gate
+    //   Layer 1: Combinatorial State Matrix + Recursive Geometry Clipping/Overlap Invariant
+    //   Layer 2: Deterministic 200-Step Finite State Machine Random Walk (seed = 20261230)
+    //   Layer 3: Adversarial OCR Golden Corpus (8 Dirty Real-World Scenarios)
+
+    private struct SplitMix64: RandomNumberGenerator {
+        private var state: UInt64
+        init(seed: UInt64) { self.state = seed }
+        mutating func next() -> UInt64 {
+            state &+= 0x9E3779B97F4A7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
+            z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
+            return z ^ (z >> 31)
+        }
+    }
+
+    /// Recursive geometry & clipping invariant verifier across the entire keyboard view hierarchy.
+    /// Fails immediately if ANY critical interactive element, live banner, voice panel, quick symbol bar,
+    /// or bottom bar key is clipped by even 1pt, overlaps a sibling, or falls below minimum tap height.
+    private func assertNoClippingOrOverlap(
+        in kb: KeyboardViewController,
+        requireFullVerticalFit: Bool,
+        context: String
+    ) {
+        kb.view.setNeedsLayout()
+        kb.view.layoutIfNeeded()
+        let rootBounds = kb.view.bounds
+        XCTAssertGreaterThan(rootBounds.width, 300, "\(context): invalid keyboard width \(rootBounds.width)")
+        XCTAssertGreaterThanOrEqual(rootBounds.height, 290, "\(context): invalid keyboard height \(rootBounds.height)")
+
+        // 1. Fixed chrome bars must stay 100% inside rootBounds
+        let topFrame = kb.debugTopBarView.convert(kb.debugTopBarView.bounds, to: kb.view)
+        let bottomFrame = kb.debugBottomBarView.convert(kb.debugBottomBarView.bounds, to: kb.view)
+        XCTAssertGreaterThanOrEqual(topFrame.minY, -0.5, "\(context): topBar clipped top")
+        XCTAssertLessThanOrEqual(bottomFrame.maxY, rootBounds.height + 0.5, "\(context): bottomBar clipped bottom (\(bottomFrame.maxY) > \(rootBounds.height))")
+        XCTAssertLessThanOrEqual(bottomFrame.maxX, rootBounds.width + 0.5, "\(context): bottomBar clipped right")
+
+        if kb.debugIsQuickSymbolBarExpanded {
+            let symFrame = kb.debugQuickSymbolBarContainer.convert(kb.debugQuickSymbolBarContainer.bounds, to: kb.view)
+            XCTAssertFalse(kb.debugQuickSymbolBarContainer.isHidden, "\(context): expanded quickSymbolBar must not be hidden")
+            XCTAssertGreaterThanOrEqual(symFrame.minX, -0.5, "\(context): quickSymbolBar clipped left")
+            XCTAssertLessThanOrEqual(symFrame.maxX, rootBounds.width + 0.5, "\(context): quickSymbolBar clipped right")
+            XCTAssertLessThanOrEqual(symFrame.maxY, bottomFrame.minY + 0.5, "\(context): quickSymbolBar overlaps bottomBar")
+        }
+
+        // 2. When visible, live banner must stay compact (<= 54pt) and 100% inside rootBounds
+        if let liveBanner = kb.debugCurrentLiveBannerView, liveBanner.superview != nil, !liveBanner.isHidden {
+            let lf = liveBanner.convert(liveBanner.bounds, to: kb.view)
+            XCTAssertLessThanOrEqual(lf.height, 54.0, "\(context): liveBanner too tall (\(lf.height)pt > 54pt)")
+            XCTAssertGreaterThanOrEqual(lf.minX, -0.5, "\(context): liveBanner clipped left")
+            XCTAssertLessThanOrEqual(lf.maxX, rootBounds.width + 0.5, "\(context): liveBanner clipped right")
+            XCTAssertGreaterThanOrEqual(lf.minY, topFrame.maxY - 0.5, "\(context): liveBanner overlaps topBar")
+            XCTAssertLessThanOrEqual(lf.maxY, bottomFrame.minY + 0.5, "\(context): liveBanner clipped bottom")
+        }
+
+        // 3. In full-fit modes (Idle / Loading / PasswordShield), the entire contentScrollView
+        //    including the bottom Voice Hero panel MUST fit vertically with ZERO clipping (Bug 2 guard!)
+        if requireFullVerticalFit {
+            let scroll = kb.debugContentScrollView
+            XCTAssertLessThanOrEqual(
+                scroll.contentSize.height,
+                scroll.bounds.height + 1.5,
+                "\(context): contentScrollView overflows vertically (content=\(scroll.contentSize.height)pt > viewport=\(scroll.bounds.height)pt)"
+            )
+            if let voicePanel = kb.debugCurrentVoicePanelView, voicePanel.superview != nil, !voicePanel.isHidden {
+                let vf = voicePanel.convert(voicePanel.bounds, to: kb.view)
+                XCTAssertGreaterThanOrEqual(vf.minY, topFrame.maxY - 0.5, "\(context): voicePanel clipped top")
+                XCTAssertLessThanOrEqual(
+                    vf.maxY,
+                    rootBounds.height + 0.5,
+                    "\(context): voicePanel clipped off bottom (\(vf.maxY) > \(rootBounds.height))"
+                )
+                let upperChromeBottom = kb.debugIsQuickSymbolBarExpanded
+                    ? kb.debugQuickSymbolBarContainer.convert(kb.debugQuickSymbolBarContainer.bounds, to: kb.view).minY
+                    : bottomFrame.minY
+                XCTAssertLessThanOrEqual(
+                    vf.maxY,
+                    upperChromeBottom + 1.0,
+                    "\(context): voicePanel overlaps lower bar (\(vf.maxY) > \(upperChromeBottom))"
+                )
+                XCTAssertGreaterThanOrEqual(vf.height, 42.0, "\(context): voicePanel compressed too small (\(vf.height)pt)")
+            }
+        }
+
+        // 4. Recursive check across all visible containers: sibling interactive controls never overlap,
+        //    and horizontal bounds stay strictly inside rootBounds (skipping horizontally scrollable UIScrollViews).
+        func inspectTree(_ parent: UIView, insideHorizontalScroll: Bool) {
+            guard !parent.isHidden && parent.alpha > 0.01 else { return }
+            let isHScroll = insideHorizontalScroll || (parent is UIScrollView && parent !== kb.debugContentScrollView)
+
+            var directControls: [(UIView, CGRect)] = []
+            for sub in parent.subviews {
+                guard !sub.isHidden && sub.alpha > 0.01 else { continue }
+                if sub === kb.debugToastContainerView { continue } // intentional floating overlay
+                let f = sub.convert(sub.bounds, to: kb.view)
+                if f.width <= 0.5 || f.height <= 0.5 { continue }
+
+                if let ctrl = sub as? UIControl, !(ctrl is UIPasteControl) {
+                    directControls.append((ctrl, f))
+                    if !isHScroll {
+                        XCTAssertGreaterThanOrEqual(f.minX, -0.5, "\(context): control clipped left (\(f))")
+                        XCTAssertLessThanOrEqual(f.maxX, rootBounds.width + 0.5, "\(context): control clipped right (\(f))")
+                        if requireFullVerticalFit {
+                            XCTAssertGreaterThanOrEqual(f.minY, -0.5, "\(context): control clipped top (\(f))")
+                            XCTAssertLessThanOrEqual(f.maxY, rootBounds.height + 0.5, "\(context): control clipped bottom (\(f))")
+                        }
+                    }
+                }
+                inspectTree(sub, insideHorizontalScroll: isHScroll)
+            }
+
+            for i in 0..<directControls.count {
+                for j in (i + 1)..<directControls.count {
+                    let inter = directControls[i].1.intersection(directControls[j].1)
+                    XCTAssertTrue(
+                        inter.isNull || inter.width <= 1.0 || inter.height <= 1.0,
+                        "\(context): sibling interactive controls overlap: \(directControls[i].1) vs \(directControls[j].1)"
+                    )
+                }
+            }
+        }
+        inspectTree(kb.view, insideHorizontalScroll: false)
+
+        // 5. Verify zero visible UILabel overlap across entire keyboard (excluding intentional opaque floating Toast)
+        assertNoLabelOverlap(in: kb.view, ignoring: kb.debugToastContainerView, context: context)
+    }
+
+    func testLayer1CombinatorialStateMatrixNoClippingOrOverlap() {
+        enum LiveMatrixMode: String, CaseIterable { case liveOff, liveActive, liveStoppedStale }
+        enum SymbolMatrixMode: String, CaseIterable { case collapsed, symbolsExpanded, numericExpanded }
+        enum PanelMatrixMode: String, CaseIterable { case idle, loading, result, askAi, passwordShield }
+
+        let store = CueKeySharedStore()
+        defer { store.saveLiveScreenSnapshot(LiveScreenSnapshot(isBroadcasting: false, heartbeatAtEpochMs: 0), notify: false) }
+
+        let deviceConfigs: [(width: CGFloat, height: CGFloat, style: UIUserInterfaceStyle, needsSwitch: Bool, compact: Bool, tag: String)] = [
+            (375, 667, .light, true, true, "se375_light"),
+            (375, 667, .dark, true, true, "se375_dark"),
+            (402, 874, .light, false, false, "pro402_light")
+        ]
+
+        var verifiedStates = 0
+        let sampleResp = makeSampleResultResponse()
+
+        for dev in deviceConfigs {
+            for fullAccess in [true, false] {
+                let proxy = MockTextDocumentProxy()
+                proxy.returnKeyType = .send
+                let (_, kb, _) = makeHostedKeyboard(
+                    width: dev.width,
+                    screenHeight: dev.height,
+                    style: dev.style,
+                    hasFullAccess: fullAccess,
+                    needsSwitchKey: dev.needsSwitch,
+                    proxy: proxy
+                )
+                kb.debugCompactScreenOverride = dev.compact
+
+                // Part A: Full 3x3 Idle Matrix (LiveMode x SymbolMode) — every combo MUST fit 100% vertically!
+                for liveMode in LiveMatrixMode.allCases {
+                    let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+                    switch liveMode {
+                    case .liveOff:
+                        store.saveLiveScreenSnapshot(LiveScreenSnapshot(isBroadcasting: false, heartbeatAtEpochMs: 0, recentOtherMessages: []), notify: false)
+                    case .liveActive:
+                        store.saveLiveScreenSnapshot(LiveScreenSnapshot(
+                            isBroadcasting: true,
+                            heartbeatAtEpochMs: nowMs,
+                            updatedAtEpochMs: nowMs + 1000,
+                            detectedContactName: "林溪",
+                            formattedTranscript: "[对方] 嗯嗯，那我睡了，你也早点休息",
+                            recentOtherMessages: ["今天忙不忙", "嗯嗯，那我睡了，你也早点休息"]
+                        ), notify: false)
+                    case .liveStoppedStale:
+                        // Stopped broadcast with leftover messages — Bug 1 MUST keep liveBanner 100% hidden!
+                        store.saveLiveScreenSnapshot(LiveScreenSnapshot(
+                            isBroadcasting: false,
+                            heartbeatAtEpochMs: nowMs - 60_000,
+                            updatedAtEpochMs: nowMs - 60_000,
+                            detectedContactName: "旧群聊",
+                            formattedTranscript: "[对方] 旧消息",
+                            recentOtherMessages: ["旧消息1", "旧消息2", "旧消息3"]
+                        ), notify: false)
+                    }
+                    kb.debugResetSuppressedLiveBanner()
+
+                    for symMode in SymbolMatrixMode.allCases {
+                        // Sync quick symbol bar to target mode
+                        let wantExpanded = (symMode != .collapsed)
+                        if kb.debugIsQuickSymbolBarExpanded != wantExpanded {
+                            kb.debugTapQuickSymbolToggle()
+                        }
+                        if symMode == .symbolsExpanded && kb.debugQuickSymbolMode != .symbols {
+                            kb.debugTapQuickSymbolMode()
+                        } else if symMode == .numericExpanded && kb.debugQuickSymbolMode != .numeric {
+                            kb.debugTapQuickSymbolMode()
+                        }
+
+                        proxy.isSecureTextEntry = false
+                        kb.debugSetIdle(hideToast: true)
+                        let ctx = "\(dev.tag)_fa\(fullAccess)_\(liveMode.rawValue)_\(symMode.rawValue)_idle"
+
+                        // Bug 1 invariant: liveBanner shown ONLY for liveActive!
+                        XCTAssertEqual(
+                            kb.debugIsLiveBannerVisible,
+                            liveMode == .liveActive,
+                            "\(ctx): liveBanner visibility mismatch (expected \(liveMode == .liveActive))"
+                        )
+
+                        // Bug 2 invariant: ZERO vertical or horizontal clipping across entire stack!
+                        assertNoClippingOrOverlap(in: kb, requireFullVerticalFit: true, context: ctx)
+                        assertBottomBarLayoutClean(kb: kb, expectedWidth: dev.width, expectGlobeVisible: dev.needsSwitch, context: ctx)
+                        verifiedStates += 1
+
+                        // Capture visual regression screenshots for critical stacked SE 375pt states
+                        if dev.tag == "se375_light" && fullAccess && liveMode == .liveActive && symMode == .symbolsExpanded {
+                            captureKeyboardPNG(kb, name: "matrix_01_se375_live_active_symbols_light")
+                        } else if dev.tag == "se375_light" && !fullAccess && liveMode == .liveActive && symMode == .symbolsExpanded {
+                            captureKeyboardPNG(kb, name: "matrix_02_se375_live_active_no_access_symbols_light")
+                        } else if dev.tag == "se375_light" && fullAccess && liveMode == .liveStoppedStale && symMode == .collapsed {
+                            captureKeyboardPNG(kb, name: "matrix_03_se375_live_stopped_stale_hidden_light")
+                        } else if dev.tag == "se375_dark" && fullAccess && liveMode == .liveActive && symMode == .numericExpanded {
+                            captureKeyboardPNG(kb, name: "matrix_04_se375_live_active_numeric_dark")
+                        }
+                    }
+                }
+
+                // Part B: Loading / Result / AskAI / PasswordShield x SymbolMode
+                store.saveLiveScreenSnapshot(LiveScreenSnapshot(isBroadcasting: false, heartbeatAtEpochMs: 0), notify: false)
+                for symMode in SymbolMatrixMode.allCases {
+                    let wantExpanded = (symMode != .collapsed)
+                    if kb.debugIsQuickSymbolBarExpanded != wantExpanded {
+                        kb.debugTapQuickSymbolToggle()
+                    }
+                    if symMode == .symbolsExpanded && kb.debugQuickSymbolMode != .symbols {
+                        kb.debugTapQuickSymbolMode()
+                    } else if symMode == .numericExpanded && kb.debugQuickSymbolMode != .numeric {
+                        kb.debugTapQuickSymbolMode()
+                    }
+
+                    for panelMode in [PanelMatrixMode.loading, .result, .askAi, .passwordShield] {
+                        let ctx = "\(dev.tag)_fa\(fullAccess)_\(symMode.rawValue)_\(panelMode.rawValue)"
+                        switch panelMode {
+                        case .loading:
+                            proxy.isSecureTextEntry = false
+                            kb.debugSetLoading(status: "正在研判局势与风险…")
+                            assertNoClippingOrOverlap(in: kb, requireFullVerticalFit: true, context: ctx)
+                        case .result:
+                            proxy.isSecureTextEntry = false
+                            kb.debugSetResult(sampleResp)
+                            assertNoClippingOrOverlap(in: kb, requireFullVerticalFit: false, context: ctx)
+                        case .askAi:
+                            proxy.isSecureTextEntry = false
+                            kb.debugSetAskAi(turns: [
+                                (role: AskAiSession.roleUser, text: "帮我润色一句委婉拒绝"),
+                                (role: AskAiSession.roleAssistant, text: "这周安排有点满，咱们下周再约。")
+                            ])
+                            assertNoClippingOrOverlap(in: kb, requireFullVerticalFit: false, context: ctx)
+                        case .passwordShield:
+                            proxy.isSecureTextEntry = true
+                            kb.textDidChange(nil)
+                            kb.debugRefreshAll()
+                            XCTAssertFalse(kb.debugIsLiveBannerVisible, "\(ctx): liveBanner must NEVER show in password shield")
+                            assertNoClippingOrOverlap(in: kb, requireFullVerticalFit: true, context: ctx)
+                        case .idle:
+                            break
+                        }
+                        assertBottomBarLayoutClean(kb: kb, expectedWidth: dev.width, expectGlobeVisible: dev.needsSwitch, context: ctx)
+                        verifiedStates += 1
+                    }
+                }
+            }
+        }
+
+        XCTAssertGreaterThanOrEqual(verifiedStates, 120, "Combinatorial matrix must verify >= 120 combined states; got \(verifiedStates)")
+    }
+
+    func testLayer2Deterministic200StepFsmRandomWalk() {
+        let store = CueKeySharedStore()
+        defer {
+            store.saveLiveScreenSnapshot(LiveScreenSnapshot(isBroadcasting: false, heartbeatAtEpochMs: 0), notify: false)
+            store.clearScreenshotCache()
+            store.clearScreenshotConsumption()
+        }
+
+        let proxy = MockTextDocumentProxy()
+        proxy.returnKeyType = .send
+        let (_, kb, _) = makeHostedKeyboard(width: 375, screenHeight: 667, style: .light, hasFullAccess: true, needsSwitchKey: true, proxy: proxy)
+        kb.debugCompactScreenOverride = true
+
+        var rng = SplitMix64(seed: 20261230)
+        var currentPanelIsFullFit = true
+        var lastDocSwitchMs: Int64 = 0
+        var lastSnapshotWasActive = false
+        var lastSnapshotUpdatedMs: Int64 = 0
+        var sampleResp = makeSampleResultResponse()
+
+        for step in 1...200 {
+            let op = Int(rng.next() % 13)
+            let nowMs = Int64(Date().timeIntervalSince1970 * 1000) + Int64(step) * 500
+            let stepTag = "fsm_step_\(step)_op\(op)"
+
+            switch op {
+            case 0:
+                // Switch conversation/app via new documentIdentifier (plus periodic ObjC nil documentIdentifier transition)
+                if step % 10 == 0 {
+                    let nilProxy = NilDocumentIdProxy()
+                    kb.debugTextDocumentProxyOverride = nilProxy
+                    kb.textWillChange(nil)
+                    kb.textDidChange(nil)
+                    kb.debugTextDocumentProxyOverride = proxy
+                }
+                proxy.documentIdentifier = UUID()
+                kb.textDidChange(nil)
+                kb.view.layoutIfNeeded()
+                lastDocSwitchMs = max(lastDocSwitchMs, nowMs)
+                currentPanelIsFullFit = true
+                // Invariant 4: switching documentIdentifier MUST clear stale result & live banner immediately!
+                XCTAssertTrue(kb.debugIsPanelIdle, "\(stepTag): document switch must reset panel to .idle")
+                XCTAssertFalse(kb.debugIsLiveBannerVisible, "\(stepTag): document switch must hide previous dialog's liveBanner")
+
+            case 1:
+                // Start / push fresh ReplayKit live broadcast frame
+                let validMsg = "第\(step)步对方发来的新消息"
+                let updated = max(nowMs, lastDocSwitchMs + 2000)
+                store.saveLiveScreenSnapshot(LiveScreenSnapshot(
+                    isBroadcasting: true,
+                    heartbeatAtEpochMs: Int64(Date().timeIntervalSince1970 * 1000),
+                    updatedAtEpochMs: updated,
+                    detectedContactName: "林溪",
+                    formattedTranscript: "[对方] \(validMsg)",
+                    recentOtherMessages: [validMsg]
+                ), notify: false)
+                lastSnapshotWasActive = true
+                lastSnapshotUpdatedMs = updated
+                kb.debugTriggerLiveSnapshotDarwinArrival()
+
+            case 2:
+                // Stop ReplayKit broadcast cleanly (broadcastFinished)
+                store.saveLiveScreenSnapshot(LiveScreenSnapshot(
+                    isBroadcasting: false,
+                    heartbeatAtEpochMs: 0,
+                    updatedAtEpochMs: 0,
+                    recentOtherMessages: []
+                ), notify: false)
+                lastSnapshotWasActive = false
+                lastSnapshotUpdatedMs = 0
+                kb.debugTriggerLiveSnapshotDarwinArrival()
+
+            case 3:
+                // Heartbeat expired (> 15s stale) while isBroadcasting flag was left true
+                store.saveLiveScreenSnapshot(LiveScreenSnapshot(
+                    isBroadcasting: true,
+                    heartbeatAtEpochMs: Int64(Date().timeIntervalSince1970 * 1000) - 30_000,
+                    updatedAtEpochMs: nowMs,
+                    recentOtherMessages: ["过期消息"]
+                ), notify: false)
+                lastSnapshotWasActive = false
+                kb.debugTriggerLiveSnapshotDarwinArrival()
+
+            case 4:
+                // Push noisy OCR shard ("小）") — MUST be filtered out so liveBanner never displays garbage
+                let updated = max(nowMs, lastDocSwitchMs + 2000)
+                store.saveLiveScreenSnapshot(LiveScreenSnapshot(
+                    isBroadcasting: true,
+                    heartbeatAtEpochMs: Int64(Date().timeIntervalSince1970 * 1000),
+                    updatedAtEpochMs: updated,
+                    recentOtherMessages: ["小）", "ZZZ"]
+                ), notify: false)
+                lastSnapshotWasActive = false
+                kb.debugTriggerLiveSnapshotDarwinArrival()
+
+            case 5:
+                // Toggle collapsible quick symbol bar
+                kb.debugTapQuickSymbolToggle()
+
+            case 6:
+                // Toggle 123 / @符 mode & commit a symbol preserving undo stack
+                let depthBefore = kb.debugUndoStackDepth
+                kb.debugTapQuickSymbolMode()
+                if kb.debugQuickSymbolMode == .symbols {
+                    kb.debugTapQuickSymbol(id: "at")
+                } else {
+                    kb.debugTapQuickSymbol(id: "num_1")
+                }
+                XCTAssertEqual(kb.debugUndoStackDepth, depthBefore, "\(stepTag): quick symbol must preserve undo depth")
+
+            case 7:
+                // Enter Result state (toast must auto-hide!)
+                proxy.isSecureTextEntry = false
+                sampleResp.judge.isLastMessageFromSelf = (step % 2 == 0)
+                kb.debugSetResult(sampleResp)
+                currentPanelIsFullFit = false
+
+            case 8:
+                // Enter Loading state (toast must auto-hide!)
+                proxy.isSecureTextEntry = false
+                kb.debugSetLoading(status: "正在研判局势与风险…")
+                currentPanelIsFullFit = true
+
+            case 9:
+                // Enter Ask AI state (toast must auto-hide!)
+                proxy.isSecureTextEntry = false
+                kb.debugSetAskAi(turns: [(role: AskAiSession.roleUser, text: "测试提问\(step)")])
+                currentPanelIsFullFit = false
+
+            case 10:
+                // Trigger floating Toast in Idle
+                proxy.isSecureTextEntry = false
+                kb.debugTriggerToast("第\(step)步提示信息", isError: step % 2 == 0)
+                currentPanelIsFullFit = true
+
+            case 11:
+                // Toggle Password Shield (Guideline 4.4.1)
+                proxy.isSecureTextEntry.toggle()
+                kb.textDidChange(nil)
+                kb.debugRefreshAll()
+                if proxy.isSecureTextEntry {
+                    currentPanelIsFullFit = true
+                }
+
+            default:
+                // Deliver fresh shortcut screenshot + return to Idle
+                proxy.isSecureTextEntry = false
+                store.saveScreenshotCache(SharedScreenshotCache(
+                    transcript: "[对方] 第\(step)步新截屏消息",
+                    detectedContactName: "好友\(step % 5)",
+                    totalCharCount: 12,
+                    capturedAtEpochMs: Int64(Date().timeIntervalSince1970 * 1000)
+                ), notify: false)
+                kb.debugSimulateScreenshotDarwinArrival(animated: false)
+                currentPanelIsFullFit = true
+            }
+
+            // Global Invariants checked on EVERY SINGLE STEP of the 200-step random walk:
+            let snap = store.loadLiveScreenSnapshot()
+            let shouldAllowLiveBanner = !proxy.isSecureTextEntry &&
+                kb.debugIsPanelIdle &&
+                (snap?.isBroadcasting == true) &&
+                (snap?.isHeartbeatAlive() == true) &&
+                (snap?.latestOtherMessage != nil) &&
+                lastSnapshotWasActive &&
+                lastSnapshotUpdatedMs > lastDocSwitchMs
+
+            if !shouldAllowLiveBanner {
+                XCTAssertFalse(
+                    kb.debugIsLiveBannerVisible,
+                    "\(stepTag): Invariant 1 violated — stale/inactive/switched liveBanner remained visible!"
+                )
+            }
+
+            if proxy.isSecureTextEntry || !kb.debugIsPanelIdle {
+                XCTAssertNil(
+                    kb.debugCurrentToastText,
+                    "\(stepTag): Invariant 2 violated — floating toast leaked into non-idle or password shield state!"
+                )
+            }
+
+            assertNoClippingOrOverlap(
+                in: kb,
+                requireFullVerticalFit: currentPanelIsFullFit || proxy.isSecureTextEntry,
+                context: stepTag
+            )
+        }
+    }
+
+    /// Synthesizes Scenario 1 of the Adversarial Golden Corpus (Bug 3 real-world reproduction):
+    /// OTHER bubble + sleep sticker ("晚安" + "ZZZ") + SELF image bubble containing a miniature
+    /// dense mobile screenshot with tiny text ("小）", "Orca Mobile") + SELF green text bubble.
+    private func renderAdversarialScreenshotInScreenshotPNG() -> Data {
+        let size = CGSize(width: 375, height: 667)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2.0
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
+
+        let canvas = UIColor(red: 0xED / 255.0, green: 0xED / 255.0, blue: 0xED / 255.0, alpha: 1)
+        let green = UIColor(red: 0x95 / 255.0, green: 0xEC / 255.0, blue: 0x69 / 255.0, alpha: 1)
+        let darkText = UIColor(white: 0.08, alpha: 1)
+
+        let img = renderer.image { ctx in
+            let cg = ctx.cgContext
+            canvas.setFill()
+            cg.fill(CGRect(origin: .zero, size: size))
+
+            // Nav bar
+            NSString(string: "林溪").draw(at: CGPoint(x: 170, y: 40), withAttributes: [
+                .font: UIFont.systemFont(ofSize: 17, weight: .semibold),
+                .foregroundColor: UIColor.black
+            ])
+
+            // 1. OTHER white bubble
+            UIColor.white.setFill()
+            UIBezierPath(roundedRect: CGRect(x: 60, y: 96, width: 240, height: 42), cornerRadius: 8).fill()
+            UIColor(red: 0.78, green: 0.42, blue: 0.36, alpha: 1).setFill()
+            UIBezierPath(roundedRect: CGRect(x: 12, y: 96, width: 38, height: 38), cornerRadius: 6).fill()
+            NSString(string: "嗯嗯，那我睡了，你也早点休息").draw(at: CGPoint(x: 72, y: 108), withAttributes: [
+                .font: UIFont.systemFont(ofSize: 15.5),
+                .foregroundColor: darkText
+            ])
+
+            // 2. Sticker bubble with giant art text "晚安" + "ZZZ"
+            UIColor(red: 0.99, green: 0.91, blue: 0.76, alpha: 1).setFill()
+            UIBezierPath(roundedRect: CGRect(x: 60, y: 150, width: 112, height: 96), cornerRadius: 12).fill()
+            NSString(string: "晚安").draw(at: CGPoint(x: 72, y: 172), withAttributes: [
+                .font: UIFont.systemFont(ofSize: 44, weight: .heavy),
+                .foregroundColor: UIColor(red: 0.52, green: 0.28, blue: 0.14, alpha: 1)
+            ])
+            NSString(string: "ZZZ").draw(at: CGPoint(x: 138, y: 156), withAttributes: [
+                .font: UIFont.systemFont(ofSize: 10, weight: .bold),
+                .foregroundColor: UIColor.darkGray
+            ])
+
+            // 3. SELF sent a mobile screenshot image bubble (dense 7pt micro-text including "小）")
+            UIColor(white: 0.98, alpha: 1).setFill()
+            UIBezierPath(roundedRect: CGRect(x: 196, y: 262, width: 116, height: 176), cornerRadius: 8).fill()
+            UIColor(red: 0.24, green: 0.48, blue: 0.76, alpha: 1).setFill()
+            UIBezierPath(roundedRect: CGRect(x: 325, y: 262, width: 38, height: 38), cornerRadius: 6).fill()
+            let microAttrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 7.0),
+                .foregroundColor: UIColor(white: 0.18, alpha: 1)
+            ]
+            let microLines = [
+                "Orca Mobile Workspace",
+                "Worker Build 14 Status",
+                "All 26 Tests Passed",
+                "Deployment Pipeline OK",
+                "小）",
+                "Sync Completed 07:15",
+                "Ready For Next Task"
+            ]
+            for (idx, line) in microLines.enumerated() {
+                NSString(string: line).draw(at: CGPoint(x: 204, y: 272 + idx * 15), withAttributes: microAttrs)
+            }
+
+            // 4. SELF green bubble below screenshot image
+            green.setFill()
+            UIBezierPath(roundedRect: CGRect(x: 78, y: 456, width: 234, height: 42), cornerRadius: 8).fill()
+            UIColor(red: 0.24, green: 0.48, blue: 0.76, alpha: 1).setFill()
+            UIBezierPath(roundedRect: CGRect(x: 325, y: 456, width: 38, height: 38), cornerRadius: 6).fill()
+            NSString(string: "早上好，你的设备是什么型号的？").draw(at: CGPoint(x: 90, y: 468), withAttributes: [
+                .font: UIFont.systemFont(ofSize: 15.5),
+                .foregroundColor: darkText
+            ])
+
+            // Bottom input chrome
+            UIColor(white: 0.96, alpha: 1).setFill()
+            cg.fill(CGRect(x: 0, y: 615, width: 375, height: 52))
+            NSString(string: "按住 说话").draw(at: CGPoint(x: 155, y: 632), withAttributes: [
+                .font: UIFont.systemFont(ofSize: 13),
+                .foregroundColor: UIColor.gray
+            ])
+        }
+        return img.pngData() ?? Data()
+    }
+
+    /// Synthesizes a clean generic 375x667 @2x WeChat chat PNG for adversarial corpus scenarios.
+    private func renderSyntheticChatPNG(
+        header: String,
+        timestamps: [(y: CGFloat, text: String)] = [],
+        bubbles: [(isSelf: Bool, y: CGFloat, lines: [String])]
+    ) -> Data {
+        let size = CGSize(width: 375, height: 667)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2.0
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
+
+        let canvas = UIColor(red: 0xED / 255.0, green: 0xED / 255.0, blue: 0xED / 255.0, alpha: 1)
+        let green = UIColor(red: 0x95 / 255.0, green: 0xEC / 255.0, blue: 0x69 / 255.0, alpha: 1)
+        let darkText = UIColor(white: 0.08, alpha: 1)
+
+        let img = renderer.image { ctx in
+            let cg = ctx.cgContext
+            canvas.setFill()
+            cg.fill(CGRect(origin: .zero, size: size))
+
+            NSString(string: header).draw(at: CGPoint(x: 145, y: 40), withAttributes: [
+                .font: UIFont.systemFont(ofSize: 17, weight: .semibold),
+                .foregroundColor: UIColor.black
+            ])
+
+            for ts in timestamps {
+                NSString(string: ts.text).draw(at: CGPoint(x: 148, y: ts.y), withAttributes: [
+                    .font: UIFont.systemFont(ofSize: 12),
+                    .foregroundColor: UIColor.gray
+                ])
+            }
+
+            let bodyAttrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 16),
+                .foregroundColor: darkText
+            ]
+            for b in bubbles {
+                let h = CGFloat(b.lines.count) * 24 + 18
+                let x: CGFloat = b.isSelf ? 72 : 60
+                let w: CGFloat = 240
+                (b.isSelf ? green : UIColor.white).setFill()
+                UIBezierPath(roundedRect: CGRect(x: x, y: b.y, width: w, height: h), cornerRadius: 8).fill()
+                (b.isSelf ? UIColor(red: 0.24, green: 0.48, blue: 0.76, alpha: 1) : UIColor(red: 0.78, green: 0.42, blue: 0.36, alpha: 1)).setFill()
+                let avatarX: CGFloat = b.isSelf ? 325 : 12
+                UIBezierPath(roundedRect: CGRect(x: avatarX, y: b.y, width: 38, height: 38), cornerRadius: 6).fill()
+                for (i, line) in b.lines.enumerated() {
+                    NSString(string: line).draw(at: CGPoint(x: x + 12, y: b.y + 9 + CGFloat(i) * 24), withAttributes: bodyAttrs)
+                }
+            }
+
+            UIColor(white: 0.96, alpha: 1).setFill()
+            cg.fill(CGRect(x: 0, y: 615, width: 375, height: 52))
+            NSString(string: "按住 说话").draw(at: CGPoint(x: 155, y: 632), withAttributes: [
+                .font: UIFont.systemFont(ofSize: 13),
+                .foregroundColor: UIColor.gray
+            ])
+        }
+        return img.pngData() ?? Data()
+    }
+
+    func testLayer3AdversarialOcrGoldenCorpus8Scenarios() throws {
+        // Scenario 1: Screenshot-in-screenshot micro-text + sleep sticker ("晚安"/"ZZZ") + "小）"
+        let s1Png = renderAdversarialScreenshotInScreenshotPNG()
+        try? s1Png.write(to: screenshotOutputDir.appendingPathComponent("corpus_01_screenshot_in_screenshot.png"))
+        let s1 = try VisionChatOcrEngine.recognizeAndParse(imageData: s1Png, grayscale: false)
+        XCTAssertTrue(
+            s1.latestOtherMessages.contains(where: { $0.contains("早点休息") || $0.contains("我睡了") }),
+            "Scenario 1 must extract clean OTHER text; got \(s1.formattedTranscript)"
+        )
+        XCTAssertFalse(s1.formattedTranscript.contains("小）"), "Scenario 1 leaked micro-text shard '小）': \(s1.formattedTranscript)")
+        XCTAssertFalse(s1.formattedTranscript.contains("ZZZ"), "Scenario 1 leaked sticker 'ZZZ': \(s1.formattedTranscript)")
+        XCTAssertFalse(s1.formattedTranscript.contains("产品评审群"), "Scenario 1 leaked embedded screenshot micro-text: \(s1.formattedTranscript)")
+        XCTAssertTrue(s1.messages.contains { $0.speaker == .selfSpeaker && $0.text.contains("早上好") })
+
+        // Scenario 2: Wide green SELF bubble + 2-char wrapped tail (Light & Dark)
+        for dark in [false, true] {
+            let png = renderSyntheticWeChat375ptScreenshot(darkMode: dark)
+            let parsed = try VisionChatOcrEngine.recognizeAndParse(imageData: png, grayscale: false)
+            XCTAssertTrue(parsed.messages.contains { $0.speaker == .selfSpeaker && $0.text.contains("办公室") && $0.text.contains("看看") })
+            XCTAssertTrue(parsed.messages.contains { $0.speaker == .other && $0.text.contains("太厉害") })
+        }
+
+        // Scenario 3: Group pinned announcement + wide green SELF bubble + attached light-gray quote box
+        let s3Png = renderSyntheticWeChatGroupSelfOnlyScreenshot()
+        let s3 = try VisionChatOcrEngine.recognizeAndParse(imageData: s3Png, grayscale: false)
+        XCTAssertTrue(s3.isGroupChat)
+        XCTAssertFalse(s3.formattedTranscript.contains("各位小伙伴"))
+        XCTAssertTrue(s3.messages.filter { $0.speaker == .other }.isEmpty)
+        XCTAssertTrue(s3.messages.last?.text.contains("（引用：") == true)
+
+        // Scenario 4: Self-only chat (no OTHER reply)
+        let s4Png = renderSyntheticChatPNG(header: "周明", bubbles: [
+            (isSelf: true, y: 140, lines: ["刚到机场准备登机了", "落地后发消息给你"])
+        ])
+        let s4 = try VisionChatOcrEngine.recognizeAndParse(imageData: s4Png, grayscale: false)
+        XCTAssertTrue(s4.messages.allSatisfy { $0.speaker == .selfSpeaker })
+        XCTAssertEqual(PromptBuilder.analyzeLastSpeakerState(contextText: s4.formattedTranscript, mode: .screenshotReply), .selfOnly)
+
+        // Scenario 5: Single-side OTHER text + embedded image mixed chat -> hasLiveChatContent == true
+        let s5Png = renderSyntheticChatPNG(header: "陈默", bubbles: [
+            (isSelf: false, y: 140, lines: ["这个方案我刚看完，晚上一起聊聊？"])
+        ])
+        let s5 = try VisionChatOcrEngine.recognizeAndParse(imageData: s5Png, grayscale: false)
+        XCTAssertTrue(s5.hasLiveChatContent, "Single-side OTHER text with header + bottom input bar must pass live chat gate")
+
+        // Scenario 6: Pure iOS System Settings page -> hasLiveChatContent == false
+        let settingsSize = CGSize(width: 375, height: 667)
+        let settingsFmt = UIGraphicsImageRendererFormat()
+        settingsFmt.scale = 2.0
+        settingsFmt.opaque = true
+        let settingsPng = UIGraphicsImageRenderer(size: settingsSize, format: settingsFmt).image { ctx in
+            UIColor.systemGroupedBackground.setFill()
+            ctx.cgContext.fill(CGRect(origin: .zero, size: settingsSize))
+            NSString(string: "设置").draw(at: CGPoint(x: 168, y: 40), withAttributes: [.font: UIFont.systemFont(ofSize: 18, weight: .bold)])
+            for (idx, row) in ["飞行模式", "无线局域网", "蓝牙", "蜂窝网络", "通用"].enumerated() {
+                NSString(string: row).draw(at: CGPoint(x: 32, y: 110 + idx * 46), withAttributes: [.font: UIFont.systemFont(ofSize: 16)])
+            }
+        }.pngData() ?? Data()
+        let s6 = try VisionChatOcrEngine.recognizeAndParse(imageData: settingsPng, grayscale: false)
+        XCTAssertFalse(s6.hasLiveChatContent, "iOS Settings screen must NEVER pass ReplayKit live chat gate")
+
+        // Scenario 7: Mixed Chinese/English + numbers & punctuation bubble
+        let s7Png = renderSyntheticChatPNG(header: "Alex", bubbles: [
+            (isSelf: false, y: 130, lines: ["明天 14:30 review PR 42，记得带 Mac"]),
+            (isSelf: true, y: 210, lines: ["收到，我提前 10 分钟到会议室"])
+        ])
+        let s7 = try VisionChatOcrEngine.recognizeAndParse(imageData: s7Png, grayscale: false)
+        XCTAssertTrue(s7.hasTwoSidedConversation)
+        XCTAssertTrue(s7.messages.contains { $0.speaker == .other && $0.text.contains("14:30") })
+        XCTAssertTrue(s7.messages.contains { $0.speaker == .selfSpeaker && $0.text.contains("会议室") })
+
+        // Scenario 8: Multi-timestamp cross-day chat
+        let s8Png = renderSyntheticChatPNG(
+            header: "林晚",
+            timestamps: [(100, "昨天 23:40"), (240, "今天 09:15")],
+            bubbles: [
+                (isSelf: false, y: 136, lines: ["明天中午有空一起吃午饭吗？"]),
+                (isSelf: true, y: 278, lines: ["今天中午刚好有空，老地方见"])
+            ]
+        )
+        let s8 = try VisionChatOcrEngine.recognizeAndParse(imageData: s8Png, grayscale: false)
+        XCTAssertGreaterThanOrEqual(s8.timestamps.count, 2, "Expected both cross-day timestamps; got \(s8.timestamps)")
+        XCTAssertTrue(s8.formattedTranscript.contains("[时间: 昨天 23:40]"))
+        XCTAssertTrue(s8.formattedTranscript.contains("[时间: 今天 09:15]"))
+        XCTAssertTrue(s8.hasTwoSidedConversation)
     }
 }

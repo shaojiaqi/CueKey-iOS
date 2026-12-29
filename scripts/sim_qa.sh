@@ -205,6 +205,13 @@ finally:
     shutil.rmtree(tmp, ignore_errors=True)
 PYEOF
 
+echo "=== [8/8] Running Maestro Declarative iOS E2E Gate (.maestro/) ==="
+if command -v maestro >/dev/null 2>&1 || [ -x "$HOME/.maestro/bin/maestro" ]; then
+  CUEKEY_SIM_UDID="$SE_UDID" CUEKEY_QA_OUTPUT_DIR="$OUT_DIR" "$REPO_ROOT/scripts/maestro_qa.sh"
+else
+  echo "  WARNING: Maestro CLI not installed; skipping Step 8 (.maestro/). Install via https://get.maestro.mobile.dev"
+fi
+
 echo ""
 echo "=== QA COMPLETE ==="
 echo "Screenshots saved to: $OUT_DIR"

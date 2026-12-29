@@ -44,7 +44,7 @@ public final class SampleHandler: RPBroadcastSampleHandler {
     }
 
     public override func broadcastPaused() {
-        updateHeartbeat(isBroadcasting: false)
+        persistStoppedState(clearCapturedMessages: false)
     }
 
     public override func broadcastResumed() {
@@ -52,7 +52,9 @@ public final class SampleHandler: RPBroadcastSampleHandler {
     }
 
     public override func broadcastFinished() {
-        updateHeartbeat(isBroadcasting: false)
+        // Synchronously persist stopped state + post Darwin notification BEFORE returning,
+        // because iOS may terminate the Broadcast Upload Extension immediately after broadcastFinished() returns.
+        persistStoppedState(clearCapturedMessages: true)
     }
 
     public override func processSampleBuffer(_ sampleBuffer: CMSampleBuffer, with sampleBufferType: RPSampleBufferType) {
@@ -121,10 +123,12 @@ public final class SampleHandler: RPBroadcastSampleHandler {
 
                     // Relaxed live conversation gate: accepts two-sided chats AND single-side text
                     // (e.g., SELF sent an image while OTHER sent text bubbles), filtering only system UI.
-                    if gatePassed {
+                    let cleanOtherMessages = parsed.latestOtherMessages
+                        .filter { !ChatScreenshotLayoutParser.isOcrNoiseFragment($0) }
+                    if gatePassed && !cleanOtherMessages.isEmpty {
                         let mergedOther = ChatScreenshotLayoutParser.mergeRecentOtherMessages(
                             existing: next.recentOtherMessages,
-                            incoming: parsed.latestOtherMessages,
+                            incoming: cleanOtherMessages,
                             limit: 6
                         )
                         next.updatedAtEpochMs = nowMs
@@ -163,6 +167,24 @@ public final class SampleHandler: RPBroadcastSampleHandler {
         stateLock.unlock()
     }
 
+    private func persistStoppedState(clearCapturedMessages: Bool) {
+        stateLock.lock()
+        var next = currentSnapshot
+        next.isBroadcasting = false
+        next.heartbeatAtEpochMs = 0
+        if clearCapturedMessages {
+            next.recentOtherMessages = []
+            next.formattedTranscript = ""
+            next.detectedContactName = nil
+        }
+        currentSnapshot = next
+        stateLock.unlock()
+        sharedStore.saveLiveScreenSnapshot(next, notify: true)
+        sharedStore.updateIpcDiagnostics { diag in
+            diag.lastLiveStatus = "已停止直播"
+        }
+    }
+
     private func updateHeartbeat(isBroadcasting: Bool) {
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
         ocrQueue.async { [weak self] in
@@ -170,10 +192,10 @@ public final class SampleHandler: RPBroadcastSampleHandler {
             self.stateLock.lock()
             var next = self.currentSnapshot
             next.isBroadcasting = isBroadcasting
-            next.heartbeatAtEpochMs = nowMs
+            next.heartbeatAtEpochMs = isBroadcasting ? nowMs : 0
             self.currentSnapshot = next
             self.stateLock.unlock()
-            self.sharedStore.saveLiveScreenSnapshot(next)
+            self.sharedStore.saveLiveScreenSnapshot(next, notify: true)
         }
     }
 }

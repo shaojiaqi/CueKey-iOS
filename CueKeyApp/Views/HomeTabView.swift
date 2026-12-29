@@ -122,6 +122,7 @@ struct HomeTabView: View {
         }
         .padding()
         .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
+        .accessibilityIdentifier("cuekey_home_hero")
     }
 
     private var keyboardStatusCard: some View {
@@ -157,6 +158,7 @@ struct HomeTabView: View {
                         appState.refreshDiagnostics()
                     }
                     .buttonStyle(.bordered)
+                    .accessibilityIdentifier("cuekey_home_refresh")
                 }
                 .padding(.top, 4)
             }
@@ -326,6 +328,7 @@ struct HomeTabView: View {
                     }
                     .buttonStyle(.bordered)
                     .font(.caption)
+                    .accessibilityIdentifier("cuekey_sandbox_fill_draft")
                 }
 
                 if let copiedHint {
@@ -337,6 +340,7 @@ struct HomeTabView: View {
                 TextField("沙盒输入框：点击这里切出 CueKey 键盘测试…", text: $sandboxInput, axis: .vertical)
                     .lineLimit(3...6)
                     .textFieldStyle(.roundedBorder)
+                    .accessibilityIdentifier("cuekey_sandbox_input")
             }
         } label: {
             Label(appState.strings.homeSandboxTitle, systemImage: "text.bubble")

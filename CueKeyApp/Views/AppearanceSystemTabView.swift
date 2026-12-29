@@ -72,6 +72,7 @@ struct AppearanceSystemTabView: View {
             }
             .pickerStyle(.segmented)
             .onChange(of: appState.config.themeMode) { _, _ in appState.saveConfig() }
+            .accessibilityIdentifier("cuekey_theme_mode_picker")
 
             Picker("配色风格", selection: $appState.config.colorPalette) {
                 Text("灵动青蓝").tag(ColorPalette.dynamic)

@@ -1151,6 +1151,60 @@ final class CueKeyCoreTests: XCTestCase {
         XCTAssertEqual(inserted, ["@", "1"])
         XCTAssertEqual(undoStack, [12, 8], "Quick symbol commits must NEVER overwrite or push onto the candidate undo buffer")
     }
+
+    // MARK: - 16. v1.1.12 Screenshot-in-Screenshot Micro-Text Filter, Noise Guard & LiveSnapshot Heartbeat
+
+    func testScreenshotInScreenshotMicroTextStickerNoiseAndLiveSnapshotGuard() {
+        // 1. Noise fragment classifier rejects sticker/screenshot shards while keeping valid short Chinese/English replies
+        for bad in ["小）", "）", "（", "(a", "1)", "Z", "z", "zz", "ZZZ", "x", "…", "···", "  ", "[图片]"] {
+            XCTAssertTrue(ChatScreenshotLayoutParser.isOcrNoiseFragment(bad), "Expected '\(bad)' to be classified as OCR noise")
+        }
+        for good in ["好", "嗯", "晚安", "ok", "好？", "嗯！", "在吗？", "嗯嗯，那我睡了，你也早点休息", "123"] {
+            XCTAssertFalse(ChatScreenshotLayoutParser.isOcrNoiseFragment(good), "Valid reply '\(good)' must NOT be rejected as noise")
+        }
+
+        // 2. Screenshot-in-screenshot micro-text + sticker noise scenario (Bug 3 reproduction)
+        let lines: [OcrTextLine] = [
+            OcrTextLine(text: "09:41", leftRatio: 0.05, topRatio: 0.01, rightRatio: 0.16, bottomRatio: 0.03),
+            OcrTextLine(text: "林溪", leftRatio: 0.44, topRatio: 0.055, rightRatio: 0.56, bottomRatio: 0.082),
+            // Real OTHER bubble (normal 0.028 height)
+            OcrTextLine(text: "嗯嗯，那我睡了，你也早点休息", leftRatio: 0.16, topRatio: 0.14, rightRatio: 0.72, bottomRatio: 0.168, pixelToneHint: .otherTint),
+            // Sleep sticker noise: giant art word + ZZZ + tiny stray shard
+            OcrTextLine(text: "晚安", leftRatio: 0.18, topRatio: 0.19, rightRatio: 0.34, bottomRatio: 0.265, pixelToneHint: .unknown),
+            OcrTextLine(text: "ZZZ", leftRatio: 0.36, topRatio: 0.20, rightRatio: 0.42, bottomRatio: 0.214, pixelToneHint: .unknown),
+            // Embedded phone screenshot inside a SELF image bubble (dense micro-text 0.010-0.012 height)
+            OcrTextLine(text: "Orca Mobile Workspace", leftRatio: 0.48, topRatio: 0.300, rightRatio: 0.78, bottomRatio: 0.311, pixelToneHint: .otherTint),
+            OcrTextLine(text: "Session Status Running", leftRatio: 0.48, topRatio: 0.318, rightRatio: 0.76, bottomRatio: 0.329, pixelToneHint: .otherTint),
+            OcrTextLine(text: "Build 14 Uploaded", leftRatio: 0.48, topRatio: 0.336, rightRatio: 0.74, bottomRatio: 0.347, pixelToneHint: .otherTint),
+            OcrTextLine(text: "小）", leftRatio: 0.52, topRatio: 0.390, rightRatio: 0.57, bottomRatio: 0.402, pixelToneHint: .otherTint),
+            // Real SELF green bubble (normal 0.028 height)
+            OcrTextLine(text: "早上好，你的设备是什么型号的？", leftRatio: 0.22, topRatio: 0.52, rightRatio: 0.84, bottomRatio: 0.548, pixelToneHint: .selfTint)
+        ]
+
+        let parsed = ChatScreenshotLayoutParser.parse(lines)
+        XCTAssertEqual(parsed.latestOtherMessages, ["嗯嗯，那我睡了，你也早点休息"])
+        XCTAssertFalse(parsed.formattedTranscript.contains("小）"), "Isolated micro-text shard '小）' must never leak")
+        XCTAssertFalse(parsed.formattedTranscript.contains("ZZZ"), "Sticker noise 'ZZZ' must never leak")
+        XCTAssertFalse(parsed.formattedTranscript.contains("Orca Mobile"), "Screenshot-in-screenshot micro-text must collapse into [图片]")
+        XCTAssertTrue(parsed.messages.contains { $0.speaker == .selfSpeaker && $0.text.contains("早上好") })
+
+        // 3. LiveScreenSnapshot safety net filters legacy noise and respects stopped/zero heartbeat
+        let noisyLive = LiveScreenSnapshot(
+            isBroadcasting: true,
+            heartbeatAtEpochMs: Int64(Date().timeIntervalSince1970 * 1000),
+            updatedAtEpochMs: Int64(Date().timeIntervalSince1970 * 1000),
+            recentOtherMessages: ["嗯嗯，那我睡了", "小）", "ZZZ"]
+        )
+        XCTAssertEqual(noisyLive.latestOtherMessage, "嗯嗯，那我睡了")
+        XCTAssertTrue(noisyLive.isHeartbeatAlive())
+
+        var stoppedLive = noisyLive
+        stoppedLive.isBroadcastActive = false
+        XCTAssertFalse(stoppedLive.isHeartbeatAlive(), "Stopped broadcast must NEVER report alive heartbeat")
+
+        let zeroHeartbeat = LiveScreenSnapshot(isBroadcasting: true, heartbeatAtEpochMs: 0, recentOtherMessages: ["你好"])
+        XCTAssertFalse(zeroHeartbeat.isHeartbeatAlive(), "Zero heartbeat epoch must NEVER report alive")
+    }
 }
 
 private final class MockLlmGateway: LlmGateway, @unchecked Sendable {

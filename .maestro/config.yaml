@@ -1,0 +1,4 @@
+flows:
+  - 01_home_and_tabs.yaml
+  - 02_models_and_voice_settings.yaml
+  - 03_sandbox_and_keyboard_smoke.yaml

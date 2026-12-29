@@ -1,0 +1,43 @@
+appId: chat.jiaqi.cuekey
+name: Models and Voice Keep-Alive Settings
+---
+- launchApp:
+    clearState: false
+    arguments:
+      -cuekey-qa-reset: true
+      -cuekey-qa-lang: zhCN
+      -cuekey-qa-theme: light
+      -cuekey-qa-tab: 2
+
+- assertVisible: "模型与语音"
+
+# Scroll down to Voice Engine section
+- scrollUntilVisible:
+    element:
+      id: "cuekey_voice_test_polish_btn"
+    direction: DOWN
+    timeout: 12000
+
+- assertVisible:
+    id: "cuekey_voice_keep_alive_toggle"
+- assertVisible:
+    id: "cuekey_voice_timeout_picker"
+- assertVisible:
+    id: "cuekey_voice_hotwords_editor"
+- assertVisible:
+    id: "cuekey_voice_test_direct_btn"
+- assertVisible:
+    id: "cuekey_voice_test_polish_btn"
+
+# Switch idle mic-off timeout 30s -> 3m -> 60s
+- tapOn: "30秒"
+- tapOn: "3分钟"
+- tapOn: "60秒"
+- takeScreenshot: "maestro_05_voice_settings"
+
+# Save config & dismiss confirmation alert
+- tapOn:
+    id: "cuekey_models_save_btn"
+- assertVisible: "已保存"
+- tapOn: "好的"
+- assertNotVisible: "已保存"

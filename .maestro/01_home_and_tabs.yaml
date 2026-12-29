@@ -1,0 +1,46 @@
+appId: chat.jiaqi.cuekey
+name: Home and 4-Tab Navigation Smoke
+---
+- launchApp:
+    clearState: false
+    arguments:
+      -cuekey-qa-reset: true
+      -cuekey-qa-lang: zhCN
+      -cuekey-qa-theme: light
+      -cuekey-qa-tab: 0
+
+# Tab 0: Home
+- assertVisible:
+    id: "cuekey_home_hero"
+- assertVisible: "键盘启用与完全访问自检"
+- tapOn:
+    id: "cuekey_home_refresh"
+- takeScreenshot: "maestro_01_home"
+
+# Tab 1: Profiles & Scenarios
+- tapOn: "档案与场景"
+- assertVisible: "档案与场景"
+- assertVisible:
+    id: "cuekey_self_no_fabrication_toggle"
+- assertVisible:
+    id: "cuekey_self_display_name"
+- takeScreenshot: "maestro_02_profiles"
+
+# Tab 2: Models & Voice
+- tapOn: "模型与语音"
+- assertVisible: "模型与语音"
+- assertVisible:
+    id: "cuekey_models_save_btn"
+- takeScreenshot: "maestro_03_models_voice"
+
+# Tab 3: Appearance & System
+- tapOn: "外观与系统"
+- assertVisible: "外观与系统"
+- assertVisible:
+    id: "cuekey_theme_mode_picker"
+- takeScreenshot: "maestro_04_system"
+
+# Return cleanly to Home
+- tapOn: "首页"
+- assertVisible:
+    id: "cuekey_home_hero"

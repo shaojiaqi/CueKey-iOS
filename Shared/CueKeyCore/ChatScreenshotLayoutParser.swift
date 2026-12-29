@@ -127,7 +127,11 @@ public struct ParsedChatScreenshot: Codable, Equatable, Sendable {
 
     public var latestOtherMessages: [String] {
         messages
-            .filter { $0.speaker == .other && $0.text != ChatScreenshotLayoutParser.imagePlaceholder }
+            .filter {
+                $0.speaker == .other &&
+                    $0.text != ChatScreenshotLayoutParser.imagePlaceholder &&
+                    !ChatScreenshotLayoutParser.isOcrNoiseFragment($0.text)
+            }
             .map(\.text)
     }
 }
@@ -145,7 +149,9 @@ public enum ChatScreenshotLayoutParser {
     private static let bottomInputDetectMinY: Float = 0.88
     public static let imageHeavyCharThreshold = 12
     public static let imagePlaceholder = "[图片]"
-    private static let tinyImageHeightRatioToBody: Float = 0.50
+    private static let tinyImageHeightRatioToBody: Float = 0.62
+    private static let minValidChatLineHeightRatio: Float = 0.0165
+    private static let maxValidChatLineHeightRatio: Float = 0.056
 
     private static let timestampPattern =
         "^(?:" +
@@ -247,8 +253,11 @@ public enum ChatScreenshotLayoutParser {
             if isBottomChromeLine(line.text) { continue }
             if isBubbleDeliveryStatus(line) { continue }
             if isStandaloneFileCardStatus(line.text) { continue }
+            if line.heightRatio > maxValidChatLineHeightRatio { continue }
             if isChatTimestamp(line) {
                 timestampLines.append(line)
+            } else if isOcrNoiseFragment(line.text) {
+                continue
             } else {
                 chatLines.append(line)
             }
@@ -265,7 +274,10 @@ public enum ChatScreenshotLayoutParser {
         let reconciled = reconcileSameBubbleContinuations(initialClassified, timestampYs: timestampYs)
         let referenceBodyHeight = computeReferenceBodyHeight(filteredChatLines)
         let classified = collapseDenseTinyImageBlocks(reconciled, timestampYs: timestampYs, referenceBodyHeight: referenceBodyHeight)
-        let messages = mergeBubblesAndGroupSenders(classified, timestampYs: timestampYs)
+        let mergedMessages = mergeBubblesAndGroupSenders(classified, timestampYs: timestampYs)
+        let messages = mergedMessages.filter {
+            $0.text == imagePlaceholder || !isOcrNoiseFragment($0.text)
+        }
 
         struct TimelineEntry {
             let topRatio: Float
@@ -330,12 +342,50 @@ public enum ChatScreenshotLayoutParser {
         return hitCount >= 3
     }
 
+    /// Filters OCR fragments from sticker word-art or screenshot-in-screenshot thumbnails
+    /// (such as `"小）"`, `"）"`, `"Z"`, `"ZZZ"`, or pure stray punctuation) while preserving
+    /// legitimate short replies (`"好"`, `"嗯"`, `"晚安"`, `"ok"`, `"好？"`, `"嗯！"`).
+    public static func isOcrNoiseFragment(_ raw: String) -> Bool {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty || trimmed == imagePlaceholder { return true }
+
+        // Reject pure symbols / punctuation with zero CJK, Latin letters, or digits
+        let hasMeaningfulChar = trimmed.unicodeScalars.contains { scalar in
+            CharacterSet.alphanumerics.contains(scalar) ||
+                (scalar.value >= 0x4E00 && scalar.value <= 0x9FFF) ||
+                (scalar.value >= 0x3400 && scalar.value <= 0x4DBF)
+        }
+        if !hasMeaningfulChar { return true }
+
+        // Reject sleep-sticker / lone ASCII letter OCR artifacts ("Z", "z", "zz", "ZZZ", "x", "I")
+        if matchesRegex(trimmed, pattern: "^(?:[zZ]{1,5}|[A-Za-z])$") {
+            return true
+        }
+
+        // Reject ultra-short fragments (<= 2 chars) containing stray brackets/delimiters (e.g. "小）", "（a", "1)")
+        let strayDelimiters = CharacterSet(charactersIn: "）)（(][}{】】【「」><\\/|_*=·•:：;；,，.。")
+        if trimmed.count <= 2 && trimmed.unicodeScalars.contains(where: { strayDelimiters.contains($0) }) {
+            return true
+        }
+
+        // Reject short fragments (<= 4 chars) with unbalanced closing/opening parentheses or brackets
+        if trimmed.count <= 4 {
+            let openCount = trimmed.filter { "（([【「{".contains($0) }.count
+            let closeCount = trimmed.filter { "）)]】」}".contains($0) }.count
+            if openCount != closeCount {
+                return true
+            }
+        }
+
+        return false
+    }
+
     /// Merges newly recognized OTHER messages into an existing rolling window of recent unique messages (up to `limit`).
     public static func mergeRecentOtherMessages(existing: [String], incoming: [String], limit: Int = 6) -> [String] {
-        var ordered = existing
+        var ordered = existing.filter { !isOcrNoiseFragment($0) }
         for msg in incoming {
             let clean = msg.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !clean.isEmpty, clean != imagePlaceholder else { continue }
+            guard !clean.isEmpty, clean != imagePlaceholder, !isOcrNoiseFragment(clean) else { continue }
             if let idx = ordered.firstIndex(of: clean) {
                 ordered.remove(at: idx)
             }
@@ -764,21 +814,31 @@ public enum ChatScreenshotLayoutParser {
 
     private static func computeReferenceBodyHeight(_ chatLines: [OcrTextLine]) -> Float {
         guard !chatLines.isEmpty else { return 0 }
-        let normalBand = chatLines.filter { $0.heightRatio >= 0.010 && $0.heightRatio <= 0.055 }
-        guard !normalBand.isEmpty else { return 0.016 }
+        // Prefer normal mobile chat body text band [0.018, 0.055] so dense micro-text inside
+        // screenshot-in-screenshot image bubbles (< 0.0165) cannot drag the reference median down.
+        let primaryBand = chatLines.filter { $0.heightRatio >= 0.018 && $0.heightRatio <= 0.055 }
+        let normalBand = primaryBand.isEmpty
+            ? chatLines.filter { $0.heightRatio >= 0.012 && $0.heightRatio <= 0.055 }
+            : primaryBand
+        guard !normalBand.isEmpty else { return 0.020 }
+
         let tintedNormal = normalBand.filter { $0.pixelToneHint != .unknown }
         let pool = tintedNormal.isEmpty ? normalBand : tintedNormal
-        let maxH = pool.map(\.heightRatio).max() ?? 0.02
-        let minH = pool.map(\.heightRatio).min() ?? 0.02
+        let maxH = pool.map(\.heightRatio).max() ?? 0.022
+        let minH = pool.map(\.heightRatio).min() ?? 0.022
         let effectivePool: [OcrTextLine]
-        if minH > 0 && maxH / minH >= 2.0 {
-            let upper = pool.filter { $0.heightRatio >= maxH * 0.60 }
-            effectivePool = upper.count >= 2 ? upper : pool
+        if minH > 0 && maxH / minH >= 1.55 {
+            let upper = pool.filter { $0.heightRatio >= maxH * 0.62 }
+            effectivePool = upper.isEmpty ? pool : upper
         } else {
             effectivePool = pool
         }
         let sorted = effectivePool.map(\.heightRatio).sorted()
-        return sorted[sorted.count / 2]
+        let median = sorted[sorted.count / 2]
+        if maxH >= 0.020 {
+            return max(median, 0.020)
+        }
+        return median
     }
 
     private static func collapseDenseTinyImageBlocks(
@@ -787,14 +847,17 @@ public enum ChatScreenshotLayoutParser {
         referenceBodyHeight: Float
     ) -> [ClassifiedLine] {
         guard !lines.isEmpty, referenceBodyHeight > 0 else { return lines }
-        let tinyThreshold = referenceBodyHeight * tinyImageHeightRatioToBody
-        let maxClusterGap = max(0.030, referenceBodyHeight * 2.2)
+        // Any text significantly smaller than normal chat body lines (or < 0.015 screen height)
+        // is embedded micro-text inside a screenshot image bubble or sticker overlay.
+        let tinyThreshold = max(minValidChatLineHeightRatio, referenceBodyHeight * tinyImageHeightRatioToBody)
+        let maxClusterGap = max(0.032, referenceBodyHeight * 2.4)
 
         var result: [ClassifiedLine] = []
         var i = 0
         while i < lines.count {
             let curr = lines[i]
-            if curr.line.heightRatio >= tinyThreshold || isVoiceDurationToken(curr.text) {
+            let isProtectedQuoteLine = curr.line.heightRatio >= 0.012 && looksLikeQuoteBarText(curr.line.text)
+            if curr.line.heightRatio >= tinyThreshold || isVoiceDurationToken(curr.text) || isProtectedQuoteLine {
                 result.append(curr)
                 i += 1
                 continue
@@ -807,12 +870,13 @@ public enum ChatScreenshotLayoutParser {
             var j = i + 1
             while j < lines.count {
                 let cand = lines[j]
-                if cand.line.heightRatio >= tinyThreshold { break }
+                let candProtectedQuote = cand.line.heightRatio >= 0.012 && looksLikeQuoteBarText(cand.line.text)
+                if cand.line.heightRatio >= tinyThreshold || candProtectedQuote { break }
                 if timestampYs.contains(where: { $0 > lastBottom && $0 < cand.line.topRatio }) { break }
                 let gap = cand.line.topRatio - lastBottom
                 if gap < -0.012 || gap > maxClusterGap { break }
                 let related = cand.speaker == curr.speaker ||
-                    (cand.line.leftRatio <= maxRight + 0.08 && cand.line.rightRatio >= minLeft - 0.08)
+                    (cand.line.leftRatio <= maxRight + 0.12 && cand.line.rightRatio >= minLeft - 0.12)
                 if !related { break }
                 cluster.append(cand)
                 minLeft = min(minLeft, cand.line.leftRatio)
@@ -822,9 +886,7 @@ public enum ChatScreenshotLayoutParser {
             }
 
             let isDenseTinyBlock = cluster.count >= 2 ||
-                (curr.line.heightRatio < referenceBodyHeight * 0.35 &&
-                    curr.text.count >= 10 &&
-                    !looksLikeQuoteBarText(curr.text))
+                (curr.text.count >= 6 && !looksLikeQuoteBarText(curr.text))
 
             if isDenseTinyBlock {
                 let selfCount = cluster.filter { $0.speaker == .selfSpeaker }.count
@@ -838,9 +900,8 @@ public enum ChatScreenshotLayoutParser {
                     pixelToneHint: blockSpeaker == .selfSpeaker ? .selfTint : .otherTint
                 )
                 result.append(ClassifiedLine(line: box, speaker: blockSpeaker, text: imagePlaceholder, isImagePlaceholder: true))
-            } else {
-                result.append(contentsOf: cluster)
             }
+            // Isolated micro-text fragment (e.g. lone "小）" or sticker artifact) is dropped completely!
             i = j
         }
         return result
