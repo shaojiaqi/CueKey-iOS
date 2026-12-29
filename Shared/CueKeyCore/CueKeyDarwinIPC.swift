@@ -337,3 +337,68 @@ public enum KeyboardSecurityGuard {
         needsInputModeSwitchKey
     }
 }
+
+// MARK: - Cross-Process Diagnostic Snapshot & UI Formatters
+
+/// Lightweight atomic diagnostic summary written by Shortcuts AppIntent, ReplayKit Broadcast Extension,
+/// and BackgroundVoiceBridge so HomeTabView can display live 1-line cross-process health.
+public struct CueKeyIpcDiagnostics: Codable, Equatable, Sendable {
+    public var lastShortcutRunEpochMs: Int64
+    public var lastShortcutStatus: String
+    public var lastLiveOcrEpochMs: Int64
+    public var lastLiveOcrLineCount: Int
+    public var lastLiveGatePassed: Bool
+    public var lastLiveStatus: String
+    public var lastVoiceError: String?
+
+    public init(
+        lastShortcutRunEpochMs: Int64 = 0,
+        lastShortcutStatus: String = "未触发",
+        lastLiveOcrEpochMs: Int64 = 0,
+        lastLiveOcrLineCount: Int = 0,
+        lastLiveGatePassed: Bool = false,
+        lastLiveStatus: String = "未开启",
+        lastVoiceError: String? = nil
+    ) {
+        self.lastShortcutRunEpochMs = lastShortcutRunEpochMs
+        self.lastShortcutStatus = lastShortcutStatus
+        self.lastLiveOcrEpochMs = lastLiveOcrEpochMs
+        self.lastLiveOcrLineCount = lastLiveOcrLineCount
+        self.lastLiveGatePassed = lastLiveGatePassed
+        self.lastLiveStatus = lastLiveStatus
+        self.lastVoiceError = lastVoiceError
+    }
+}
+
+/// Pure formatting utilities shared across UIKit keyboard and SwiftUI app (unit-tested in CueKeyCoreTests).
+public enum CueKeyFormatter {
+    /// Formats the keyboard top-bar context pill title without duplicating "通用"
+    /// (e.g., pack "日常朋友·通用" + generic persona -> "日常朋友 · 通用", never "日常朋友·通用 · 通用").
+    public static func formatContextPillTitle(
+        packName: String,
+        personaName: String,
+        isGenericPersona: Bool
+    ) -> String {
+        var basePack = packName.trimmingCharacters(in: .whitespacesAndNewlines)
+        for suffix in ["·通用", " · 通用", "· 通用", " ·通用"] {
+            if basePack.hasSuffix(suffix) {
+                basePack = String(basePack.dropLast(suffix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+                break
+            }
+        }
+        if basePack.isEmpty {
+            basePack = packName.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let personaShort: String
+        if isGenericPersona {
+            personaShort = "通用"
+        } else {
+            let trimmed = personaName.trimmingCharacters(in: .whitespacesAndNewlines)
+            personaShort = trimmed.isEmpty ? "通用" : String(trimmed.prefix(6))
+        }
+        if basePack == personaShort {
+            return basePack
+        }
+        return "\(basePack) · \(personaShort)"
+    }
+}

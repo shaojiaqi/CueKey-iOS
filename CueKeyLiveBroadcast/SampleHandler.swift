@@ -111,13 +111,15 @@ public final class SampleHandler: RPBroadcastSampleHandler {
                         alreadyPrepared: true
                     )
 
+                    let gatePassed = parsed.hasLiveChatContent
                     self.stateLock.lock()
                     var next = self.currentSnapshot
                     next.isBroadcasting = true
                     next.heartbeatAtEpochMs = nowMs
 
-                    // Conversation gate: only persist chat transcript when BOTH OTHER and SELF bubbles exist.
-                    if parsed.hasTwoSidedConversation {
+                    // Relaxed live conversation gate: accepts two-sided chats AND single-side text
+                    // (e.g., SELF sent an image while OTHER sent text bubbles), filtering only system UI.
+                    if gatePassed {
                         let mergedOther = ChatScreenshotLayoutParser.mergeRecentOtherMessages(
                             existing: next.recentOtherMessages,
                             incoming: parsed.latestOtherMessages,
@@ -132,9 +134,22 @@ public final class SampleHandler: RPBroadcastSampleHandler {
                     self.currentSnapshot = next
                     self.stateLock.unlock()
 
-                    self.sharedStore.saveLiveScreenSnapshot(next)
+                    self.sharedStore.saveLiveScreenSnapshot(next, notify: true)
+                    let capturedCount = next.recentOtherMessages.count
+                    self.sharedStore.updateIpcDiagnostics { diag in
+                        diag.lastLiveOcrEpochMs = nowMs
+                        diag.lastLiveOcrLineCount = parsed.rawLineCount
+                        diag.lastLiveGatePassed = gatePassed
+                        diag.lastLiveStatus = capturedCount > 0
+                            ? "监听中(已捕获\(capturedCount)条)"
+                            : "监听中(识别\(parsed.rawLineCount)行·等待聊天气泡)"
+                    }
                 } catch {
                     self.updateHeartbeat(isBroadcasting: true)
+                    self.sharedStore.updateIpcDiagnostics { diag in
+                        diag.lastLiveOcrEpochMs = nowMs
+                        diag.lastLiveStatus = "OCR异常: \(error.localizedDescription)"
+                    }
                 }
             }
         }

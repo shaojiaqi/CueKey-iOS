@@ -15,7 +15,7 @@ public struct AnalyzeScreenshotIntent: AppIntent {
     @Parameter(
         title: "截图",
         description: "自动衔接上一步「截屏」动作的输出",
-        supportedTypeIdentifiers: ["public.image", "public.png", "public.jpeg"],
+        supportedTypeIdentifiers: ["public.image", "public.png", "public.jpeg", "public.heic", "public.heif"],
         inputConnectionBehavior: .connectToPreviousIntentResult
     )
     public var screenshot: IntentFile
@@ -27,29 +27,94 @@ public struct AnalyzeScreenshotIntent: AppIntent {
     public init() {}
 
     public func perform() async throws -> some IntentResult {
-        let imageData = screenshot.data
+        let store = CueKeySharedStore()
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+
+        let imageData = loadScreenshotDataSafely(from: screenshot)
         guard !imageData.isEmpty else {
+            store.updateIpcDiagnostics { diag in
+                diag.lastShortcutRunEpochMs = nowMs
+                diag.lastShortcutStatus = "失败: 未收到截图数据(请检查快捷指令输入连接)"
+            }
             return .result()
         }
 
-        let parsed = try VisionChatOcrEngine.recognizeAndParse(
-            imageData: imageData,
-            maxWidth: VisionChatOcrEngine.defaultMaxWidth,
-            grayscale: false
-        )
+        do {
+            let rawLines = try VisionChatOcrEngine.recognizeLines(
+                imageData: imageData,
+                maxWidth: VisionChatOcrEngine.defaultMaxWidth,
+                grayscale: false
+            )
+            let parsed = ChatScreenshotLayoutParser.parse(rawLines)
 
-        let cache = SharedScreenshotCache(
-            transcript: parsed.formattedTranscript,
-            detectedContactName: parsed.detectedContactName,
-            timestamps: parsed.timestamps,
-            totalCharCount: parsed.totalCharCount,
-            looksLikeImageHeavy: parsed.looksLikeImageHeavy,
-            isGroupChat: parsed.isGroupChat,
-            capturedAtEpochMs: Int64(Date().timeIntervalSince1970 * 1000),
-            sourceLabel: "Shortcuts"
-        )
-        CueKeySharedStore().saveScreenshotCache(cache)
+            // Shortcuts screenshot MUST NEVER drop single-sided or minimal text via conversation gates.
+            let finalTranscript: String
+            let finalCharCount: Int
+            if !parsed.formattedTranscript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                finalTranscript = parsed.formattedTranscript
+                finalCharCount = max(parsed.totalCharCount, finalTranscript.count)
+            } else if !rawLines.isEmpty {
+                let fallbackText = rawLines
+                    .map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+                    .map { "[对方] \($0)" }
+                    .joined(separator: "\n")
+                finalTranscript = fallbackText
+                finalCharCount = fallbackText.count
+            } else {
+                finalTranscript = ""
+                finalCharCount = 0
+            }
+
+            guard !finalTranscript.isEmpty else {
+                store.updateIpcDiagnostics { diag in
+                    diag.lastShortcutRunEpochMs = nowMs
+                    diag.lastShortcutStatus = "失败: 截图(\(imageData.count / 1024)KB)未识别出文字"
+                }
+                return .result()
+            }
+
+            let cache = SharedScreenshotCache(
+                transcript: finalTranscript,
+                detectedContactName: parsed.detectedContactName,
+                timestamps: parsed.timestamps,
+                totalCharCount: finalCharCount,
+                looksLikeImageHeavy: parsed.looksLikeImageHeavy,
+                isGroupChat: parsed.isGroupChat,
+                capturedAtEpochMs: nowMs,
+                sourceLabel: "Shortcuts"
+            )
+            store.saveScreenshotCache(cache, notify: true)
+            store.updateIpcDiagnostics { diag in
+                diag.lastShortcutRunEpochMs = nowMs
+                diag.lastShortcutStatus = "成功: \(finalCharCount)字(\(rawLines.count)行)"
+            }
+        } catch {
+            store.updateIpcDiagnostics { diag in
+                diag.lastShortcutRunEpochMs = nowMs
+                diag.lastShortcutStatus = "失败: \(error.localizedDescription)"
+            }
+        }
         return .result()
+    }
+
+    private func loadScreenshotDataSafely(from file: IntentFile) -> Data {
+        if !file.data.isEmpty {
+            return file.data
+        }
+        if let url = file.fileURL {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer {
+                if scoped { url.stopAccessingSecurityScopedResource() }
+            }
+            if let mapped = try? Data(contentsOf: url, options: .mappedIfSafe), !mapped.isEmpty {
+                return mapped
+            }
+            if let raw = try? Data(contentsOf: url), !raw.isEmpty {
+                return raw
+            }
+        }
+        return Data()
     }
 }
 

@@ -56,6 +56,7 @@ public final class KeyboardViewController: UIInputViewController {
     private var panelState: PanelState = .idle
     private var selectedVoiceMode: VoiceRelayMode = .polish
     private var latestVoiceState: BackgroundVoiceState?
+    private var voicePollTimer: Timer?
     private var lastContextText: String = ""
     private var lastDetectedContactName: String?
     private var clipboardBuffer: [String] = []
@@ -66,6 +67,16 @@ public final class KeyboardViewController: UIInputViewController {
     private var isPickerVisible: Bool = false
     private var isSecureFieldActive: Bool = false
     private var clipboardHasTextHint: Bool = false
+
+    private var isCompactScreen: Bool {
+        UIScreen.main.bounds.height <= 700
+    }
+
+    // Floating Toast Overlay (never pushes down 2x2 grid or Voice dock!)
+    private let toastContainer = UIControl()
+    private let toastIconView = UIImageView()
+    private let toastLabel = UILabel()
+    private var toastHideWorkItem: DispatchWorkItem?
 
     // MARK: - UI Hierarchy
 
@@ -108,6 +119,8 @@ public final class KeyboardViewController: UIInputViewController {
         voiceStateObserver?.invalidate()
         screenshotObserver?.invalidate()
         liveSnapshotObserver?.invalidate()
+        voicePollTimer?.invalidate()
+        toastHideWorkItem?.cancel()
         activeTask?.cancel()
     }
 
@@ -240,7 +253,39 @@ public final class KeyboardViewController: UIInputViewController {
     private func handleDarwinVoiceStateChanged() {
         guard !isSecureFieldActive else { return }
         consumePendingVoiceResultsIfAvailable()
-        if currentTab == .reply, case .idle = panelState {
+        syncVoicePollTimerIfNeeded()
+        renderPanel()
+    }
+
+    private func syncVoicePollTimerIfNeeded() {
+        let active = latestVoiceState?.status == .recording || latestVoiceState?.status == .processing
+        if active {
+            if voicePollTimer == nil {
+                voicePollTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in
+                    DispatchQueue.main.async {
+                        self?.pollActiveVoiceState()
+                    }
+                }
+            }
+        } else {
+            voicePollTimer?.invalidate()
+            voicePollTimer = nil
+        }
+    }
+
+    private func pollActiveVoiceState() {
+        guard !isSecureFieldActive else {
+            voicePollTimer?.invalidate()
+            voicePollTimer = nil
+            return
+        }
+        let prevStatus = latestVoiceState?.status
+        let prevElapsed = latestVoiceState?.elapsedSeconds ?? 0
+        consumePendingVoiceResultsIfAvailable()
+        syncVoicePollTimerIfNeeded()
+        let newStatus = latestVoiceState?.status
+        let newElapsed = latestVoiceState?.elapsedSeconds ?? 0
+        if prevStatus != newStatus || abs(newElapsed - prevElapsed) >= 0.2 {
             renderPanel()
         }
     }
@@ -280,7 +325,8 @@ public final class KeyboardViewController: UIInputViewController {
     private func updateKeyboardHeightConstraint() {
         let screenHeight = UIScreen.main.bounds.height
         let percent = CGFloat(config.normalizedKeyboardHeightPercent()) / 100.0
-        let targetHeight = min(max(screenHeight * percent, 286), 460)
+        let minHeight: CGFloat = isCompactScreen ? 296 : 300
+        let targetHeight = min(max(screenHeight * percent, minHeight), 460)
         if let heightConstraint {
             heightConstraint.constant = targetHeight
             heightConstraint.priority = UILayoutPriority(999)
@@ -296,7 +342,7 @@ public final class KeyboardViewController: UIInputViewController {
 
     private func setupViews() {
         rootStack.axis = .vertical
-        rootStack.spacing = CueKeyMetrics.keyboardSectionSpacing
+        rootStack.spacing = isCompactScreen ? 5 : CueKeyMetrics.keyboardSectionSpacing
         rootStack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(rootStack)
 
@@ -314,6 +360,88 @@ public final class KeyboardViewController: UIInputViewController {
         rootStack.addArrangedSubview(topBar)
         rootStack.addArrangedSubview(contentScrollView)
         rootStack.addArrangedSubview(bottomBar)
+
+        setupFloatingToastOverlay()
+    }
+
+    private func setupFloatingToastOverlay() {
+        toastContainer.isHidden = true
+        toastContainer.alpha = 0
+        toastContainer.layer.cornerRadius = 11
+        toastContainer.layer.borderWidth = CueKeyMetrics.hairlineBorderWidth
+        toastContainer.layer.shadowColor = UIColor.black.cgColor
+        toastContainer.layer.shadowOpacity = 0.14
+        toastContainer.layer.shadowOffset = CGSize(width: 0, height: 2)
+        toastContainer.layer.shadowRadius = 6
+        toastContainer.translatesAutoresizingMaskIntoConstraints = false
+        toastContainer.addTarget(self, action: #selector(handleDismissToast), for: .touchUpInside)
+
+        toastIconView.contentMode = .scaleAspectFit
+        toastIconView.setContentHuggingPriority(.required, for: .horizontal)
+        toastIconView.isUserInteractionEnabled = false
+
+        toastLabel.font = .systemFont(ofSize: 12, weight: .medium)
+        toastLabel.numberOfLines = 2
+        toastLabel.lineBreakMode = .byTruncatingTail
+        toastLabel.isUserInteractionEnabled = false
+
+        let hStack = UIStackView(arrangedSubviews: [toastIconView, toastLabel])
+        hStack.axis = .horizontal
+        hStack.alignment = .center
+        hStack.spacing = 6
+        hStack.isUserInteractionEnabled = false
+        hStack.translatesAutoresizingMaskIntoConstraints = false
+        toastContainer.addSubview(hStack)
+        view.addSubview(toastContainer)
+
+        NSLayoutConstraint.activate([
+            hStack.topAnchor.constraint(equalTo: toastContainer.topAnchor, constant: 8),
+            hStack.bottomAnchor.constraint(equalTo: toastContainer.bottomAnchor, constant: -8),
+            hStack.leadingAnchor.constraint(equalTo: toastContainer.leadingAnchor, constant: 10),
+            hStack.trailingAnchor.constraint(equalTo: toastContainer.trailingAnchor, constant: -10),
+
+            toastContainer.topAnchor.constraint(equalTo: contentScrollView.topAnchor, constant: 4),
+            toastContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12),
+            toastContainer.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12)
+        ])
+    }
+
+    private func showToast(_ message: String, isError: Bool = true) {
+        toastHideWorkItem?.cancel()
+        toastContainer.backgroundColor = isError
+            ? theme.cautionBg.withAlphaComponent(0.96)
+            : theme.cardBackground.withAlphaComponent(0.96)
+        toastContainer.layer.borderColor = (isError ? theme.cautionText : theme.accent).withAlphaComponent(0.45).cgColor
+        toastIconView.image = symbolImage(isError ? CueKeySymbols.warning : CueKeySymbols.checkmark, size: 14, weight: .semibold)
+        toastIconView.tintColor = isError ? theme.cautionText : theme.accent
+        toastLabel.textColor = isError ? theme.cautionText : theme.primaryText
+        toastLabel.text = message
+        toastContainer.isHidden = false
+        view.bringSubviewToFront(toastContainer)
+
+        UIView.animate(withDuration: 0.18) {
+            self.toastContainer.alpha = 1
+        }
+
+        let work = DispatchWorkItem { [weak self] in
+            self?.hideToast()
+        }
+        toastHideWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.5, execute: work)
+    }
+
+    @objc private func handleDismissToast() {
+        hideToast()
+    }
+
+    private func hideToast() {
+        toastHideWorkItem?.cancel()
+        toastHideWorkItem = nil
+        UIView.animate(withDuration: 0.18, animations: {
+            self.toastContainer.alpha = 0
+        }, completion: { _ in
+            self.toastContainer.isHidden = true
+        })
     }
 
     private func setupTopBar() {
@@ -339,16 +467,18 @@ public final class KeyboardViewController: UIInputViewController {
         modeSegment.setContentCompressionResistancePriority(.required, for: .horizontal)
         modeSegment.heightAnchor.constraint(equalToConstant: CueKeyMetrics.topControlHeight).isActive = true
 
-        // Center: flexible 30pt scenario/persona pill with trailing chevron
+        // Center: flexible 30pt scenario/persona pill with trailing chevron (strictly single-line!)
         var pickerCfg = UIButton.Configuration.plain()
         pickerCfg.image = symbolImage(CueKeySymbols.chevronDown, size: 10, weight: .semibold)
         pickerCfg.imagePlacement = .trailing
         pickerCfg.imagePadding = 4
+        pickerCfg.titleLineBreakMode = .byTruncatingTail
         pickerCfg.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 8)
         contextPickerButton.configuration = pickerCfg
         contextPickerButton.layer.cornerRadius = CueKeyMetrics.topControlHeight / 2
         contextPickerButton.layer.borderWidth = CueKeyMetrics.hairlineBorderWidth
         contextPickerButton.clipsToBounds = true
+        contextPickerButton.titleLabel?.numberOfLines = 1
         contextPickerButton.titleLabel?.lineBreakMode = .byTruncatingTail
         contextPickerButton.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         contextPickerButton.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -396,7 +526,7 @@ public final class KeyboardViewController: UIInputViewController {
         contentScrollView.translatesAutoresizingMaskIntoConstraints = false
 
         contentStack.axis = .vertical
-        contentStack.spacing = CueKeyMetrics.idleTileSpacing
+        contentStack.spacing = isCompactScreen ? 6 : CueKeyMetrics.idleTileSpacing
         contentStack.translatesAutoresizingMaskIntoConstraints = false
         contentScrollView.addSubview(contentStack)
 
@@ -478,13 +608,19 @@ public final class KeyboardViewController: UIInputViewController {
         modeSegment.setTitle(strings.modeReply, forSegmentAt: 0)
         modeSegment.setTitle(strings.modeAskAi, forSegmentAt: 1)
 
-        let personaTitle = activePersona.isGeneric ? "通用" : String(activePersona.name.prefix(6))
+        let pillText = CueKeyFormatter.formatContextPillTitle(
+            packName: activePack.name,
+            personaName: activePersona.name,
+            isGenericPersona: activePersona.isGeneric
+        )
         var pickerCfg = contextPickerButton.configuration ?? UIButton.Configuration.plain()
-        var titleAttr = AttributedString("\(activePack.name) · \(personaTitle)")
+        var titleAttr = AttributedString(pillText)
         titleAttr.font = .systemFont(ofSize: 12, weight: .medium)
         pickerCfg.attributedTitle = titleAttr
+        pickerCfg.titleLineBreakMode = .byTruncatingTail
         pickerCfg.baseForegroundColor = theme.primaryText
         contextPickerButton.configuration = pickerCfg
+        contextPickerButton.titleLabel?.numberOfLines = 1
         contextPickerButton.backgroundColor = theme.cardBackground
         contextPickerButton.layer.borderColor = theme.border.cgColor
 
@@ -577,18 +713,15 @@ public final class KeyboardViewController: UIInputViewController {
                 contentStack.addArrangedSubview(makeExtractedFactsCard(pendingExtractedFacts))
             }
         case .error(let msg):
-            contentStack.addArrangedSubview(makeBannerCard(
-                symbol: CueKeySymbols.warning,
-                text: msg,
-                bg: theme.cautionBg,
-                fg: theme.cautionText
-            ))
+            // Reset to idle and show transient error in floating Toast so 2x2 grid & Voice dock are NEVER clipped!
+            panelState = .idle
             renderReplyIdle()
+            showToast(msg, isError: true)
         }
     }
 
     private func renderReplyIdle() {
-        // 1. Optional ReplayKit Live Screen Banner (only when active or has recent messages)
+        // 1. Optional ReplayKit Live Screen Banner (only when captured messages exist)
         let liveSnapshot = sharedStore.loadLiveScreenSnapshot()
         if let snapshot = liveSnapshot,
            snapshot.isHeartbeatAlive() || !snapshot.recentOtherMessages.isEmpty,
@@ -596,18 +729,20 @@ public final class KeyboardViewController: UIInputViewController {
             contentStack.addArrangedSubview(makeLiveScreenCard(snapshot: snapshot, latestMessage: latest))
         }
 
-        // 2. Strict 2x2 Equal Grid (each tile strictly 54pt height, 12pt radius, 8pt spacing)
+        // 2. Strict 2x2 Equal Grid (50pt on compact iPhone SE, 54pt on standard screens)
         let shortcutCache = sharedStore.loadScreenshotCache()
         let liveAlive = liveSnapshot?.isHeartbeatAlive() == true
+        let liveCapturedCount = liveSnapshot?.recentOtherMessages.count ?? 0
         let shotSubtitle: String
         if liveAlive {
-            shotSubtitle = "直播读屏运行中"
+            shotSubtitle = liveCapturedCount > 0 ? "直播中 · 已捕获 \(liveCapturedCount) 条" : "直播中 · 等待聊天气泡"
         } else if let cache = shortcutCache, cache.isFresh() {
             shotSubtitle = "缓存就绪 · \(cache.detectedContactName ?? "最新截图")"
         } else {
             shotSubtitle = "快捷指令缓存 / 直播屏"
         }
 
+        let rowSpacing: CGFloat = isCompactScreen ? 6 : CueKeyMetrics.idleTileSpacing
         let row1 = UIStackView(arrangedSubviews: [
             makeActionTile(
                 symbol: CueKeySymbols.screenshot,
@@ -620,7 +755,7 @@ public final class KeyboardViewController: UIInputViewController {
         ])
         row1.axis = .horizontal
         row1.distribution = .fillEqually
-        row1.spacing = CueKeyMetrics.idleTileSpacing
+        row1.spacing = rowSpacing
 
         let row2 = UIStackView(arrangedSubviews: [
             makeActionTile(
@@ -640,12 +775,12 @@ public final class KeyboardViewController: UIInputViewController {
         ])
         row2.axis = .horizontal
         row2.distribution = .fillEqually
-        row2.spacing = CueKeyMetrics.idleTileSpacing
+        row2.spacing = rowSpacing
 
         contentStack.addArrangedSubview(row1)
         contentStack.addArrangedSubview(row2)
 
-        // 3. Full-width Golden Voice Panel (>= 68pt height, 14pt radius)
+        // 3. Full-width Golden Voice Panel (always visible & unclipped even on iPhone SE!)
         contentStack.addArrangedSubview(makeNoJumpVoicePanel())
     }
 
@@ -796,7 +931,8 @@ public final class KeyboardViewController: UIInputViewController {
         btn.layer.cornerRadius = CueKeyMetrics.idleTileCornerRadius
         btn.layer.borderWidth = CueKeyMetrics.hairlineBorderWidth
         btn.layer.borderColor = (highlighted ? theme.accent.withAlphaComponent(0.5) : theme.border).cgColor
-        btn.heightAnchor.constraint(equalToConstant: CueKeyMetrics.idleTileHeight).isActive = true
+        let tileH: CGFloat = isCompactScreen ? 50 : CueKeyMetrics.idleTileHeight
+        btn.heightAnchor.constraint(equalToConstant: tileH).isActive = true
         btn.addTarget(self, action: action, for: .touchUpInside)
 
         let iconView = UIImageView(image: symbolImage(symbol, size: 18, weight: .medium))
@@ -851,7 +987,8 @@ public final class KeyboardViewController: UIInputViewController {
         container.layer.borderWidth = CueKeyMetrics.hairlineBorderWidth
         container.layer.borderColor = (clipboardHasTextHint ? theme.accent.withAlphaComponent(0.45) : theme.border).cgColor
         container.clipsToBounds = true
-        container.heightAnchor.constraint(equalToConstant: CueKeyMetrics.idleTileHeight).isActive = true
+        let tileH: CGFloat = isCompactScreen ? 50 : CueKeyMetrics.idleTileHeight
+        container.heightAnchor.constraint(equalToConstant: tileH).isActive = true
 
         let titleLabel = UILabel()
         titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
@@ -927,20 +1064,22 @@ public final class KeyboardViewController: UIInputViewController {
         panel.layer.cornerRadius = CueKeyMetrics.voicePanelCornerRadius
         panel.layer.borderWidth = CueKeyMetrics.hairlineBorderWidth
         panel.layer.borderColor = (isRecording ? theme.riskHigh : theme.border).cgColor
-        panel.heightAnchor.constraint(greaterThanOrEqualToConstant: CueKeyMetrics.voicePanelMinHeight).isActive = true
+        let panelMinH: CGFloat = isCompactScreen ? 60 : CueKeyMetrics.voicePanelMinHeight
+        let voiceBtnH: CGFloat = isCompactScreen ? 46 : 52
+        panel.heightAnchor.constraint(greaterThanOrEqualToConstant: panelMinH).isActive = true
 
         // Left: compact 32pt Direct / Polish segmented switch
         let modeControl = UISegmentedControl(items: ["直出", "润色"])
         modeControl.selectedSegmentIndex = (selectedVoiceMode == .direct) ? 0 : 1
         modeControl.addTarget(self, action: #selector(handleVoiceModeSegmentChanged(_:)), for: .valueChanged)
         modeControl.heightAnchor.constraint(equalToConstant: CueKeyMetrics.voiceModeSegmentHeight).isActive = true
-        modeControl.widthAnchor.constraint(equalToConstant: 96).isActive = true
+        modeControl.widthAnchor.constraint(equalToConstant: isCompactScreen ? 88 : 96).isActive = true
         modeControl.isEnabled = !isRecording && !isProcessing
 
         // Right: Primary Voice Action Button with SF Symbol + Status Dot
         let voiceBtn = UIButton(type: .system)
         voiceBtn.layer.cornerRadius = 12
-        voiceBtn.heightAnchor.constraint(equalToConstant: 52).isActive = true
+        voiceBtn.heightAnchor.constraint(equalToConstant: voiceBtnH).isActive = true
         voiceBtn.addTarget(self, action: #selector(handleVoicePrimaryTap), for: .touchUpInside)
 
         if isRecording {
@@ -1583,21 +1722,40 @@ public final class KeyboardViewController: UIInputViewController {
 
     @objc private func handleReadShortcutOrLive() {
         lightHaptic.impactOccurred()
-        if let snapshot = sharedStore.loadLiveScreenSnapshot(),
-           snapshot.isHeartbeatAlive(),
-           let latest = snapshot.latestOtherMessage {
-            applyContactAutoBinding(detectedName: snapshot.detectedContactName)
-            let ctx = snapshot.formattedTranscript.isEmpty ? "[对方] \(latest)" : snapshot.formattedTranscript
-            runReplyPipeline(mode: .screenshotReply, contextText: ctx)
+        // Always read fresh atomic JSON directly from App Group disk
+        let liveSnapshot = sharedStore.loadLiveScreenSnapshot()
+        if let snapshot = liveSnapshot, snapshot.isHeartbeatAlive() {
+            if let latest = snapshot.latestOtherMessage, !latest.isEmpty {
+                applyContactAutoBinding(detectedName: snapshot.detectedContactName)
+                let ctx = snapshot.formattedTranscript.isEmpty ? "[对方] \(latest)" : snapshot.formattedTranscript
+                runReplyPipeline(mode: .screenshotReply, contextText: ctx)
+                return
+            }
+            if !snapshot.formattedTranscript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                applyContactAutoBinding(detectedName: snapshot.detectedContactName)
+                runReplyPipeline(mode: .screenshotReply, contextText: snapshot.formattedTranscript)
+                return
+            }
+        }
+
+        if let cache = sharedStore.loadScreenshotCache(),
+           !cache.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            applyContactAutoBinding(detectedName: cache.detectedContactName)
+            runReplyPipeline(mode: .screenshotReply, contextText: cache.transcript)
             return
         }
-        guard let cache = sharedStore.loadScreenshotCache(), !cache.transcript.isEmpty else {
-            panelState = .error("暂未读取到截图或直播屏缓存。请先触发「轻点背面 / 快捷指令」或开启直播读屏，或直接点右侧剪贴板图标。")
-            renderPanel()
-            return
+
+        if liveSnapshot?.isHeartbeatAlive() == true {
+            let diag = sharedStore.loadIpcDiagnostics()
+            showToast("直播运行中(\(diag.lastLiveStatus))，请切到聊天界面停留 2 秒再点。", isError: true)
+        } else {
+            let diag = sharedStore.loadIpcDiagnostics()
+            if diag.lastShortcutRunEpochMs > 0 && diag.lastShortcutStatus.hasPrefix("失败") {
+                showToast("快捷指令\(diag.lastShortcutStatus)", isError: true)
+            } else {
+                showToast("暂未读取到截图或直播屏缓存，请先轻点背面截屏、开启直播或点右侧剪贴板。", isError: true)
+            }
         }
-        applyContactAutoBinding(detectedName: cache.detectedContactName)
-        runReplyPipeline(mode: .screenshotReply, contextText: cache.transcript)
     }
 
     @objc private func handleAnalyzeLiveLatest() {
@@ -1657,6 +1815,7 @@ public final class KeyboardViewController: UIInputViewController {
             optimistic.statusMessage = "正在转写…"
             optimistic.updatedAtEpochMs = Int64(Date().timeIntervalSince1970 * 1000)
             latestVoiceState = optimistic
+            syncVoicePollTimerIfNeeded()
             renderPanel()
             return
         }
@@ -1673,6 +1832,7 @@ public final class KeyboardViewController: UIInputViewController {
                 mode: selectedVoiceMode,
                 statusMessage: "正在聆听…"
             )
+            syncVoicePollTimerIfNeeded()
             renderPanel()
             return
         }
@@ -1697,7 +1857,7 @@ public final class KeyboardViewController: UIInputViewController {
                     sharedStore.markBackgroundVoiceStateConsumed(sessionId: bgState.sessionId)
                     latestVoiceState?.consumed = true
                     if let err = bgState.errorMessage, !err.isEmpty {
-                        panelState = .error(err)
+                        showToast(err, isError: true)
                     }
                     return
                 default:

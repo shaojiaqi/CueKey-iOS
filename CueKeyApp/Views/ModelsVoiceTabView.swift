@@ -148,24 +148,32 @@ struct ModelsVoiceTabView: View {
                     .frame(minHeight: 54)
             }
 
-            HStack {
+            HStack(spacing: 12) {
                 Button {
                     appState.saveConfig()
                     appState.saveSecrets()
                     appState.activeVoiceRelayMode = .direct
                 } label: {
-                    Label("试录 · 语音直出", systemImage: "mic.fill")
+                    Label("试录直出", systemImage: CueKeySymbols.mic)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                        .frame(maxWidth: .infinity, minHeight: 36, maxHeight: 36)
                 }
                 .buttonStyle(.bordered)
+                .frame(maxWidth: .infinity, minHeight: CueKeyMetrics.appButtonHeight, maxHeight: CueKeyMetrics.appButtonHeight)
 
                 Button {
                     appState.saveConfig()
                     appState.saveSecrets()
                     appState.activeVoiceRelayMode = .polish
                 } label: {
-                    Label("试录 · 语音润色", systemImage: "sparkles")
+                    Label("试录润色", systemImage: CueKeySymbols.icebreaker)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                        .frame(maxWidth: .infinity, minHeight: 36, maxHeight: 36)
                 }
                 .buttonStyle(.borderedProminent)
+                .frame(maxWidth: .infinity, minHeight: CueKeyMetrics.appButtonHeight, maxHeight: CueKeyMetrics.appButtonHeight)
             }
         } header: {
             Text("语音接力与 20ms 本地静音过滤")

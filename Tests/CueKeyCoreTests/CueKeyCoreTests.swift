@@ -567,6 +567,86 @@ final class CueKeyCoreTests: XCTestCase {
         XCTAssertTrue(KeyboardSecurityGuard.shouldShowInKeyboardSwitchKey(needsInputModeSwitchKey: true))
         XCTAssertFalse(KeyboardSecurityGuard.shouldShowInKeyboardSwitchKey(needsInputModeSwitchKey: false))
     }
+
+    // MARK: - 13. Single-Side Chat OCR (Image on Right + Text on Left), Unified Atomic IPC, Pill Title Deduplication
+
+    func testReplayKitSingleSideTextWithImageNotDropped() {
+        // Exact real-device scenario: right side is SELF image (no text), left side has OTHER text bubbles
+        let lines: [OcrTextLine] = [
+            OcrTextLine(text: "16:08", leftRatio: 0.05, topRatio: 0.01, rightRatio: 0.16, bottomRatio: 0.03),
+            OcrTextLine(text: "林晚", leftRatio: 0.42, topRatio: 0.055, rightRatio: 0.58, bottomRatio: 0.082),
+            OcrTextLine(text: "哇哦，输入法么", leftRatio: 0.16, topRatio: 0.46, rightRatio: 0.56, bottomRatio: 0.495, pixelToneHint: .otherTint),
+            OcrTextLine(text: "还有合规性页面审核", leftRatio: 0.16, topRatio: 0.54, rightRatio: 0.64, bottomRatio: 0.575, pixelToneHint: .otherTint),
+            OcrTextLine(text: "按住 说话", leftRatio: 0.35, topRatio: 0.91, rightRatio: 0.65, bottomRatio: 0.945)
+        ]
+
+        let parsed = ChatScreenshotLayoutParser.parse(lines)
+        XCTAssertEqual(parsed.detectedContactName, "林晚")
+        XCTAssertFalse(parsed.hasTwoSidedConversation) // Strict two-sided is false because right side is image
+        XCTAssertTrue(parsed.hasLiveChatContent)       // Relaxed live gate MUST pass!
+        XCTAssertEqual(parsed.latestOtherMessages, ["哇哦，输入法么", "还有合规性页面审核"])
+
+        // Settings page must still be rejected by live gate
+        let settingsLines: [OcrTextLine] = [
+            OcrTextLine(text: "设置", leftRatio: 0.44, topRatio: 0.055, rightRatio: 0.56, bottomRatio: 0.082),
+            OcrTextLine(text: "飞行模式", leftRatio: 0.16, topRatio: 0.18, rightRatio: 0.45, bottomRatio: 0.21),
+            OcrTextLine(text: "无线局域网", leftRatio: 0.16, topRatio: 0.24, rightRatio: 0.48, bottomRatio: 0.27),
+            OcrTextLine(text: "蓝牙", leftRatio: 0.16, topRatio: 0.30, rightRatio: 0.35, bottomRatio: 0.33)
+        ]
+        XCTAssertFalse(ChatScreenshotLayoutParser.parse(settingsLines).hasLiveChatContent)
+    }
+
+    func testSharedStoreUnifiedAtomicPathAcrossAllThreeProcesses() {
+        let sharedIpcDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CueKeyUnifiedIPC-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: sharedIpcDir) }
+
+        let suite = "chat.jiaqi.cuekey.unified.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let shortcutProcessStore = CueKeySharedStore(userDefaults: defaults, keychainFallback: nil, ipcDirectory: sharedIpcDir)
+        let broadcastProcessStore = CueKeySharedStore(userDefaults: defaults, keychainFallback: nil, ipcDirectory: sharedIpcDir)
+        let keyboardProcessStore = CueKeySharedStore(userDefaults: defaults, keychainFallback: nil, ipcDirectory: sharedIpcDir)
+
+        XCTAssertEqual(shortcutProcessStore.ipcDirectoryPath, keyboardProcessStore.ipcDirectoryPath)
+        XCTAssertEqual(broadcastProcessStore.ipcDirectoryPath, keyboardProcessStore.ipcDirectoryPath)
+
+        // Shortcuts writes screenshot cache -> Keyboard reads identical atomic file
+        shortcutProcessStore.saveScreenshotCache(
+            SharedScreenshotCache(transcript: "[对方] 哇哦，输入法么", detectedContactName: "好友", totalCharCount: 7),
+            notify: false
+        )
+        XCTAssertEqual(keyboardProcessStore.loadScreenshotCache()?.transcript, "[对方] 哇哦，输入法么")
+
+        // ReplayKit writes live snapshot + diagnostics -> Keyboard reads identical atomic files
+        broadcastProcessStore.saveLiveScreenSnapshot(
+            LiveScreenSnapshot(isBroadcasting: true, detectedContactName: "好友", formattedTranscript: "[对方] 还有合规性页面审核", recentOtherMessages: ["哇哦，输入法么", "还有合规性页面审核"]),
+            notify: false
+        )
+        broadcastProcessStore.updateIpcDiagnostics { diag in
+            diag.lastLiveStatus = "监听中(已捕获2条)"
+            diag.lastLiveOcrLineCount = 5
+            diag.lastLiveGatePassed = true
+        }
+        XCTAssertEqual(keyboardProcessStore.loadLiveScreenSnapshot()?.recentOtherMessages.count, 2)
+        XCTAssertEqual(keyboardProcessStore.loadIpcDiagnostics().lastLiveStatus, "监听中(已捕获2条)")
+    }
+
+    func testContextPillTitleDeduplication() {
+        XCTAssertEqual(
+            CueKeyFormatter.formatContextPillTitle(packName: "日常朋友·通用", personaName: "通用（不绑定特定人）", isGenericPersona: true),
+            "日常朋友 · 通用"
+        )
+        XCTAssertEqual(
+            CueKeyFormatter.formatContextPillTitle(packName: "日常朋友·通用", personaName: "林晚（好感期）", isGenericPersona: false),
+            "日常朋友 · 林晚（好感期"
+        )
+        XCTAssertEqual(
+            CueKeyFormatter.formatContextPillTitle(packName: "恋爱社交", personaName: "通用", isGenericPersona: true),
+            "恋爱社交 · 通用"
+        )
+    }
 }
 
 private final class MockLlmGateway: LlmGateway, @unchecked Sendable {

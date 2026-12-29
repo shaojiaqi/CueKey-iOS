@@ -72,14 +72,57 @@ public struct ParsedChatScreenshot: Codable, Equatable, Sendable {
     public let rawLineCount: Int
     public let timestamps: [String]
     public let isGroupChat: Bool
+    public let hasDetectedBottomInputBar: Bool
+    public let hasDetectedOwnKeyboard: Bool
 
-    /// Conversation gate for ReplayKit Live Broadcast mode:
-    /// Requires both OTHER (left) and SELF (right) bubbles in view so home screens/articles/feeds
-    /// never pollute the live snapshot.
+    public init(
+        detectedContactName: String?,
+        messages: [ParsedChatMessage],
+        formattedTranscript: String,
+        totalCharCount: Int,
+        looksLikeImageHeavy: Bool,
+        rawLineCount: Int,
+        timestamps: [String],
+        isGroupChat: Bool,
+        hasDetectedBottomInputBar: Bool = false,
+        hasDetectedOwnKeyboard: Bool = false
+    ) {
+        self.detectedContactName = detectedContactName
+        self.messages = messages
+        self.formattedTranscript = formattedTranscript
+        self.totalCharCount = totalCharCount
+        self.looksLikeImageHeavy = looksLikeImageHeavy
+        self.rawLineCount = rawLineCount
+        self.timestamps = timestamps
+        self.isGroupChat = isGroupChat
+        self.hasDetectedBottomInputBar = hasDetectedBottomInputBar
+        self.hasDetectedOwnKeyboard = hasDetectedOwnKeyboard
+    }
+
+    /// Strict two-sided check (both OTHER and SELF text bubbles present).
     public var hasTwoSidedConversation: Bool {
         let hasOther = messages.contains { $0.speaker == .other && $0.text != ChatScreenshotLayoutParser.imagePlaceholder }
         let hasSelf = messages.contains { $0.speaker == .selfSpeaker && $0.text != ChatScreenshotLayoutParser.imagePlaceholder }
         return hasOther && hasSelf
+    }
+
+    /// Relaxed ReplayKit live conversation gate:
+    /// Accepts both two-sided chats AND realistic single-side text chats (e.g., SELF sent an image
+    /// with no text while OTHER sent text bubbles, or OTHER sent multiple opening messages) as long
+    /// as chat UI frame signals exist (contact header, timestamp, bottom input bar, own keyboard,
+    /// or image bubble) and the screen is not iOS Settings / Home / non-chat system UI.
+    public var hasLiveChatContent: Bool {
+        if hasTwoSidedConversation { return true }
+        let validOther = messages.filter { $0.speaker == .other && $0.text != ChatScreenshotLayoutParser.imagePlaceholder }
+        guard !validOther.isEmpty else { return false }
+        let hasAnySelf = messages.contains { $0.speaker == .selfSpeaker }
+        let hasChatFrameSignal = hasAnySelf
+            || detectedContactName != nil
+            || !timestamps.isEmpty
+            || hasDetectedBottomInputBar
+            || hasDetectedOwnKeyboard
+        guard hasChatFrameSignal else { return false }
+        return !ChatScreenshotLayoutParser.looksLikeNonChatSystemPage(messages: messages, contactName: detectedContactName)
     }
 
     public var latestOtherMessages: [String] {
@@ -262,8 +305,23 @@ public enum ChatScreenshotLayoutParser {
             looksLikeImageHeavy: totalChars < imageHeavyCharThreshold,
             rawLineCount: cleaned.count,
             timestamps: timestampLines.map(\.text),
-            isGroupChat: headerResult.isGroupChat || messages.contains { !($0.senderName ?? "").isEmpty }
+            isGroupChat: headerResult.isGroupChat || messages.contains { !($0.senderName ?? "").isEmpty },
+            hasDetectedBottomInputBar: dynamicBottomInputY != nil,
+            hasDetectedOwnKeyboard: ownKeyboardCutoffY != nil
         )
+    }
+
+    /// Filters obvious non-chat system pages (e.g. iOS Settings or SpringBoard Home Screen).
+    public static func looksLikeNonChatSystemPage(messages: [ParsedChatMessage], contactName: String?) -> Bool {
+        let systemTitles: Set<String> = ["设置", "Settings", "通用", "General", "快捷指令", "Shortcuts", "App Store"]
+        if let name = contactName?.trimmingCharacters(in: .whitespacesAndNewlines), systemTitles.contains(name) {
+            return true
+        }
+        let settingsTokens = ["飞行模式", "无线局域网", "蓝牙", "蜂窝网络", "个人热点", "通知", "专注模式", "屏幕使用时间", "通用", "控制中心", "Airplane Mode", "Wi-Fi", "Bluetooth", "Cellular"]
+        let hitCount = messages.filter { msg in
+            settingsTokens.contains { msg.text == $0 || msg.text.hasPrefix($0) }
+        }.count
+        return hitCount >= 3
     }
 
     /// Merges newly recognized OTHER messages into an existing rolling window of recent unique messages (up to `limit`).

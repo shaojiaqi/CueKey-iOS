@@ -17,6 +17,7 @@ struct HomeTabView: View {
             ScrollView {
                 VStack(spacing: CueKeyMetrics.appSectionSpacing) {
                     heroHeader
+                    ipcDiagnosticStrip
                     backgroundVoiceCard
                     keyboardStatusCard
                     shortcutsGuideCard
@@ -43,6 +44,58 @@ struct HomeTabView: View {
 
     private var backgroundVoiceCard: some View {
         BackgroundVoiceStatusCard(bridge: appState.backgroundVoiceBridge)
+    }
+
+    private var ipcDiagnosticStrip: some View {
+        let store = appState.sharedStore
+        let diag = store.loadIpcDiagnostics()
+        let groupText = store.isAppGroupAvailable ? "正常" : "降级"
+
+        let shotText: String = {
+            if let cache = appState.latestScreenshotCache {
+                let age = max(0, Int(Date().timeIntervalSince1970 - Double(cache.capturedAtEpochMs) / 1000.0))
+                return "\(age)秒前(\(cache.totalCharCount)字)"
+            }
+            return diag.lastShortcutRunEpochMs > 0 ? diag.lastShortcutStatus : "无"
+        }()
+
+        let liveText: String = {
+            if let snap = appState.liveScreenSnapshot, snap.isHeartbeatAlive() {
+                return "监听中(\(snap.recentOtherMessages.count)条)"
+            }
+            return diag.lastLiveStatus.isEmpty ? "未开启" : diag.lastLiveStatus
+        }()
+
+        let voiceText: String = {
+            if appState.backgroundVoiceBridge.isChannelActive {
+                if let err = diag.lastVoiceError, !err.isEmpty {
+                    return "就绪(上次:\(String(err.prefix(12))))"
+                }
+                return "就绪"
+            }
+            return diag.lastVoiceError.map { "未激活(\(String($0.prefix(12))))" } ?? "未激活"
+        }()
+
+        return HStack(spacing: 8) {
+            Image(systemName: "waveform.path.ecg")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.tint)
+            Text("App Group: \(groupText) · 捷径: \(shotText) · 直播: \(liveText) · 语音: \(voiceText)")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+            Spacer(minLength: 4)
+            Button {
+                appState.refreshDiagnostics()
+            } label: {
+                Image(systemName: CueKeySymbols.refresh)
+                    .font(.caption.weight(.semibold))
+            }
+            .buttonStyle(.borderless)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
     }
 
     private var heroHeader: some View {

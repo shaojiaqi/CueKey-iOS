@@ -174,6 +174,7 @@ public final class CueKeySharedStore: @unchecked Sendable {
         static let voiceCommand = "cuekey.v1.voiceCommand"
         static let backgroundVoiceState = "cuekey.v1.backgroundVoiceState"
         static let backgroundVoiceHeartbeat = "cuekey.v1.backgroundVoiceHeartbeat"
+        static let ipcDiagnostics = "cuekey.v1.ipcDiagnostics"
         static let keyboardHasFullAccess = "cuekey.v1.keyboardHasFullAccess"
         static let keyboardLastSeenEpochMs = "cuekey.v1.keyboardLastSeenEpochMs"
     }
@@ -185,6 +186,7 @@ public final class CueKeySharedStore: @unchecked Sendable {
         static let voiceCommand = "voice_command.json"
         static let backgroundVoiceState = "voice_state.json"
         static let backgroundVoiceHeartbeat = "voice_heartbeat.json"
+        static let ipcDiagnostics = "ipc_diagnostics.json"
     }
 
     public static let sharedStateKeychainService = "chat.jiaqi.cuekey.sharedstate"
@@ -226,6 +228,14 @@ public final class CueKeySharedStore: @unchecked Sendable {
 
     public var isUsingKeychainFallback: Bool {
         !hasAppGroupAccess && keychainFallback != nil
+    }
+
+    public var isAppGroupAvailable: Bool {
+        hasAppGroupAccess && atomicStore != nil
+    }
+
+    public var ipcDirectoryPath: String? {
+        atomicStore?.baseDirectory.path
     }
 
     private func writeData(_ data: Data, forKey key: String) {
@@ -508,6 +518,29 @@ public final class CueKeySharedStore: @unchecked Sendable {
         }
         guard let data = readData(forKey: Keys.backgroundVoiceHeartbeat) else { return nil }
         return try? decoder.decode(BackgroundVoiceHeartbeat.self, from: data)
+    }
+
+    // MARK: Cross-Process Diagnostics (Atomic File)
+
+    public func loadIpcDiagnostics() -> CueKeyIpcDiagnostics {
+        if let atomicStore, let loaded = atomicStore.read(CueKeyIpcDiagnostics.self, fileName: AtomicFiles.ipcDiagnostics) {
+            return loaded
+        }
+        if let data = readData(forKey: Keys.ipcDiagnostics),
+           let decoded = try? decoder.decode(CueKeyIpcDiagnostics.self, from: data) {
+            return decoded
+        }
+        return CueKeyIpcDiagnostics()
+    }
+
+    public func updateIpcDiagnostics(_ mutate: (inout CueKeyIpcDiagnostics) -> Void) {
+        var diag = loadIpcDiagnostics()
+        mutate(&diag)
+        if let atomicStore {
+            atomicStore.write(diag, fileName: AtomicFiles.ipcDiagnostics)
+        } else if let data = try? encoder.encode(diag) {
+            writeData(data, forKey: Keys.ipcDiagnostics)
+        }
     }
 
     // MARK: Keyboard Status Diagnostics
