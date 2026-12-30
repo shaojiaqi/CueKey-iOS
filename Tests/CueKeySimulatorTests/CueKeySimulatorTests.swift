@@ -1640,7 +1640,9 @@ final class CueKeySimulatorTests: XCTestCase {
         let deviceConfigs: [(width: CGFloat, height: CGFloat, style: UIUserInterfaceStyle, needsSwitch: Bool, compact: Bool, tag: String)] = [
             (375, 667, .light, true, true, "se375_light"),
             (375, 667, .dark, true, true, "se375_dark"),
-            (402, 874, .light, false, false, "pro402_light")
+            (402, 874, .light, false, false, "pro402_light"),
+            (440, 956, .light, false, false, "promax440_light"),
+            (440, 956, .dark, false, false, "promax440_dark")
         ]
 
         var verifiedStates = 0
@@ -1716,7 +1718,7 @@ final class CueKeySimulatorTests: XCTestCase {
                         assertBottomBarLayoutClean(kb: kb, expectedWidth: dev.width, expectGlobeVisible: dev.needsSwitch, context: ctx)
                         verifiedStates += 1
 
-                        // Capture visual regression screenshots for critical stacked SE 375pt states
+                        // Capture visual regression screenshots for critical stacked SE 375pt & Pro Max 440pt states
                         if dev.tag == "se375_light" && fullAccess && liveMode == .liveActive && symMode == .symbolsExpanded {
                             captureKeyboardPNG(kb, name: "matrix_01_se375_live_active_symbols_light")
                         } else if dev.tag == "se375_light" && !fullAccess && liveMode == .liveActive && symMode == .symbolsExpanded {
@@ -1725,6 +1727,14 @@ final class CueKeySimulatorTests: XCTestCase {
                             captureKeyboardPNG(kb, name: "matrix_03_se375_live_stopped_stale_hidden_light")
                         } else if dev.tag == "se375_dark" && fullAccess && liveMode == .liveActive && symMode == .numericExpanded {
                             captureKeyboardPNG(kb, name: "matrix_04_se375_live_active_numeric_dark")
+                        } else if dev.tag == "promax440_light" && fullAccess && liveMode == .liveOff && symMode == .collapsed {
+                            captureKeyboardPNG(kb, name: "promax440_01_idle_light")
+                        } else if dev.tag == "promax440_dark" && fullAccess && liveMode == .liveOff && symMode == .collapsed {
+                            captureKeyboardPNG(kb, name: "promax440_02_idle_dark")
+                        } else if dev.tag == "promax440_light" && fullAccess && liveMode == .liveActive && symMode == .symbolsExpanded {
+                            captureKeyboardPNG(kb, name: "promax440_03_live_symbols_light")
+                        } else if dev.tag == "promax440_dark" && fullAccess && liveMode == .liveActive && symMode == .numericExpanded {
+                            captureKeyboardPNG(kb, name: "promax440_04_live_numeric_dark")
                         }
                     }
                 }
@@ -1753,6 +1763,9 @@ final class CueKeySimulatorTests: XCTestCase {
                             proxy.isSecureTextEntry = false
                             kb.debugSetResult(sampleResp)
                             assertNoClippingOrOverlap(in: kb, requireFullVerticalFit: false, context: ctx)
+                            if dev.tag == "promax440_light" && fullAccess && symMode == .collapsed {
+                                captureKeyboardPNG(kb, name: "promax440_05_result_light")
+                            }
                         case .askAi:
                             proxy.isSecureTextEntry = false
                             kb.debugSetAskAi(turns: [
@@ -1776,7 +1789,7 @@ final class CueKeySimulatorTests: XCTestCase {
             }
         }
 
-        XCTAssertGreaterThanOrEqual(verifiedStates, 120, "Combinatorial matrix must verify >= 120 combined states; got \(verifiedStates)")
+        XCTAssertGreaterThanOrEqual(verifiedStates, 200, "Combinatorial matrix must verify >= 200 combined states including 440pt Pro Max; got \(verifiedStates)")
     }
 
     func testLayer2Deterministic200StepFsmRandomWalk() {
@@ -2204,5 +2217,268 @@ final class CueKeySimulatorTests: XCTestCase {
         XCTAssertTrue(s8.formattedTranscript.contains("[时间: 昨天 23:40]"))
         XCTAssertTrue(s8.formattedTranscript.contains("[时间: 今天 09:15]"))
         XCTAssertTrue(s8.hasTwoSidedConversation)
+    }
+
+    // MARK: - 16. iPhone 16 Pro Max (440x956 @3x = 1320x2868) OCR Scale, Avatar Rail & Voice Visual Tests
+
+    /// Renders a 1:1 440x956 @3x WeChat screenshot where 40pt avatars sit at narrower screen-width ratios
+    /// (`x in [0.027, 0.118]` left, `[0.882, 0.973]` right) and 16pt chat lines span ~0.019..0.022 of 956pt height.
+    private func renderProMax440x956WeChatScreenshot(darkMode: Bool) -> Data {
+        let size = CGSize(width: 440, height: 956)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 3.0
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
+
+        let canvasColor = darkMode
+            ? UIColor(red: 0x11 / 255.0, green: 0x11 / 255.0, blue: 0x11 / 255.0, alpha: 1)
+            : UIColor(red: 0xED / 255.0, green: 0xED / 255.0, blue: 0xED / 255.0, alpha: 1)
+        let selfBubbleColor = darkMode
+            ? UIColor(red: 0x3E / 255.0, green: 0xB5 / 255.0, blue: 0x75 / 255.0, alpha: 1)
+            : UIColor(red: 0x95 / 255.0, green: 0xEC / 255.0, blue: 0x69 / 255.0, alpha: 1)
+        let otherBubbleColor = darkMode
+            ? UIColor(red: 0x2C / 255.0, green: 0x2C / 255.0, blue: 0x2C / 255.0, alpha: 1)
+            : UIColor.white
+        let selfTextColor = darkMode ? UIColor(white: 0.06, alpha: 1) : UIColor(white: 0.08, alpha: 1)
+        let otherTextColor = darkMode ? UIColor(white: 0.92, alpha: 1) : UIColor(white: 0.08, alpha: 1)
+        let headerTextColor = darkMode ? UIColor.white : UIColor.black
+
+        let img = renderer.image { ctx in
+            let cg = ctx.cgContext
+            canvasColor.setFill()
+            cg.fill(CGRect(origin: .zero, size: size))
+
+            // Dynamic Island status bar (y: 18) + nav bar header (y: 64)
+            NSString(string: "09:41").draw(at: CGPoint(x: 28, y: 18), withAttributes: [
+                .font: UIFont.systemFont(ofSize: 15, weight: .semibold),
+                .foregroundColor: headerTextColor
+            ])
+            NSString(string: "林溪").draw(at: CGPoint(x: 202, y: 64), withAttributes: [
+                .font: UIFont.systemFont(ofSize: 17, weight: .semibold),
+                .foregroundColor: headerTextColor
+            ])
+            NSString(string: "下午 7:20").draw(at: CGPoint(x: 188, y: 120), withAttributes: [
+                .font: UIFont.systemFont(ofSize: 12),
+                .foregroundColor: UIColor.gray
+            ])
+
+            let bodyFont = UIFont.systemFont(ofSize: 16.5, weight: .regular)
+            let selfAttrs: [NSAttributedString.Key: Any] = [.font: bodyFont, .foregroundColor: selfTextColor]
+            let otherAttrs: [NSAttributedString.Key: Any] = [.font: bodyFont, .foregroundColor: otherTextColor]
+            let selfAvatarColor = UIColor(red: 0.24, green: 0.48, blue: 0.76, alpha: 1)
+            let otherAvatarColor = UIColor(red: 0.78, green: 0.42, blue: 0.36, alpha: 1)
+
+            // 1. Wide multi-line SELF green bubble on 440pt screen (x: 78..374, right 40pt avatar at x: 388..428)
+            selfBubbleColor.setFill()
+            UIBezierPath(roundedRect: CGRect(x: 78, y: 166, width: 296, height: 68), cornerRadius: 8).fill()
+            selfAvatarColor.setFill()
+            UIBezierPath(roundedRect: CGRect(x: 388, y: 166, width: 40, height: 40), cornerRadius: 6).fill()
+            NSString(string: "今天还在港岛办公室赶项目，抽空").draw(at: CGPoint(x: 90, y: 176), withAttributes: selfAttrs)
+            NSString(string: "看看").draw(at: CGPoint(x: 90, y: 202), withAttributes: selfAttrs)
+
+            // 2. OTHER bubble on left (x: 64..358, left 40pt avatar at x: 12..52)
+            otherBubbleColor.setFill()
+            UIBezierPath(roundedRect: CGRect(x: 64, y: 268, width: 294, height: 44), cornerRadius: 8).fill()
+            otherAvatarColor.setFill()
+            UIBezierPath(roundedRect: CGRect(x: 12, y: 268, width: 40, height: 40), cornerRadius: 6).fill()
+            NSString(string: "太厉害啦，一个人当好几个人用").draw(at: CGPoint(x: 76, y: 279), withAttributes: otherAttrs)
+
+            // Bottom input bar
+            let barColor = darkMode ? UIColor(white: 0.14, alpha: 1) : UIColor(white: 0.96, alpha: 1)
+            barColor.setFill()
+            cg.fill(CGRect(x: 0, y: 882, width: 440, height: 74))
+            NSString(string: "按住 说话").draw(at: CGPoint(x: 186, y: 900), withAttributes: [
+                .font: UIFont.systemFont(ofSize: 13),
+                .foregroundColor: UIColor.gray
+            ])
+        }
+        return img.pngData() ?? Data()
+    }
+
+    private func renderProMax440x956GroupQuoteScreenshot() -> Data {
+        let size = CGSize(width: 440, height: 956)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 3.0
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
+
+        let canvas = UIColor(red: 0xED / 255.0, green: 0xED / 255.0, blue: 0xED / 255.0, alpha: 1)
+        let green = UIColor(red: 0x95 / 255.0, green: 0xEC / 255.0, blue: 0x69 / 255.0, alpha: 1)
+        let quoteBg = UIColor(red: 0xE2 / 255.0, green: 0xE2 / 255.0, blue: 0xE2 / 255.0, alpha: 1)
+
+        let img = renderer.image { ctx in
+            canvas.setFill()
+            ctx.cgContext.fill(CGRect(origin: .zero, size: size))
+
+            NSString(string: "09:41").draw(at: CGPoint(x: 28, y: 18), withAttributes: [.font: UIFont.systemFont(ofSize: 15, weight: .semibold)])
+            NSString(string: "Slow Productivity Lab (19)").draw(at: CGPoint(x: 112, y: 64), withAttributes: [.font: UIFont.systemFont(ofSize: 16.5, weight: .semibold)])
+
+            // Pinned group announcement banner directly under nav bar
+            UIColor.white.setFill()
+            UIBezierPath(roundedRect: CGRect(x: 12, y: 104, width: 416, height: 40), cornerRadius: 8).fill()
+            NSString(string: "Alex: hello 各位小伙伴～！ 我想了想，还是需...").draw(at: CGPoint(x: 26, y: 115), withAttributes: [
+                .font: UIFont.systemFont(ofSize: 14),
+                .foregroundColor: UIColor(white: 0.22, alpha: 1)
+            ])
+
+            // Wide SELF green bubble + right 40pt avatar
+            green.setFill()
+            UIBezierPath(roundedRect: CGRect(x: 78, y: 190, width: 296, height: 94), cornerRadius: 8).fill()
+            UIColor(red: 0.24, green: 0.48, blue: 0.76, alpha: 1).setFill()
+            UIBezierPath(roundedRect: CGRect(x: 388, y: 190, width: 40, height: 40), cornerRadius: 6).fill()
+            let bodyAttrs: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 16.5), .foregroundColor: UIColor(white: 0.08, alpha: 1)]
+            NSString(string: "昨天睡着了，不知道在打什么了").draw(at: CGPoint(x: 90, y: 200), withAttributes: bodyAttrs)
+            NSString(string: "开发者账号没有认证被封了").draw(at: CGPoint(x: 90, y: 226), withAttributes: bodyAttrs)
+            NSString(string: "要重新注册一个").draw(at: CGPoint(x: 90, y: 252), withAttributes: bodyAttrs)
+
+            // Attached light-gray quote box directly below SELF green bubble
+            quoteBg.setFill()
+            UIBezierPath(roundedRect: CGRect(x: 78, y: 290, width: 296, height: 42), cornerRadius: 6).fill()
+            NSString(string: "Alex：另外还有应用商店账号被限制的问题").draw(at: CGPoint(x: 88, y: 302), withAttributes: [
+                .font: UIFont.systemFont(ofSize: 13.5),
+                .foregroundColor: UIColor(white: 0.36, alpha: 1)
+            ])
+
+            UIColor(white: 0.96, alpha: 1).setFill()
+            ctx.cgContext.fill(CGRect(x: 0, y: 882, width: 440, height: 74))
+            NSString(string: "按住 说话").draw(at: CGPoint(x: 186, y: 900), withAttributes: [.font: UIFont.systemFont(ofSize: 13), .foregroundColor: UIColor.gray])
+        }
+        return img.pngData() ?? Data()
+    }
+
+    private func renderProMax440x956MicroTextScreenshot() -> Data {
+        let size = CGSize(width: 440, height: 956)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 3.0
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
+
+        let canvas = UIColor(red: 0xED / 255.0, green: 0xED / 255.0, blue: 0xED / 255.0, alpha: 1)
+        let green = UIColor(red: 0x95 / 255.0, green: 0xEC / 255.0, blue: 0x69 / 255.0, alpha: 1)
+        let darkText = UIColor(white: 0.08, alpha: 1)
+
+        let img = renderer.image { ctx in
+            canvas.setFill()
+            ctx.cgContext.fill(CGRect(origin: .zero, size: size))
+
+            NSString(string: "09:41").draw(at: CGPoint(x: 28, y: 18), withAttributes: [.font: UIFont.systemFont(ofSize: 15, weight: .semibold)])
+            NSString(string: "林溪").draw(at: CGPoint(x: 202, y: 64), withAttributes: [.font: UIFont.systemFont(ofSize: 17, weight: .semibold)])
+
+            // 1. OTHER white bubble
+            UIColor.white.setFill()
+            UIBezierPath(roundedRect: CGRect(x: 64, y: 136, width: 280, height: 44), cornerRadius: 8).fill()
+            UIColor(red: 0.78, green: 0.42, blue: 0.36, alpha: 1).setFill()
+            UIBezierPath(roundedRect: CGRect(x: 12, y: 136, width: 40, height: 40), cornerRadius: 6).fill()
+            NSString(string: "嗯嗯，那我睡了，你也早点休息").draw(at: CGPoint(x: 76, y: 148), withAttributes: [.font: UIFont.systemFont(ofSize: 16.5), .foregroundColor: darkText])
+
+            // 2. Sleep sticker ("晚安" giant + "ZZZ")
+            UIColor(red: 0.99, green: 0.91, blue: 0.76, alpha: 1).setFill()
+            UIBezierPath(roundedRect: CGRect(x: 64, y: 196, width: 132, height: 112), cornerRadius: 12).fill()
+            NSString(string: "晚安").draw(at: CGPoint(x: 76, y: 222), withAttributes: [
+                .font: UIFont.systemFont(ofSize: 56, weight: .heavy),
+                .foregroundColor: UIColor(red: 0.52, green: 0.28, blue: 0.14, alpha: 1)
+            ])
+            NSString(string: "ZZZ").draw(at: CGPoint(x: 156, y: 202), withAttributes: [.font: UIFont.systemFont(ofSize: 11, weight: .bold), .foregroundColor: UIColor.darkGray])
+
+            // 3. Embedded phone screenshot image bubble (dense 7.5pt micro-text including "小）")
+            UIColor(white: 0.98, alpha: 1).setFill()
+            UIBezierPath(roundedRect: CGRect(x: 236, y: 332, width: 138, height: 210), cornerRadius: 8).fill()
+            UIColor(red: 0.24, green: 0.48, blue: 0.76, alpha: 1).setFill()
+            UIBezierPath(roundedRect: CGRect(x: 388, y: 332, width: 40, height: 40), cornerRadius: 6).fill()
+            let microAttrs: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 7.5), .foregroundColor: UIColor(white: 0.18, alpha: 1)]
+            let microLines = ["Orca Mobile Workspace", "Worker Build 16 Status", "All 33 Tests Passed", "小）", "Sync Completed 08:15", "Ready For Next Task"]
+            for (idx, line) in microLines.enumerated() {
+                NSString(string: line).draw(at: CGPoint(x: 246, y: 344 + idx * 17), withAttributes: microAttrs)
+            }
+
+            // 4. SELF green bubble below screenshot image
+            green.setFill()
+            UIBezierPath(roundedRect: CGRect(x: 102, y: 566, width: 272, height: 44), cornerRadius: 8).fill()
+            UIColor(red: 0.24, green: 0.48, blue: 0.76, alpha: 1).setFill()
+            UIBezierPath(roundedRect: CGRect(x: 388, y: 566, width: 40, height: 40), cornerRadius: 6).fill()
+            NSString(string: "早上好，你的设备是什么型号的？").draw(at: CGPoint(x: 114, y: 578), withAttributes: [.font: UIFont.systemFont(ofSize: 16.5), .foregroundColor: darkText])
+
+            UIColor(white: 0.96, alpha: 1).setFill()
+            ctx.cgContext.fill(CGRect(x: 0, y: 882, width: 440, height: 74))
+            NSString(string: "按住 说话").draw(at: CGPoint(x: 186, y: 900), withAttributes: [.font: UIFont.systemFont(ofSize: 13), .foregroundColor: UIColor.gray])
+        }
+        return img.pngData() ?? Data()
+    }
+
+    func testProMax440x956OcrScaleAvatarRailAndVoiceHeroVisuals() throws {
+        // 1. 440x956 @3x Light, Dark, and Grayscale avatar-rail + wide SELF green bubble + 2-char tail ("看看")
+        let lightPng = renderProMax440x956WeChatScreenshot(darkMode: false)
+        try? lightPng.write(to: screenshotOutputDir.appendingPathComponent("ocr_promax440_light.png"))
+        let lightLines = try VisionChatOcrEngine.recognizeLines(imageData: lightPng, grayscale: false)
+        let lightParsed = ChatScreenshotLayoutParser.parse(lightLines)
+        XCTAssertEqual(lightLines.first(where: { $0.text.contains("办公室") })?.pixelToneHint, .selfTint)
+        XCTAssertEqual(lightLines.first(where: { $0.text.contains("太厉害") })?.pixelToneHint, .otherTint)
+        XCTAssertTrue(
+            lightParsed.messages.contains(where: { $0.speaker == .selfSpeaker && $0.text.contains("办公室") && $0.text.contains("看看") }),
+            "Pro Max 440x956 Light SELF wide bubble + 2-char tail must merge into [我]; got \(lightParsed.formattedTranscript)"
+        )
+        XCTAssertTrue(lightParsed.messages.contains(where: { $0.speaker == .other && $0.text.contains("太厉害") }))
+
+        let darkPng = renderProMax440x956WeChatScreenshot(darkMode: true)
+        let darkParsed = try VisionChatOcrEngine.recognizeAndParse(imageData: darkPng, grayscale: false)
+        XCTAssertTrue(
+            darkParsed.messages.contains(where: { $0.speaker == .selfSpeaker && $0.text.contains("办公室") && $0.text.contains("看看") }),
+            "Pro Max 440x956 Dark SELF wide bubble + 2-char tail must merge into [我]; got \(darkParsed.formattedTranscript)"
+        )
+        XCTAssertTrue(darkParsed.messages.contains(where: { $0.speaker == .other && $0.text.contains("太厉害") }))
+
+        // Grayscale Signal B avatar-rail check on 440pt wide screen (40pt avatars occupy narrower x in [0.027, 0.118] / [0.882, 0.973])
+        let grayLines = try VisionChatOcrEngine.recognizeLines(imageData: lightPng, grayscale: true)
+        let grayParsed = ChatScreenshotLayoutParser.parse(grayLines)
+        XCTAssertEqual(
+            grayLines.first(where: { $0.text.contains("办公室") })?.pixelToneHint,
+            .selfTint,
+            "Pro Max 440pt grayscale right avatar column must detect .selfTint"
+        )
+        XCTAssertEqual(
+            grayLines.first(where: { $0.text.contains("太厉害") })?.pixelToneHint,
+            .otherTint,
+            "Pro Max 440pt grayscale left avatar column must detect .otherTint"
+        )
+        XCTAssertTrue(
+            grayParsed.messages.contains(where: { $0.speaker == .selfSpeaker && $0.text.contains("办公室") && $0.text.contains("看看") }),
+            "Pro Max 440pt grayscale fallback must attribute SELF + 2-char tail to [我]; got \(grayParsed.formattedTranscript)"
+        )
+
+        // 2. 440x956 @3x Group Pinned Announcement + Attached Light-Gray Quote Box
+        let groupPng = renderProMax440x956GroupQuoteScreenshot()
+        try? groupPng.write(to: screenshotOutputDir.appendingPathComponent("ocr_promax440_group_quote.png"))
+        let groupParsed = try VisionChatOcrEngine.recognizeAndParse(imageData: groupPng, grayscale: false)
+        XCTAssertTrue(groupParsed.isGroupChat)
+        XCTAssertFalse(groupParsed.formattedTranscript.contains("各位小伙伴"))
+        XCTAssertTrue(groupParsed.messages.filter { $0.speaker == .other }.isEmpty, "Pro Max group gray quote box must attach to [我]; got \(groupParsed.formattedTranscript)")
+        XCTAssertTrue(groupParsed.messages.last?.text.contains("（引用：") == true, "Pro Max quote box missing （引用：）; got \(groupParsed.formattedTranscript)")
+
+        // 3. 440x956 @3x Screenshot-in-Screenshot Micro-Text + Sticker Noise
+        let microPng = renderProMax440x956MicroTextScreenshot()
+        try? microPng.write(to: screenshotOutputDir.appendingPathComponent("ocr_promax440_microtext.png"))
+        let microParsed = try VisionChatOcrEngine.recognizeAndParse(imageData: microPng, grayscale: false)
+        XCTAssertTrue(microParsed.latestOtherMessages.contains(where: { $0.contains("早点休息") || $0.contains("我睡了") }), "Pro Max microtext case lost real OTHER text: \(microParsed.formattedTranscript)")
+        XCTAssertFalse(microParsed.formattedTranscript.contains("小）"), "Pro Max leaked '小）': \(microParsed.formattedTranscript)")
+        XCTAssertFalse(microParsed.formattedTranscript.contains("ZZZ"), "Pro Max leaked 'ZZZ': \(microParsed.formattedTranscript)")
+        XCTAssertFalse(microParsed.formattedTranscript.contains("产品评审群"), "Pro Max leaked embedded micro-text: \(microParsed.formattedTranscript)")
+        XCTAssertTrue(microParsed.messages.contains(where: { $0.speaker == .selfSpeaker && $0.text.contains("早上好") }))
+
+        // 4. Pro Max 440pt Voice Hero states (Ready, Holding Recording, Slide-Up Red Cancel, Processing)
+        let (_, kbVoice, _) = makeHostedKeyboard(width: 440, screenHeight: 956, style: .light, hasFullAccess: true, needsSwitchKey: false)
+        kbVoice.debugCompactScreenOverride = false
+        kbVoice.debugSetVoiceChannelState(online: true, keepAliveEnabled: true, idleTimeoutSeconds: 60)
+        kbVoice.debugSimulateVoiceTouchDown()
+        assertNoClippingOrOverlap(in: kbVoice, requireFullVerticalFit: true, context: "promax440_voice_holding")
+        captureKeyboardPNG(kbVoice, name: "promax440_06_voice_holding_light")
+
+        kbVoice.debugSimulateVoiceDragUp(points: 75)
+        assertNoClippingOrOverlap(in: kbVoice, requireFullVerticalFit: true, context: "promax440_voice_cancel")
+        captureKeyboardPNG(kbVoice, name: "promax440_07_voice_cancel_light")
+
+        _ = kbVoice.debugSimulateVoiceRelease(elapsedSeconds: 1.2, wasSystemCancelled: false)
+        kbVoice.debugSetVoiceProcessing(mode: .polish)
+        assertNoClippingOrOverlap(in: kbVoice, requireFullVerticalFit: true, context: "promax440_voice_processing")
+        captureKeyboardPNG(kbVoice, name: "promax440_08_voice_processing_light")
     }
 }

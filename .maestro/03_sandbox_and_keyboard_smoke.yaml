@@ -28,7 +28,10 @@ name: Sandbox Input and Keyboard Smoke
 - inputText: " OK"
 - takeScreenshot: "maestro_06_sandbox_input"
 
-# Dismiss keyboard and verify main UI remains responsive
+# Dismiss keyboard (works whether system QWERTY or CueKeyKeyboard is active) and verify main UI remains responsive
+- tapOn:
+    text: "收起键盘"
+    optional: true
 - hideKeyboard
 - tapOn: "外观与系统"
 - assertVisible: "外观与系统"

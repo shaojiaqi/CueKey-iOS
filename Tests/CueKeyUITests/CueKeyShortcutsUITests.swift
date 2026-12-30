@@ -115,17 +115,39 @@ final class CueKeyShortcutsUITests: XCTestCase {
             "Real CueKeyKeyboard.appex crashed or flash-switched back to system QWERTY on initial launch!"
         )
 
+        // 1b. Tap CueKey's bottom-left "@符" / "@#" toggle to exercise collapsible quick symbol bar in real .appex
+        let symToggle = app.buttons.matching(NSPredicate(format: "label == '@符' OR label == '@#'")).firstMatch
+        if symToggle.waitForExistence(timeout: 2) && symToggle.isHittable {
+            symToggle.tap()
+            sleep(1)
+            saveScreen("appex_real_keyboard_symbols_expanded")
+            // Tap "@" to verify real cross-process text insertion, then collapse back
+            let atKey = app.buttons["@"].firstMatch
+            if atKey.exists && atKey.isHittable {
+                atKey.tap()
+                usleep(300_000)
+            }
+            symToggle.tap()
+            sleep(1)
+        }
+
         // 2. Repeatedly switch out to system keyboard and back into CueKeyKeyboard.appex (2 full cycles)
+        let globePredicate = NSPredicate(format: "label CONTAINS[c] 'Next keyboard' OR label CONTAINS '下一个键盘' OR label == '切键盘'")
         for cycle in 1...2 {
-            // Tap CueKey's bottom Globe key (4th of 5 icon buttons on bottom utility bar: x≈0.54, y≈0.955)
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.54, dy: 0.955)).tap()
+            // Full-screen Pro Max exposes system "Next keyboard" globe in bottom chrome; SE 3 uses in-keyboard globe
+            let outGlobe = app.buttons.matching(globePredicate).firstMatch
+            if outGlobe.waitForExistence(timeout: 2) && outGlobe.isHittable {
+                outGlobe.tap()
+            } else {
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.54, dy: 0.955)).tap()
+            }
             sleep(2)
             saveScreen("appex_switch_out_cycle_\(cycle)")
 
-            // Now tap system keyboard's Globe key ("Next keyboard") to switch back into CueKeyKeyboard.appex
-            let sysGlobe = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Next keyboard' OR label CONTAINS '下一个键盘'")).firstMatch
-            if sysGlobe.waitForExistence(timeout: 3) && sysGlobe.isHittable {
-                sysGlobe.tap()
+            // Tap system keyboard's Globe key ("Next keyboard") to switch back into CueKeyKeyboard.appex
+            let backGlobe = app.buttons.matching(globePredicate).firstMatch
+            if backGlobe.waitForExistence(timeout: 3) && backGlobe.isHittable {
+                backGlobe.tap()
             } else {
                 app.coordinate(withNormalizedOffset: CGVector(dx: 0.19, dy: 0.955)).tap()
             }

@@ -661,7 +661,21 @@ public final class KeyboardViewController: UIInputViewController {
         let screenHeight = UIScreen.main.bounds.height
         let percent = CGFloat(config.normalizedKeyboardHeightPercent()) / 100.0
         let minHeight: CGFloat = isCompactScreen ? 296 : 300
-        let baseHeight = min(max(screenHeight * percent, minHeight), 460)
+        let rawPercentHeight = max(screenHeight * percent, minHeight)
+
+        // On tall 6.7"-6.9" Pro Max screens (e.g. 440x956pt), 46% of 956pt is 440pt (+74pt system globe bar = 514pt),
+        // which leaves ~135pt of dead empty space below the Voice Hero panel in Idle/Loading/Password states.
+        // Cap Idle/Loading/Password baseHeight snugly around natural content height while preserving tall height
+        // for scrollable Result / Ask AI candidate cards.
+        let isScrollableRichPanel = !isSecureFieldActive && (currentTab == .askAi || !isCurrentlyIdle)
+        let idleCap: CGFloat = {
+            let delta = CGFloat(config.normalizedKeyboardHeightPercent() - AiConfig.defaultKeyboardHeightPercent) * 2.0
+            return min(max(316 + delta, 300), 356)
+        }()
+        let baseHeight = isScrollableRichPanel
+            ? min(rawPercentHeight, 440)
+            : min(rawPercentHeight, idleCap)
+
         let sectionGap: CGFloat = isCompactScreen ? 5 : CueKeyMetrics.keyboardSectionSpacing
         let quickSymbolExtra: CGFloat = isQuickSymbolBarExpanded ? (CueKeyMetrics.quickSymbolBarHeight + sectionGap) : 0
         let hasActiveLiveBanner = (currentTab == .reply && isCurrentlyIdle && activeLiveBannerContext() != nil)
