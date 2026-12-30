@@ -8,14 +8,14 @@
 [![Release](https://img.shields.io/github/v/release/shaojiaqi/CueKey-iOS?style=flat-square&color=4f6f44)](https://github.com/shaojiaqi/CueKey-iOS/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-iOS%2017.0%2B%20(SwiftUI%20%2B%20UIKit)-0a84ff?style=flat-square&logo=apple&logoColor=white)](#快速開始與安裝方式)
-[![QA Gate](https://img.shields.io/badge/QA%20Gate-33%20Core%20%2B%20210%20UI%20States%20%2B%20Maestro-brightgreen?style=flat-square)](#工程質素門禁)
+[![QA Gate](https://img.shields.io/badge/QA%20Gate-36%20Core%20%2B%20210%20UI%20States%20%2B%2015%20OCR%20%2B%20Maestro-brightgreen?style=flat-square)](#工程質素門禁)
 [![Android 版](https://img.shields.io/badge/Android%20%E7%89%88-shaojiaqi%2FCueKey-3ddc84?style=flat-square&logo=android&logoColor=white)](https://github.com/shaojiaqi/CueKey)
 
 [English](README.md) | [简体中文](README.zh-CN.md) | **繁體中文（香港）**
 
 **[🚀 加入 TestFlight 公開測試（公測上限 200 人）](https://testflight.apple.com/join/AKhtmvSK)** · [5 分鐘上手指南（iOS）](https://jiaqi.chat/cuekey/guide/#ios) · [產品介紹頁](https://jiaqi.chat/cuekey/) · [中文技術手冊](https://confluence.jiaqi.chat/pages/viewpage.action?pageId=161153045)
 
-[Release 下載 (v1.1.13)](https://github.com/shaojiaqi/CueKey-iOS/releases/latest) · [Android 同源版](https://github.com/shaojiaqi/CueKey) · [核心能力](#核心能力) · [實測截圖](#模擬器實測截圖) · [系統架構](#系統架構) · [快速開始與安裝](#快速開始與安裝方式) · [私隱承諾](#私隱與安全承諾)
+[Release 下載 (v1.2.0)](https://github.com/shaojiaqi/CueKey-iOS/releases/latest) · [Android 同源版](https://github.com/shaojiaqi/CueKey) · [核心能力](#核心能力) · [實測截圖](#模擬器實測截圖) · [系統架構](#系統架構) · [快速開始與安裝](#快速開始與安裝方式) · [私隱承諾](#私隱與安全承諾)
 
 </div>
 
@@ -27,7 +27,7 @@
 
 **佢唔係乜嘢：** CueKey **唔係** 用嚟取代系統 26 鍵全鍵盤手打長文嘅一般輸入法，而係專注語境研判、跨語言第一人稱語音潤飾、`@符`/數字快捷微調與隨處「問 AI」嘅副駕鍵盤。需要連續手動打字時，輕點左下角地球掣即可一鍵切回系統鍵盤。
 
-> **低記憶體與合規架構：** `CueKeyKeyboard.appex` 以 **純 UIKit** 編寫，嚴守 iOS 鍵盤擴充 `<50–60 MB` 記憶體紅線；主 App 採用 4 Tab SwiftUI 卡片設計；核心演算法抽離為純 Foundation/Vision 模組 `CueKeyCore`。
+> **低記憶體與合規架構：** `CueKeyKeyboard.appex` 以 **純 UIKit** 編寫，並將 Apple Vision OCR 物理拆包為獨立 `CueKeyVision` 模組，實測獨立鍵盤進程物理記憶體穩定於 **~33 MB**（遠低於 iOS `<50–60 MB` Jetsam 紅線）；主 App 採用 4 Tab SwiftUI 卡片設計；核心演算法位於 `CueKeyCore`。
 
 ---
 
@@ -42,7 +42,9 @@
   - 自動注入裝置當日日期與時段作為時間錨點，準確理解「尋晚」「聽日」等跨日時間詞；
   - 偵測對話最後一條氣泡係咪自己發出（`isLastMessageFromSelf`），自動鎖定第一人稱順延補充視角，唔會誤將自己講過嘅說話當成對方。
 - **7 條去 AI 味規則與自然標點**：零複述原話、單拍口語短句、中文多小句以 `，` / `？` 自然斷句、非正式場合自動去掉句尾書面句號 `。`，戀愛場景預設提供 3 槽位異構候選。
-- **跨語言核對與安全上屏**：局勢研判與淺灰母語回譯始終以你揀選嘅介面語言呈現（支援 App 內獨立切換簡中 / 港式粵語 / English），**點按候選嚴格只插入目標語正文，絕不誤發回譯**。
+- **發前分寸脈搏（`<0.1ms` 端側即時雷達）**：輸入草稿時即時偵測中/港/美敏感號碼、急促追問、職場過度承諾與深夜長文，零網絡原位溫和提醒。
+- **建議留白一鍵收起鍵盤 + 首屏自動建檔記憶**：日常/職場客套收尾時提供「建議留白 · 收起鍵盤」克制離場膠囊；OCR 捕捉新偏好時於研判卡下方首屏提供一鍵「建檔記住」。
+- **8 語種 OCR + 跨語言核對與安全上屏**：Apple Vision 離線 OCR 支援 8 語種自動偵測；局勢研判與淺灰母語回譯始終以你揀選嘅介面語言呈現，**點按候選嚴格只插入目標語正文，絕不誤發回譯**。
 
 ### 2. 雙通道私隱讀屏與 Apple Vision 離線 OCR
 - **捷徑 + 輕點背面 / 動作按鈕（推薦）**：隨 App 附帶經 Apple 簽名嘅 `.shortcut`（`CueKeyAnalyzeScreenshot.shortcut`）一鍵匯入，透過 `AnalyzeScreenshotIntent` 直接喺記憶體內完成 **Apple Vision 離線 OCR**，**絕不寫入系統相簿**。

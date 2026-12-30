@@ -8,14 +8,14 @@
 [![Release](https://img.shields.io/github/v/release/shaojiaqi/CueKey-iOS?style=flat-square&color=4f6f44)](https://github.com/shaojiaqi/CueKey-iOS/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-iOS%2017.0%2B%20(SwiftUI%20%2B%20UIKit)-0a84ff?style=flat-square&logo=apple&logoColor=white)](#quick-start--installation)
-[![QA Gate](https://img.shields.io/badge/QA%20Gate-33%20Core%20%2B%20210%20UI%20States%20%2B%20Maestro-brightgreen?style=flat-square)](#engineering-quality-gate)
+[![QA Gate](https://img.shields.io/badge/QA%20Gate-36%20Core%20%2B%20210%20UI%20States%20%2B%2015%20OCR%20%2B%20Maestro-brightgreen?style=flat-square)](#engineering-quality-gate)
 [![Android Companion](https://img.shields.io/badge/Android%20Version-shaojiaqi%2FCueKey-3ddc84?style=flat-square&logo=android&logoColor=white)](https://github.com/shaojiaqi/CueKey)
 
 **English** | [简体中文](README.zh-CN.md) | [繁體中文（香港）](README.zh-TW.md)
 
 **[🚀 Join TestFlight Public Beta (up to 200 testers)](https://testflight.apple.com/join/AKhtmvSK)** · [5-Min Guide (iOS)](https://jiaqi.chat/en/cuekey/guide/#ios) · [Product Page](https://jiaqi.chat/cuekey/) · [Chinese Tech Handbook](https://confluence.jiaqi.chat/pages/viewpage.action?pageId=161153045)
 
-[Releases (v1.1.13)](https://github.com/shaojiaqi/CueKey-iOS/releases/latest) · [Android Edition](https://github.com/shaojiaqi/CueKey) · [Capabilities](#capabilities) · [Screenshots](#simulator-screenshots) · [Architecture](#architecture) · [Quick Start](#quick-start--installation) · [Privacy Pledge](#privacy--security-pledge)
+[Releases (v1.2.0)](https://github.com/shaojiaqi/CueKey-iOS/releases/latest) · [Android Edition](https://github.com/shaojiaqi/CueKey) · [Capabilities](#capabilities) · [Screenshots](#simulator-screenshots) · [Architecture](#architecture) · [Quick Start](#quick-start--installation) · [Privacy Pledge](#privacy--security-pledge)
 
 </div>
 
@@ -27,7 +27,7 @@
 
 **What it is NOT:** CueKey is **not** a 26-key QWERTY replacement for Apple's system keyboard when typing long paragraphs manually. It is a focused sidekick keyboard for context judgment, cross-lingual voice polishing, collapsible `@`/punctuation/number micro-editing, and in-place "Ask AI" queries. Tap the Globe key whenever you want to switch back to your system keyboard.
 
-> **Memory & Compliance First:** `CueKeyKeyboard.appex` is written in **pure UIKit** to stay comfortably under iOS's strict `<50–60 MB` keyboard memory ceiling. The 4-Tab companion app is SwiftUI, and all core logic lives in the zero-UI `CueKeyCore` module.
+> **Memory & Compliance First:** `CueKeyKeyboard.appex` is written in **pure UIKit** with Vision OCR physically decoupled into `CueKeyVision`, keeping live `.appex` footprint at **~33 MB** (well under iOS's `<50–60 MB` keyboard Jetsam ceiling). The 4-Tab companion app is SwiftUI, and all core logic lives in `CueKeyCore`.
 
 ---
 
@@ -42,7 +42,9 @@
   - Injects real device date/time anchors for accurate cross-day time reasoning ("tonight" vs "yesterday").
   - Detects when the latest bubble in a chat is from *yourself* (`isLastMessageFromSelf`) and locks drafting to natural first-person follow-up instead of misattributing your own words to the other person.
 - **De-AI Rules & Punctuation Discipline**: Zero parroting, single-beat natural phrasing, proper Chinese intra-sentence punctuation (`，` / `？` instead of space-separated clauses), informal trailing period (`。`) stripping, and 3-slot heterogeneous dating options.
-- **Cross-Lingual Verification**: Situational analysis and light-gray back-translations always render in your chosen UI language (`zh-Hans` / `zh-HK` / `en`), while tapping any candidate **strictly inserts only the target-language text**.
+- **On-Device Pre-Send Draft Pulse (`<0.1ms`, Zero Network)**: Live `textDidChange` detection catches PII numbers (CN/HK/US), chasing/interrogation tone, workplace over-promises, and late-night essays right inside the keyboard tile before you send.
+- **Restrained "No-Reply" Close Pill & Above-the-Fold Auto-Memory**: Surfaces a one-tap `[Dismiss Keyboard]` sage capsule when a polite closing doesn't need a reply, plus a one-tap above-the-fold `[Save Profile]` pill whenever OCR spots a new contact preference.
+- **Cross-Lingual Verification (8-Language OCR + Auto-Follow)**: Apple Vision OCR supports 8 languages (`zh-Hans`, `zh-Hant`, `en`, `ja`, `ko`, `fr`, `es`, `de`) with automatic language detection; situational analysis and light-gray back-translations always render in your UI language while tapping any candidate **strictly inserts only the target-language text**.
 
 ### 2. Dual-Channel Privacy Screen Reading
 - **Shortcuts + Back Tap / Action Button (Recommended)**: Bundled with an Apple-signed `.shortcut` (`CueKeyAnalyzeScreenshot.shortcut`) for one-tap import. Triggers `AnalyzeScreenshotIntent` (`AppIntent`) to run **Apple Vision on-device offline OCR** strictly in memory — **0 Photos library writes**.
@@ -61,7 +63,7 @@
 - **App Store Guideline 4.4.1 Compliance**: Automatically hides AI actions on password/OTP fields, adapts bottom toolbar layout for both home-button devices (iPhone SE 3 375pt) and full-screen iPhones (iPhone 16 Pro Max 440pt), and supports trilingual UI switching (`简体中文` / `繁體中文（香港）` / `English`) independent of iOS system language.
 
 ### 5. 100% Cross-Platform Backup Compatibility with CueKey Android
-- Export and import `cuekey-backup.json` directly between **CueKey-iOS `v1.1.13`** and **[CueKey Android `v2.4.1+`](https://github.com/shaojiaqi/CueKey)** (configs, `SelfProfile`, contact personas, and ScenarioPacks). All API keys are strictly stripped on export and isolated in iOS Keychain.
+- Export and import `cuekey-backup.json` directly between **CueKey-iOS `v1.2.0`** and **[CueKey Android `v2.4.1+`](https://github.com/shaojiaqi/CueKey)** (configs, `SelfProfile`, contact personas, and ScenarioPacks). All API keys are strictly stripped on export and isolated in iOS Keychain.
 - Cross-platform parity is guarded by a shared golden differential corpus (`Tests/CueKeyCoreTests/Fixtures/shared_golden_corpus.json`) plus 2×100 deterministic property tests.
 
 ---
