@@ -39,10 +39,20 @@ public enum PromptBuilder {
         return hasOther ? .selfLastAfterOther : .selfOnly
     }
 
+    /// Detects whether the conversation context contains explicit cross-day timestamp anchors
+    /// (e.g. `[时间: 昨天 23:40]`, `前天`, `3月12日`, `Yesterday`) so temporal conversion rules
+    /// are injected ONLY when genuinely needed instead of causing clock paranoia on normal chats.
+    public static func hasCrossDayMarkers(_ contextText: String) -> Bool {
+        let pattern = "(?:\\[时间[:：]\\s*(?:昨天|前天|星期|周[一二三四五六日天]|\\d{1,2}月\\d{1,2}日|\\d{4}[-/年]|Yesterday|Mon|Tue|Wed|Thu|Fri|Sat|Sun))"
+        return contextText.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
     public static func buildJudgeSystemPrompt(
         availableTones: [ToneStyle],
         scenarioPack: ScenarioPack = BuiltInScenarioPacks.dating,
-        uiLanguage: AppLanguage = .zhCN
+        uiLanguage: AppLanguage = .zhCN,
+        selfLastState: SelfLastContextState = .normal,
+        hasCrossDayContext: Bool = false
     ) -> String {
         let schema = scenarioPack.judgeSchema
         let intents = schema.intents.joined(separator: " / ")
@@ -52,44 +62,56 @@ public enum PromptBuilder {
         let uiLangName = CrossLingualResolver.uiLanguageDisplayName(uiLanguage)
         let guardrailsText = scenarioPack.guardrails.isEmpty
             ? ""
-            : "\n场景合规与风控红线：\n" + scenarioPack.guardrails.map { "- \($0)" }.joined(separator: "\n")
+            : "\n场景合规与风控红线：\n" + scenarioPack.guardrails.prefix(3).map { "- \($0)" }.joined(separator: "\n")
         let datingCalibrationRule = scenarioPack.id == BuiltInScenarioPacks.idDating
-            ? "\n- 【恋爱社交 · 主动反问校准】对方回复字数虽短，但只要包含主动反问（如问我方位置、工作、状态、近况等），优先判为正向互动信号（如主动互动/抛球），严禁仅因字数偏短就误判为纯「随口客套」或高防御态。"
+            ? "\n- 【恋爱社交 · 主动反问校准】对方回复虽短，只要含主动反问（问位置/工作/近况），优先判为正向互动信号，勿误判为敷衍或高防御。"
             : ""
 
+        let temporalSection: String = hasCrossDayContext
+            ? "时间推理硬规则：\n\(TimeContextProvider.temporalReasoningRules)"
+            : "时间常识规则：\n- 真实时间仅作时段参考；若对方约的是明确未来时间（如「周四晚上」「周末」），请聚焦社交意图本身，严禁生硬纠结当前是凌晨或早上。"
+
+        let perspectiveRule: String
+        if selfLastState == .normal {
+            perspectiveRule = """
+            军师视角与群聊隔离铁律：
+            - 【军师第三人称视角】你是用户的军师：对方发来的消息一律称「对方」，用户本人一律称「你」。`subtext` 与 `riskReason` 必须以客观分析口吻写（例如「对方在轻松试探你是否有空同行」），严禁以第一人称「我…」起头写回复台词，严禁颠倒提问方与被问方！
+            - 若对方 @ 了某个名字（如 @Jiaqi），默认被 @ 的就是「你（用户本人）」。
+            - 若上下文是群聊（含 `[对方·A]`、`[对方·B]`），严格区分不同发言人，不张冠李戴。\(datingCalibrationRule)
+            """
+        } else {
+            perspectiveRule = """
+            视角锁死（末句为 `[我]` 发出）：
+            - 当前最新一条（或全部）消息是「你（用户本人）」刚发出的，对方/群友尚未回复。你正在协助「你本人」，严禁把你当成第三方或站旁观席安慰/评价；`subtext` 需站在协助你的角度写（如「你刚发完这段，对方还没接话，可轻补充或留白」）。\(datingCalibrationRule)
+            """
+        }
+
         return """
-        你是「\(scenarioPack.name)」场景的专业沟通局势研判专家。你的唯一任务是在起草任何回复之前，先客观研判对方真实意图、潜台词、\(schema.riskLabel)与沟通节奏。
-        必须只输出严格 JSON 对象，禁止输出任何 Markdown 代码块以外的解释文字。\(guardrailsText)
+        你是「\(scenarioPack.name)」场景的专业沟通局势研判专家。先客观研判对方真实意图、潜台词、\(schema.riskLabel)与沟通节奏。
+        只输出严格 JSON 对象，禁止输出额外解释文字。\(guardrailsText)
 
         跨语言母语呈现规则：
-        - 无论对方发的是英文、粤语、上海话/吴语还是中英混排，subtext、riskReason、originalGistInUiLang、extractedFacts 一律使用用户母语「\(uiLangName)」清晰输出。
-        - 准确识别对方最新消息所使用的语言并写入 detectedOtherLanguage（取值：ZH_CN / ZH_HK / ZH_SH / EN）：
-          * 【繁体普通话 ≠ 粤语】：若对方只是使用繁体字书写书面普通话或国语（如「這樣、給我、嗎、解釋、什麼、怎麼、謝謝、沒有」等普通话语法与用词），必须归类为 ZH_CN，严禁仅因字形是繁体或消息内容提到「粤语/上海话」就误判为方言！
-          * 只有对方消息本身明确使用粤语口语词汇与句式（如「係、唔係、佢、咁、咩、畀、邊個、啲、冇、嚟、嘅、咗」）时，才归类为 ZH_HK。
-          * 只有对方消息本身明确使用上海话/吴语口语词汇与句式（如「侬、阿拉、啥事体、伐、覅、晓得、蛮好额、勿要紧、哪能、迭个、勿大灵光、勿来三、夜里厢、明朝」）时，才归类为 ZH_SH。
-          * 英文消息归类为 EN。
-        - 当对方语言与用户母语（\(uiLanguage.rawValue)）不同时（包含对方说上海话 ZH_SH），必须在 originalGistInUiLang 中用「\(uiLangName)」给出一句自然地道的原意意译（<= 42 字）；若语言相同（含繁体书面普通话归为 ZH_CN 且用户母语为 ZH_CN），必须严格填空字符串 ""，禁止做无意义的繁转简。
+        - 无论对方发的是英文、日韩欧语、粤语还是上海话，subtext、riskReason、originalGistInUiLang、extractedFacts 一律使用用户母语「\(uiLangName)」输出。
+        - 准确识别对方最新消息语言写入 detectedOtherLanguage（ZH_CN / ZH_HK / ZH_SH / EN / JA / KO / FR / ES / DE）：
+          * 繁体书面普通话/国语（如「這樣、給我、嗎、什麼」）归类为 ZH_CN；仅明确使用粤语口语词（係/唔係/佢/咁/咩/畀/冇/嚟/嘅/咗）归类为 ZH_HK；仅明确使用上海话口语词（侬/阿拉/啥事体/伐/覅/晓得/蛮好额/勿要紧/哪能/夜里厢）归类为 ZH_SH。
+        - 仅当对方语言与用户母语（\(uiLanguage.rawValue)）不同时，在 originalGistInUiLang 给出 <=42 字地道意译；语言相同时必须填 ""。
 
-        时间推理硬规则：
-        \(TimeContextProvider.temporalReasoningRules)
+        \(temporalSection)
 
-        视角锁死、末句归属与群聊多发言人隔离规则：
-        - 【最高优先级 · 末句为 `[我]` 视角锁死】先严格核对聊天记录是否全部为 `[我]` 或最后一条消息是 `[我]` 发出的（对方/群友尚未回复）：此时你正在协助「我本人」，严禁把「我」当成第三方或站在群友/旁观者视角点评/安慰我（例如严禁写「某人在群里吐槽…」「对方账号被封很焦急」）！`subtext` 必须站在协助「我」的立场写（如「你刚发完这条，对方/群友还没回，可根据需要轻补充或留白」）；若最后一条是 `[我]` 发出的问句，更要提醒先等对方回复，别连发追问。
-        - 若对方在消息中 @ 了某个名字（如 @Jiaqi），默认被 @ 的就是「我（用户本人）」，研判潜台词和雷区必须站在「我是被点名当事人」的立场，绝不把被 @ 的人当成第三方。
-        - 【群聊多发言人严格隔离】当上下文包含群成员发言标签（如 `[对方·A]`、`[对方·B]`，或混有 `[对方]` 与 `[对方·B]`）时，必须严格按每条消息各自的发言人标签区分归属，严禁把成员 A 发的吐槽、长段说明或 `[图片]` 截图内容算到仅回复短句围观/附和的成员 B 头上！潜台词和雷区必须明确区分「谁在吐槽/抛问题」与「谁在围观接茬」，绝不将两位群成员混为一谈。\(datingCalibrationRule)
+        \(perspectiveRule)
 
         JSON 字段规范：
         {
-          "intent": "从以下选项中精确选 1 项：\(intents)",
+          "intent": "从以下精确选 1 项：\(intents)",
           "confidence": 0.0 到 1.0 之间的小数,
-          "detectedOtherLanguage": "ZH_CN / ZH_HK / ZH_SH / EN（对方最近消息的语言）",
-          "originalGistInUiLang": "若对方语言与用户母语不同，用\(uiLangName)自然意译对方原话（<=42字）；相同则填 \"\"",
-          "subtext": "用\(uiLangName)写一句话潜台词解读（<= 34 字，直白克制，不堆术语，涉及日期/时段须按当前真实时间换算）",
+          "detectedOtherLanguage": "对方最近消息语言代码（如 ZH_CN / ZH_HK / ZH_SH / EN / JA / KO）",
+          "originalGistInUiLang": "语言不同时用\(uiLangName)意译（<=42字）；相同填 \"\"",
+          "subtext": "用\(uiLangName)以军师口吻写一句潜台词分析（<=32字，绝不用「我…」起头写回复台词）",
           "risk": 0 到 9 之间的整数（\(schema.riskDescription)）,
-          "riskReason": "用\(uiLangName)写一句话雷区提示（<= 34 字，明确指出不能踩什么坑，包含过时时间词提醒）",
-          "pacing": "从以下选项中精确选 1 项：\(pacings)",
-          "recommendedTones": ["从以下档位中选 1 到 2 个最稳妥档位：\(tones)"],
-          "extractedFacts": ["可选：用\(uiLangName)提取对方的具体新事实，每条<=16字；涉及相对时间必须换算为绝对日期（如把昨天说的「明天去医院」写成「12月24日去医院」）；没有则返回 []"]
+          "riskReason": "用\(uiLangName)写一句雷区提示（<=32字，指出不能踩什么坑）",
+          "pacing": "从以下精确选 1 项：\(pacings)",
+          "recommendedTones": ["从以下选 1 到 2 个最稳妥档位：\(tones)"],
+          "extractedFacts": ["可选：提取对方的具体新事实，每条<=16字；没有则返回 []"]
         }
         """
     }
@@ -132,6 +154,9 @@ public enum PromptBuilder {
         case .refine:
             taskDesc = "用户正在微调既有回复的上下文："
         }
+        let crossDayHint = hasCrossDayMarkers(contextText)
+            ? "请结合「真实时间锚点」与对话中的「[时间: ...]」进行跨天相对日期换算，严格按 JSON Schema 输出研判结论。"
+            : "请聚焦对话社交意图与分寸风险（勿过度纠结当前时钟时段），以军师第三人称口吻严格按 JSON Schema 输出研判结论。"
         return """
         【真实时间锚点】
         \(timeAnchor.formatPromptHeader())
@@ -145,7 +170,7 @@ public enum PromptBuilder {
         【\(taskDesc)】
         \(contextText)\(selfLastJudgeDirective)
 
-        请结合「真实时间锚点」与对话中的「[时间: ...]」进行跨天相对日期换算，严格按 JSON Schema 输出研判结论。
+        \(crossDayHint)
         """
     }
 
@@ -218,12 +243,12 @@ public enum PromptBuilder {
 
         rules.append("\(rules.count + 1). 【真实时间与跨天换算硬规则（最高优先级）】必须根据「真实时间锚点」与对话中的「[时间: ...]」准确判断消息发送时间：若对方在昨天说「明天……」，今天回复必须换算成「今天……」；同理准确换算「今天/明天/后天/昨天/这周/下周/下个月」，绝不照搬已过时的相对词；回复语气必须严格符合「当前真实时段」（例如现在是早上，绝不说「大晚上」「早点睡」「晚安」）。")
 
-        if !scenarioPack.guardrails.isEmpty {
-            rules.append("\(rules.count + 1). 【「\(scenarioPack.name)」场景红线（必须严格遵守）】" + scenarioPack.guardrails.joined(separator: "；"))
+        if !scenarioPack.guardrails.isEmpty && scenarioPack.id != BuiltInScenarioPacks.idDating {
+            rules.append("\(rules.count + 1). 【「\(scenarioPack.name)」场景红线】" + scenarioPack.guardrails.joined(separator: "；"))
         }
 
         if selfProfile.strictNoFabrication {
-            rules.append("\(rules.count + 1). 【防捏造硬约束（最高优先级）】只能引用「全局我的档案」和「当前对话上下文」里明确出现过的个人事实；凡是未写明的个人经历、日程、所在城市/位置、宠物、饮食、作息、职业等，严禁编造或替用户默认作答——既不能虚构肯定事实（如“我养了猫/我去爬山”），也不能擅自替用户下否定结论（如“我没养宠物/我没去过”）。若对方问到未写明的个人细节，直接自然留白、承接对方兴趣或反问对方（例如“怎么突然问起宠物，你家有毛孩子吗？”），把未写明的细节留给用户自己补充。")
+            rules.append("\(rules.count + 1). 【防捏造硬约束（最高优先级）】只能引用「全局我的档案」和「当前对话上下文」里明确出现过的个人事实；凡未写明的日程/借口（如加班、赶工、出差、生病、明天有空）、城市、宠物等，严禁编造或替用户默认作答；遇到未写明细节时直接留白、承接对方话题或轻松反问。")
         }
 
         if selfProfile.hasStyleOrTaboos() {
@@ -240,22 +265,11 @@ public enum PromptBuilder {
 
         let fewShotSection = isAiPromptPack ? "" : """
 
-        【反 AI 味正反 Few-Shot 对比样例（务必内化语感，绝不照抄）】
-        1) 熟人群起哄：对方发「明天复刻后天开源@Jiaqi」
-           ❌ AI味翻车：「行啊，明天复刻后天开源，那我先蹲个链接，别到时候又鸽了。」（立场错位+复读原话+四段拼盘+烂梗+句尾句号）
-           ✅ 真人单拍：「你出算力我就写」 / 「先把需求文档交了」 / 「别捧杀，我连需求都没看」
-        2) 朋友吐槽：对方发「刚加完班回家，方案又被推翻了」
-           ❌ AI味翻车：「完全理解你的感受，加班方案被推翻确实让人崩溃，先早点休息吧。」
-           ✅ 真人单拍：「甲方又半夜发癫了？」 / 「先点顿好的，明天再撕」
-        3) 恋爱轻接：对方发「这周想去看新开的展，但怕人太多」
-           ❌ AI味翻车：「看到你也想看展刚好我也想去！这周一定超级治愈，咱们一起去吧！」
-           ✅ 真人单拍：「周中晚上去人少点，你想看哪个展？」 / 「我也嫌挤，要不挑个工作日下班去？」
-        4) 职场直给：对方发「这个接口明天上午能给到吗？」
-           ❌ AI味翻车：「没问题收到！我这边抓紧帮您推进，旨在明天上午尽快给到，非常抱歉让您久等了。」
-           ✅ 真人单拍：「明天 11 点前给到联调地址」 / 「主流程明天 11 点前出，异常码下午补齐」
-        5) 自己刚发完话对方还没回（第一人称补充）：上下文只有 `[我] 昨晚困迷糊了，开发者账号没过认证被封了，得重新注册一个`
-           ❌ 视角错位翻车：「这也太糟心了，账号还找得回来吗？」（错把自己当旁观群友安慰用户！）
-           ✅ 真人第一人称续聊：「先吐槽到这，有踩过同款坑的朋友欢迎支招」 / 「算了，当积累经验重新折腾一遍吧」 / 「顺便问下，大家最近新号认证顺不顺利？」
+        【反 AI 味精炼原则（内化语感，严禁照抄任何例句）】
+        - 群起哄/被@：直给第一反应或反将一军（不复读对方原句，不写四段式拼盘）；
+        - 朋友吐槽：顺着轻接或吐槽共同点（不说「完全理解你的感受」）；
+        - 恋爱/邀约：只顺 1 个细节轻接半步，3 条候选必须视角差异明显（如：1. 直接承接/问具体细节；2. 轻留白给弹性；3. 轻松调侃），严禁替用户编造「今晚赶工/明天有空」等未提及日程；
+        - 职场：结论先行，直给边界或确认动作（删掉「没问题收到/非常抱歉」）。
         """
 
         let jsonSchemaHint: String
@@ -350,6 +364,10 @@ public enum PromptBuilder {
         }()
         let cautionLine = cautionHintText.map { "\n- 高风险警戒（caution，最高优先级硬禁令）：\($0)" } ?? ""
 
+        let timeCheckLine = hasCrossDayMarkers(contextText)
+            ? "\n【时间一致性自检】当前是「\(timeAnchor.monthDay) \(timeAnchor.periodZh)（\(timeAnchor.timeHm)）」，若对话来自昨天或更早，请务必把对方消息中的「明天/今天/今晚」换算为以当前时刻为基准的正确说法。"
+            : ""
+
         return """
         【真实时间锚点】
         \(timeAnchor.formatPromptHeader())
@@ -374,8 +392,7 @@ public enum PromptBuilder {
         【上下文内容】
         \(contextText)
         \(avoidSection)\(strictChecklist)
-        【目标输出语言】\(replyLanguage.label)（\(replyLanguage.promptInstruction)）
-        【时间一致性自检】当前是「\(timeAnchor.monthDay) \(timeAnchor.periodZh)（\(timeAnchor.timeHm)）」，若对话来自昨天或更早，请务必把对方消息中的「明天/今天/今晚」换算为以当前时刻为基准的正确说法，并保持符合「\(timeAnchor.periodZh)」的口吻。
+        【目标输出语言】\(replyLanguage.label)（\(replyLanguage.promptInstruction)）\(timeCheckLine)
 
         【任务】
         \(modeInstruction)

@@ -32,6 +32,21 @@ public enum CrossLingualResolver {
             clean.contains("简中") || clean.contains("簡中") || clean.contains("繁体") || clean.contains("繁體") {
             return "ZH_CN"
         }
+        if clean == "JA" || clean == "JP" || clean.contains("JAPAN") || clean.contains("日文") || clean.contains("日语") || clean.contains("日語") {
+            return "JA"
+        }
+        if clean == "KO" || clean == "KR" || clean.contains("KOREAN") || clean.contains("韩文") || clean.contains("韩语") || clean.contains("韓語") {
+            return "KO"
+        }
+        if clean == "FR" || clean.contains("FRENCH") || clean.contains("法语") || clean.contains("法語") {
+            return "FR"
+        }
+        if clean == "ES" || clean.contains("SPANISH") || clean.contains("西班牙") {
+            return "ES"
+        }
+        if clean == "DE" || clean.contains("GERMAN") || clean.contains("德语") || clean.contains("德語") {
+            return "DE"
+        }
         return ""
     }
 

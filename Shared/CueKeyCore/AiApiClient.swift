@@ -45,6 +45,15 @@ public protocol LlmGateway: Sendable {
         maxTokens: Int
     ) async throws -> String
 
+    func chatCompletionMessagesStream(
+        config: AiConfig,
+        apiKey: String,
+        messages: [ChatMessage],
+        temperature: Double,
+        maxTokens: Int,
+        onDelta: @escaping @Sendable (String) async -> Void
+    ) async throws -> String
+
     func visionCompletion(
         config: AiConfig,
         apiKey: String,
@@ -95,6 +104,25 @@ public extension LlmGateway {
         )
     }
 
+    func chatCompletionMessagesStream(
+        config: AiConfig,
+        apiKey: String,
+        messages: [ChatMessage],
+        temperature: Double = 0.4,
+        maxTokens: Int = 700,
+        onDelta: @escaping @Sendable (String) async -> Void
+    ) async throws -> String {
+        let full = try await chatCompletionMessages(
+            config: config,
+            apiKey: apiKey,
+            messages: messages,
+            temperature: temperature,
+            maxTokens: maxTokens
+        )
+        await onDelta(full)
+        return full
+    }
+
     func transcribeAudio(wavBytes: Data, config: AiConfig, apiKey: String) async -> Result<String, Error> {
         .failure(ApiCallError(httpCode: nil, isRetryable: false, friendlyMessage: "ASR 未配置"))
     }
@@ -114,8 +142,8 @@ public final class AiApiClient: LlmGateway, @unchecked Sendable {
             self.session = session
         } else {
             let cfg = URLSessionConfiguration.ephemeral
-            cfg.timeoutIntervalForRequest = 35
-            cfg.timeoutIntervalForResource = 55
+            cfg.timeoutIntervalForRequest = 14
+            cfg.timeoutIntervalForResource = 32
             cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
             self.session = URLSession(configuration: cfg)
         }
@@ -172,6 +200,111 @@ public final class AiApiClient: LlmGateway, @unchecked Sendable {
             maxTokens: maxTokens,
             jsonMode: false
         )
+    }
+
+    public func chatCompletionMessagesStream(
+        config: AiConfig,
+        apiKey: String,
+        messages: [ChatMessage],
+        temperature: Double = 0.4,
+        maxTokens: Int = 700,
+        onDelta: @escaping @Sendable (String) async -> Void
+    ) async throws -> String {
+        let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else {
+            throw ApiCallError(httpCode: nil, isRetryable: false, friendlyMessage: "尚未配置 API Key，请先在主 App「模型与语音」页填写。")
+        }
+        let primaryModel = config.textModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? AiConfig.defaultTextModel
+            : config.textModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        let endpoint = Self.normalizeChatEndpoint(config.baseUrl)
+        guard let url = URL(string: endpoint) else {
+            throw ApiCallError(httpCode: nil, isRetryable: false, friendlyMessage: "Base URL 地址无效，请在「模型与语音」页检查。")
+        }
+
+        let msgPayload: [[String: Any]] = messages.map { ["role": $0.role, "content": $0.content] }
+        var bodyDict = buildChatRequestBody(
+            model: primaryModel,
+            messages: msgPayload,
+            temperature: temperature,
+            maxTokens: maxTokens,
+            jsonMode: false,
+            includeDisableThinking: config.disableThinking
+        )
+        bodyDict["stream"] = true
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        request.httpBody = try JSONSerialization.data(withJSONObject: bodyDict)
+
+        do {
+            let (bytes, response) = try await session.bytes(for: request)
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard (200...299).contains(code) else {
+                // Gracefully fall back to standard failover path (handles 400/429/5xx cleanly!)
+                let full = try await chatCompletionMessages(
+                    config: config,
+                    apiKey: key,
+                    messages: messages,
+                    temperature: temperature,
+                    maxTokens: maxTokens
+                )
+                await onDelta(full)
+                return full
+            }
+
+            var accumulated = ""
+            var lastEmitCount = 0
+            for try await line in bytes.lines {
+                guard !Task.isCancelled else { break }
+                let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard trimmed.hasPrefix("data:") else { continue }
+                let payload = String(trimmed.dropFirst(5)).trimmingCharacters(in: .whitespacesAndNewlines)
+                if payload == "[DONE]" { break }
+                guard let data = payload.data(using: .utf8),
+                      let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                      let choices = root["choices"] as? [[String: Any]],
+                      let delta = choices.first?["delta"] as? [String: Any],
+                      let piece = delta["content"] as? String,
+                      !piece.isEmpty else {
+                    continue
+                }
+                accumulated.append(piece)
+                if accumulated.count - lastEmitCount >= 6 {
+                    lastEmitCount = accumulated.count
+                    await onDelta(accumulated)
+                }
+            }
+            let final = accumulated.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !final.isEmpty {
+                await onDelta(final)
+                return final
+            }
+            // If server returned non-SSE body, fall back once cleanly
+            let full = try await chatCompletionMessages(
+                config: config,
+                apiKey: key,
+                messages: messages,
+                temperature: temperature,
+                maxTokens: maxTokens
+            )
+            await onDelta(full)
+            return full
+        } catch {
+            if Task.isCancelled { throw error }
+            let full = try await chatCompletionMessages(
+                config: config,
+                apiKey: key,
+                messages: messages,
+                temperature: temperature,
+                maxTokens: maxTokens
+            )
+            await onDelta(full)
+            return full
+        }
     }
 
     private func chatCompletionInternal(

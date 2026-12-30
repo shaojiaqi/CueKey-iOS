@@ -1205,6 +1205,42 @@ final class CueKeyCoreTests: XCTestCase {
         let zeroHeartbeat = LiveScreenSnapshot(isBroadcasting: true, heartbeatAtEpochMs: 0, recentOtherMessages: ["你好"])
         XCTAssertFalse(zeroHeartbeat.isHeartbeatAlive(), "Zero heartbeat epoch must NEVER report alive")
     }
+
+    func testRound2GuardrailsLruCacheAndCrossLingualExpansion() {
+        // 1. JudgeCache bounded LRU eviction
+        var fakeNow = Date(timeIntervalSince1970: 1_767_200_000)
+        let cache = JudgeCache(ttlSeconds: 300, maxEntries: 3, nowProvider: { fakeNow })
+        let baseJudge = JudgeResult(intent: "分享日常", confidence: 0.9, subtext: "s", risk: 1, riskReason: "r", pacing: "轻松接话", recommendedTones: [])
+        for i in 1...4 {
+            fakeNow = fakeNow.addingTimeInterval(1)
+            cache.put("k\(i)", result: baseJudge)
+        }
+        XCTAssertEqual(cache.count(), 3, "JudgeCache must enforce maxEntries LRU cap")
+        XCTAssertNil(cache.get("k1"), "Oldest entry k1 must be evicted")
+        XCTAssertNotNil(cache.get("k4"))
+
+        // 2. CandidateSanitizer.applyGuardrails: deprioritizes ungrounded excuse fabrication & caps dating questions
+        let raw = [
+            ReplyCandidate(text: "今晚得赶工，明天晚上有空😂", fitScore: 95, angle: "改期"),
+            ReplyCandidate(text: "周四晚上可以啊，你想看哪个展？", fitScore: 90, angle: "自然承接"),
+            ReplyCandidate(text: "你几点下班？", fitScore: 88, angle: "追问")
+        ]
+        let guarded = CandidateSanitizer.applyGuardrails(
+            raw,
+            contextText: "[对方] 周四晚上想去看展，你那边方便一起去吗",
+            selfProfile: SelfProfile(facts: "在上海工作", strictNoFabrication: true),
+            scenarioPackId: BuiltInScenarioPacks.idDating
+        )
+        XCTAssertTrue(guarded.first?.text.contains("看哪个展") == true, "Grounded reply must outrank fabricated excuse '赶工'")
+        let qCount = guarded.filter { $0.text.hasSuffix("？") || $0.text.hasSuffix("?") }.count
+        XCTAssertLessThanOrEqual(qCount, 1, "Dating scenario must cap trailing questions to <= 1")
+        XCTAssertFalse(guarded.contains { $0.text.contains("😂") }, "Default AI emojis not in context must be stripped")
+
+        // 3. CrossLingualResolver expanded JA/KO/FR support
+        XCTAssertEqual(CrossLingualResolver.normalizeLanguageCode("JA"), "JA")
+        XCTAssertEqual(CrossLingualResolver.normalizeLanguageCode("日语"), "JA")
+        XCTAssertTrue(CrossLingualResolver.shouldDisplayOriginalGist(detectedOtherLanguage: "JA", originalGistInUiLang: "对方问周末要不要喝咖啡", uiLanguage: .zhCN))
+    }
 }
 
 private final class MockLlmGateway: LlmGateway, @unchecked Sendable {

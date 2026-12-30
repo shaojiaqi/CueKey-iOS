@@ -25,15 +25,27 @@ public final class SampleHandler: RPBroadcastSampleHandler {
     private let sampleIntervalSeconds: TimeInterval = 2.0
     private var lastProcessedTimestamp: TimeInterval = 0
     private var isProcessingFrame = false
+    private var broadcastGeneration: UInt64 = 0
+    private var isBroadcastStopped = false
     private let stateLock = NSLock()
     private var currentSnapshot = LiveScreenSnapshot()
 
     public override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        stateLock.lock()
+        broadcastGeneration &+= 1
+        isBroadcastStopped = false
+        let activeGen = broadcastGeneration
+        stateLock.unlock()
+
         ocrQueue.async { [weak self] in
             guard let self else { return }
             let loaded = self.sharedStore.loadLiveScreenSnapshot() ?? LiveScreenSnapshot()
             self.stateLock.lock()
+            guard self.broadcastGeneration == activeGen, !self.isBroadcastStopped else {
+                self.stateLock.unlock()
+                return
+            }
             var initial = loaded
             initial.isBroadcasting = true
             initial.heartbeatAtEpochMs = nowMs
@@ -63,7 +75,8 @@ public final class SampleHandler: RPBroadcastSampleHandler {
 
         let now = Date().timeIntervalSince1970
         stateLock.lock()
-        let shouldProcess = !isProcessingFrame && (now - lastProcessedTimestamp >= sampleIntervalSeconds)
+        let shouldProcess = !isBroadcastStopped && !isProcessingFrame && (now - lastProcessedTimestamp >= sampleIntervalSeconds)
+        let activeGen = broadcastGeneration
         if shouldProcess {
             isProcessingFrame = true
             lastProcessedTimestamp = now
@@ -72,9 +85,10 @@ public final class SampleHandler: RPBroadcastSampleHandler {
 
         guard shouldProcess else { return }
 
-        // Extract and immediately downsample pixel buffer inside autoreleasepool so CVPixelBuffer is released fast.
-        // Keeping 640px RGB (~2.9MB transient) enables real bubble color + avatar column sampling inside 50MB cap.
+        // Single-pass downsample directly via CIContext (eliminates redundant second CGContext bitmap copy)
+        // and immediately purge CIContext caches to stay well below iOS's 50MB ReplayKit Jetsam cap.
         let downsampledFrame: CGImage? = autoreleasepool {
+            defer { ciContext.clearCaches() }
             guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return nil }
             let width = CVPixelBufferGetWidth(pixelBuffer)
             let height = CVPixelBufferGetHeight(pixelBuffer)
@@ -88,12 +102,7 @@ public final class SampleHandler: RPBroadcastSampleHandler {
                 ? ciImage.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
                 : ciImage
 
-            guard let cgImg = ciContext.createCGImage(scaled, from: scaled.extent) else { return nil }
-            return VisionChatOcrEngine.resize(
-                cgImage: cgImg,
-                maxWidth: broadcastMaxWidth,
-                grayscale: false
-            ) ?? cgImg
+            return ciContext.createCGImage(scaled, from: scaled.extent)
         }
 
         guard let frameImage = downsampledFrame else {
@@ -117,6 +126,11 @@ public final class SampleHandler: RPBroadcastSampleHandler {
 
                     let gatePassed = parsed.hasLiveChatContent
                     self.stateLock.lock()
+                    // Race guard: if broadcastFinished() ran while OCR was in flight, NEVER resurrect isBroadcasting = true!
+                    guard self.broadcastGeneration == activeGen, !self.isBroadcastStopped else {
+                        self.stateLock.unlock()
+                        return
+                    }
                     var next = self.currentSnapshot
                     next.isBroadcasting = true
                     next.heartbeatAtEpochMs = nowMs
@@ -169,6 +183,10 @@ public final class SampleHandler: RPBroadcastSampleHandler {
 
     private func persistStoppedState(clearCapturedMessages: Bool) {
         stateLock.lock()
+        broadcastGeneration &+= 1
+        if clearCapturedMessages {
+            isBroadcastStopped = true
+        }
         var next = currentSnapshot
         next.isBroadcasting = false
         next.heartbeatAtEpochMs = 0

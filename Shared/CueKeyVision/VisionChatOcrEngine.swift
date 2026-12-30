@@ -411,11 +411,12 @@ public enum VisionChatOcrEngine {
 
             // Signal A: Chromatic Bubble Background Color (when frame is color)
             if !isGrayscale {
-                // High-chroma colored bubble distinct from canvas -> SELF
-                // Covers WeChat light green (#95EC69, chroma=131), WeChat dark green (#3EB575, chroma=119),
-                // WhatsApp light/dark green (#D9FDD3 chroma=42 / #005C4B chroma=92),
-                // iMessage blue/green (#007AFF / #34C759), Telegram/Feishu/DingTalk/Tinder colored self bubbles.
+                // High-chroma colored bubble distinct from canvas -> verify avatar rail first so
+                // left-side colored cards (mini-programs, red envelopes, Xiaohongshu shares) NEVER invert to SELF!
                 if bubbleChroma >= 22 && distFromCanvas >= 24 {
+                    if let avatarHint = sampleAvatarColumnHint(topRatio: topRatio, bottomRatio: bottomRatio) {
+                        return avatarHint
+                    }
                     return .selfTint
                 }
 

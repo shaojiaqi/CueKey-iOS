@@ -296,6 +296,33 @@ final class TactileControl: UIControl {
             }
         }
     }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if layer.shadowOpacity > 0, bounds.width > 0, bounds.height > 0 {
+            layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: layer.cornerRadius).cgPath
+        }
+    }
+}
+
+/// UIView container that keeps `layer.shadowPath` synced to bounds so elevated cards avoid offscreen rasterization.
+final class ShadowCardView: UIView {
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if layer.shadowOpacity > 0, bounds.width > 0, bounds.height > 0 {
+            layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: layer.cornerRadius).cgPath
+        }
+    }
+}
+
+/// UIButton subclass that keeps `layer.shadowPath` synced to bounds so keycaps render at 120fps with zero offscreen pass.
+final class ShadowKeycapButton: UIButton {
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if layer.shadowOpacity > 0, bounds.width > 0, bounds.height > 0 {
+            layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: layer.cornerRadius).cgPath
+        }
+    }
 }
 
 /// Lightweight native shimmering skeleton row shown while waiting for AI reply candidates.
@@ -354,6 +381,16 @@ final class ShimmerSkeletonCard: UIView {
         super.layoutSubviews()
         shimmerLayer.frame = bounds
         shimmerLayer.cornerRadius = layer.cornerRadius
+        if layer.shadowOpacity > 0, bounds.width > 0, bounds.height > 0 {
+            layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: layer.cornerRadius).cgPath
+        }
+    }
+
+    override func willMove(toWindow newWindow: UIWindow?) {
+        super.willMove(toWindow: newWindow)
+        if newWindow == nil {
+            shimmerLayer.removeAllAnimations()
+        }
     }
 
     private func makeBar(widthRatio: CGFloat, height: CGFloat, theme: KeyboardTheme) -> UIView {

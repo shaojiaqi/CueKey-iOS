@@ -141,11 +141,17 @@ public final class JudgeDraftPipeline: @unchecked Sendable {
             jsonMode: true
         )
 
-        let candidates = CandidateSanitizer.parseAndClean(
+        let rawCandidates = CandidateSanitizer.parseAndClean(
             rawContent: rawDraft,
-            maxCount: 3,
+            maxCount: 4,
             scenarioPackId: scenarioPack.id
         )
+        let candidates = Array(CandidateSanitizer.applyGuardrails(
+            rawCandidates,
+            contextText: effectiveContext,
+            selfProfile: selfProfile,
+            scenarioPackId: scenarioPack.id
+        ).prefix(3))
         guard !candidates.isEmpty else {
             throw ApiCallError(httpCode: nil, isRetryable: false, friendlyMessage: "未生成有效候选回复，请点击「换一批」重试。")
         }
@@ -348,11 +354,17 @@ public final class JudgeDraftPipeline: @unchecked Sendable {
             jsonMode: true
         )
 
-        let candidates = CandidateSanitizer.parseAndClean(
+        let rawCandidates = CandidateSanitizer.parseAndClean(
             rawContent: rawDraft,
-            maxCount: 3,
+            maxCount: 4,
             scenarioPackId: scenarioPack.id
         )
+        let candidates = Array(CandidateSanitizer.applyGuardrails(
+            rawCandidates,
+            contextText: "\(chatContext)\n\(preFixedThought)",
+            selfProfile: selfProfile,
+            scenarioPackId: scenarioPack.id
+        ).prefix(3))
         guard !candidates.isEmpty else {
             throw ApiCallError(httpCode: nil, isRetryable: false, friendlyMessage: "语音润色未生成有效候选，请重试。")
         }
@@ -446,10 +458,14 @@ public final class JudgeDraftPipeline: @unchecked Sendable {
             }
         }
 
+        let selfLastState = PromptBuilder.analyzeLastSpeakerState(contextText: contextText, mode: mode)
+        let hasCrossDay = PromptBuilder.hasCrossDayMarkers(contextText)
         let systemPrompt = PromptBuilder.buildJudgeSystemPrompt(
             availableTones: tones,
             scenarioPack: scenarioPack,
-            uiLanguage: config.appLanguage
+            uiLanguage: config.appLanguage,
+            selfLastState: selfLastState,
+            hasCrossDayContext: hasCrossDay
         )
         let userPrompt = PromptBuilder.buildJudgeUserPrompt(
             mode: mode,

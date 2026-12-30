@@ -68,6 +68,76 @@ public enum CandidateSanitizer {
             .map { $0 }
     }
 
+    private static let ungroundedExcuseCues: [String] = [
+        "赶工", "在加班", "得加班", "要加班", "出差", "生病", "发烧", "刚下班", "还在开会", "养了猫", "养了狗"
+    ]
+
+    private static let defaultAiEmojis: [String] = ["😂", "🙏", "🔥", "✨", "🎉"]
+
+    /// Post-generation programmatic guardrail enforcing:
+    /// 1. Default AI emoji stripping (unless present in context)
+    /// 2. Ungrounded excuse/fact fabrication deprioritization when `strictNoFabrication == true`
+    /// 3. Dating max-1-question-mark cap across displayed candidates
+    public static func applyGuardrails(
+        _ candidates: [ReplyCandidate],
+        contextText: String,
+        selfProfile: SelfProfile,
+        scenarioPackId: String?
+    ) -> [ReplyCandidate] {
+        guard !candidates.isEmpty else { return [] }
+        let groundedCorpus = "\(contextText)\n\(selfProfile.facts)\n\(selfProfile.styleAndTaboos)"
+
+        var scored: [(candidate: ReplyCandidate, penalty: Int, originalIndex: Int)] = []
+        for (idx, item) in candidates.enumerated() {
+            var updated = item
+            // Strip unwanted default AI emojis when user/context did not use them
+            for emoji in defaultAiEmojis where !contextText.contains(emoji) {
+                updated.text = updated.text.replacingOccurrences(of: emoji, with: "")
+                if !updated.segments.isEmpty {
+                    updated.segments = updated.segments.map { $0.replacingOccurrences(of: emoji, with: "").trimmingCharacters(in: .whitespacesAndNewlines) }
+                }
+            }
+            updated.text = updated.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard updated.text.count >= 2 else { continue }
+
+            var penalty = 0
+            if selfProfile.strictNoFabrication {
+                for cue in ungroundedExcuseCues {
+                    if updated.text.contains(cue) && !groundedCorpus.contains(cue) {
+                        penalty += 30
+                    }
+                }
+            }
+            scored.append((updated, penalty, idx))
+        }
+
+        // Rank clean grounded candidates ahead of any hallucinated ones
+        scored.sort { lhs, rhs in
+            if lhs.penalty != rhs.penalty { return lhs.penalty < rhs.penalty }
+            if lhs.candidate.fitScore != rhs.candidate.fitScore { return lhs.candidate.fitScore > rhs.candidate.fitScore }
+            return lhs.originalIndex < rhs.originalIndex
+        }
+
+        var result = scored.map(\.candidate)
+
+        // Dating anti-interrogation cap: at most 1 candidate ending with a question mark
+        if scenarioPackId == BuiltInScenarioPacks.idDating {
+            var questionCount = 0
+            for i in 0..<result.count {
+                let endsWithQuestion = result[i].text.hasSuffix("？") || result[i].text.hasSuffix("?")
+                if endsWithQuestion {
+                    questionCount += 1
+                    if questionCount > 1 && result[i].text.count > 4 {
+                        result[i].text.removeLast()
+                        result[i].text = result[i].text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    }
+                }
+            }
+        }
+
+        return result
+    }
+
     public static func cleanReplyText(_ raw: String, scenarioPackId: String? = nil) -> String {
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         text = text.replacingOccurrences(of: "\r\n", with: "\n")

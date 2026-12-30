@@ -2217,6 +2217,70 @@ final class CueKeySimulatorTests: XCTestCase {
         XCTAssertTrue(s8.formattedTranscript.contains("[时间: 昨天 23:40]"))
         XCTAssertTrue(s8.formattedTranscript.contains("[时间: 今天 09:15]"))
         XCTAssertTrue(s8.hasTwoSidedConversation)
+
+        // Scenario 9: Left-side colored share card (mini-program / Xiaohongshu) on custom wallpaper -> MUST stay [对方], NEVER invert to [我]!
+        let s9Lines = [
+            OcrTextLine(text: "林溪", leftRatio: 0.44, topRatio: 0.06, rightRatio: 0.56, bottomRatio: 0.085, pixelToneHint: .unknown),
+            OcrTextLine(text: "周末看展推荐：当代艺术双年展", leftRatio: 0.16, topRatio: 0.22, rightRatio: 0.62, bottomRatio: 0.245, pixelToneHint: .selfTint),
+            OcrTextLine(text: "这家展不错", leftRatio: 0.16, topRatio: 0.255, rightRatio: 0.42, bottomRatio: 0.28, pixelToneHint: .selfTint)
+        ]
+        let s9 = ChatScreenshotLayoutParser.parse(s9Lines)
+        XCTAssertTrue(
+            s9.messages.allSatisfy { $0.speaker == .other },
+            "Scenario 9 left-aligned colored share card must NEVER invert to [我]; got \(s9.formattedTranscript)"
+        )
+
+        // Scenario 10: Multi-line English bubble wrapping -> MUST preserve spaces between wrapped English words!
+        let s10Lines = [
+            OcrTextLine(text: "Alex", leftRatio: 0.44, topRatio: 0.06, rightRatio: 0.56, bottomRatio: 0.085, pixelToneHint: .unknown),
+            OcrTextLine(text: "Sounds great, Thursday evening", leftRatio: 0.16, topRatio: 0.20, rightRatio: 0.72, bottomRatio: 0.222, pixelToneHint: .otherTint),
+            OcrTextLine(text: "works well for me!", leftRatio: 0.16, topRatio: 0.228, rightRatio: 0.55, bottomRatio: 0.250, pixelToneHint: .otherTint)
+        ]
+        let s10 = ChatScreenshotLayoutParser.parse(s10Lines)
+        XCTAssertTrue(
+            s10.formattedTranscript.contains("Thursday evening works well"),
+            "Scenario 10 multi-line English bubble must preserve space on line wrap; got \(s10.formattedTranscript)"
+        )
+
+        // Scenario 11: Structured workplace/dating key-value lines ("时间：明晚7点", "地址：静安寺") -> MUST NOT be swallowed as quotes or deleted as pinned banners!
+        let s11Lines = [
+            OcrTextLine(text: "产品评审群 (12)", leftRatio: 0.30, topRatio: 0.06, rightRatio: 0.70, bottomRatio: 0.085, pixelToneHint: .unknown),
+            OcrTextLine(text: "时间：明晚7点", leftRatio: 0.17, topRatio: 0.15, rightRatio: 0.50, bottomRatio: 0.172, pixelToneHint: .otherTint),
+            OcrTextLine(text: "地址：静安寺附近咖啡馆", leftRatio: 0.17, topRatio: 0.178, rightRatio: 0.66, bottomRatio: 0.200, pixelToneHint: .otherTint)
+        ]
+        let s11 = ChatScreenshotLayoutParser.parse(s11Lines)
+        XCTAssertTrue(
+            s11.formattedTranscript.contains("时间：明晚7点") && s11.formattedTranscript.contains("地址：静安寺"),
+            "Scenario 11 structured key-value lines must NOT be dropped as pinned banners or quote bars; got \(s11.formattedTranscript)"
+        )
+
+        // Scenario 12: WhatsApp / Telegram inline bubble timestamp ("See you at 7pm 14:22 ✓✓") stripped cleanly
+        let s12Lines = [
+            OcrTextLine(text: "Sam", leftRatio: 0.45, topRatio: 0.06, rightRatio: 0.55, bottomRatio: 0.085, pixelToneHint: .unknown),
+            OcrTextLine(text: "See you at 7pm 14:22 ✓✓", leftRatio: 0.16, topRatio: 0.22, rightRatio: 0.64, bottomRatio: 0.244, pixelToneHint: .otherTint),
+            OcrTextLine(text: "Sounds good 14:23 ✓✓", leftRatio: 0.48, topRatio: 0.29, rightRatio: 0.88, bottomRatio: 0.314, pixelToneHint: .selfTint)
+        ]
+        let s12 = ChatScreenshotLayoutParser.parse(s12Lines)
+        XCTAssertEqual(s12.messages.first?.text, "See you at 7pm")
+        XCTAssertEqual(s12.messages.last?.text, "Sounds good")
+
+        // Scenario 13: All-left-aligned workplace IM (Slack / Feishu) using selfDisplayName matching
+        let s13Lines = [
+            OcrTextLine(text: "项目沟通频道", leftRatio: 0.35, topRatio: 0.06, rightRatio: 0.65, bottomRatio: 0.085, pixelToneHint: .unknown),
+            OcrTextLine(text: "Alex", leftRatio: 0.15, topRatio: 0.18, rightRatio: 0.24, bottomRatio: 0.196, pixelToneHint: .unknown),
+            OcrTextLine(text: "接口联调文档刚更新完了", leftRatio: 0.15, topRatio: 0.204, rightRatio: 0.66, bottomRatio: 0.228, pixelToneHint: .otherTint),
+            OcrTextLine(text: "陈默", leftRatio: 0.15, topRatio: 0.26, rightRatio: 0.24, bottomRatio: 0.276, pixelToneHint: .unknown),
+            OcrTextLine(text: "收到，下午三点我来过一遍", leftRatio: 0.15, topRatio: 0.284, rightRatio: 0.70, bottomRatio: 0.308, pixelToneHint: .otherTint)
+        ]
+        let s13 = ChatScreenshotLayoutParser.parse(s13Lines, selfDisplayName: "Alex")
+        XCTAssertTrue(
+            s13.messages.contains { $0.speaker == .selfSpeaker && $0.text.contains("联调文档") },
+            "Scenario 13 Slack/Feishu left-aligned self message must match selfDisplayName -> [我]; got \(s13.formattedTranscript)"
+        )
+        XCTAssertTrue(
+            s13.messages.contains { $0.speaker == .other && $0.senderName == "陈默" && $0.text.contains("下午三点") },
+            "Scenario 13 Slack/Feishu other message must remain [对方·陈默]; got \(s13.formattedTranscript)"
+        )
     }
 
     // MARK: - 16. iPhone 16 Pro Max (440x956 @3x = 1320x2868) OCR Scale, Avatar Rail & Voice Visual Tests

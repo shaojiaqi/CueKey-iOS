@@ -39,6 +39,7 @@ public final class BackgroundVoiceBridge: ObservableObject {
 
     // Thread-safe real-time audio capture box (accessed from CoreAudio tap thread & MainActor)
     private final class PcmCaptureBox: @unchecked Sendable {
+        private static let maxBufferBytes = 2_048_000 // ~64s at 16kHz mono PCM16
         private let lock = NSLock()
         private var capturing = false
         private var buffer = Data()
@@ -66,7 +67,9 @@ public final class BackgroundVoiceBridge: ObservableObject {
         func appendIfCapturing(chunk: Data, level: Float, dbfs: Int) {
             lock.lock()
             if capturing {
-                buffer.append(chunk)
+                if buffer.count + chunk.count <= Self.maxBufferBytes {
+                    buffer.append(chunk)
+                }
                 self.level = level
                 self.dbfs = dbfs
             }
@@ -110,6 +113,9 @@ public final class BackgroundVoiceBridge: ObservableObject {
     private var deactivateObserver: CueKeyDarwinObserverToken?
     private var shutdownObserver: CueKeyDarwinObserverToken?
     private var interruptionObserver: NSObjectProtocol?
+    private var routeChangeObserver: NSObjectProtocol?
+    private var mediaResetObserver: NSObjectProtocol?
+    private var activeRecognitionTask: SFSpeechRecognitionTask?
 
     public init(sharedStore: CueKeySharedStore) {
         self.sharedStore = sharedStore
@@ -132,6 +138,13 @@ public final class BackgroundVoiceBridge: ObservableObject {
         if let interruptionObserver {
             NotificationCenter.default.removeObserver(interruptionObserver)
         }
+        if let routeChangeObserver {
+            NotificationCenter.default.removeObserver(routeChangeObserver)
+        }
+        if let mediaResetObserver {
+            NotificationCenter.default.removeObserver(mediaResetObserver)
+        }
+        activeRecognitionTask?.cancel()
     }
 
     private func configuredIdleTimeoutSeconds() -> TimeInterval {
@@ -203,6 +216,14 @@ public final class BackgroundVoiceBridge: ObservableObject {
             NotificationCenter.default.removeObserver(interruptionObserver)
             self.interruptionObserver = nil
         }
+        if let routeChangeObserver {
+            NotificationCenter.default.removeObserver(routeChangeObserver)
+            self.routeChangeObserver = nil
+        }
+        if let mediaResetObserver {
+            NotificationCenter.default.removeObserver(mediaResetObserver)
+            self.mediaResetObserver = nil
+        }
 
         if let engine = audioEngine {
             if tapInstalled {
@@ -260,16 +281,51 @@ public final class BackgroundVoiceBridge: ObservableObject {
     }
 
     private func registerAudioInterruptionObserverLazily() {
-        guard interruptionObserver == nil else { return }
-        interruptionObserver = NotificationCenter.default.addObserver(
-            forName: AVAudioSession.interruptionNotification,
-            object: AVAudioSession.sharedInstance(),
-            queue: .main
-        ) { [weak self] notification in
-            let typeVal = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
-            let optionsVal = notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt
-            Task { @MainActor [weak self] in
-                self?.handleAudioInterruption(typeRaw: typeVal, optionsRaw: optionsVal)
+        if interruptionObserver == nil {
+            interruptionObserver = NotificationCenter.default.addObserver(
+                forName: AVAudioSession.interruptionNotification,
+                object: AVAudioSession.sharedInstance(),
+                queue: .main
+            ) { [weak self] notification in
+                let typeVal = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+                let optionsVal = notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt
+                Task { @MainActor [weak self] in
+                    self?.handleAudioInterruption(typeRaw: typeVal, optionsRaw: optionsVal)
+                }
+            }
+        }
+        if routeChangeObserver == nil {
+            routeChangeObserver = NotificationCenter.default.addObserver(
+                forName: AVAudioSession.routeChangeNotification,
+                object: AVAudioSession.sharedInstance(),
+                queue: .main
+            ) { [weak self] notification in
+                let reasonVal = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+                Task { @MainActor [weak self] in
+                    guard let self, self.isChannelActive, let reasonVal,
+                          let reason = AVAudioSession.RouteChangeReason(rawValue: reasonVal),
+                          (reason == .oldDeviceUnavailable || reason == .newDeviceAvailable || reason == .categoryChange) else {
+                        return
+                    }
+                    // Audio hardware format may change (e.g. AirPods HFP 16kHz <-> built-in 48kHz).
+                    // Safely rebuild engine if idle, or commit/finish if actively recording.
+                    if self.activeSessionStatus == .recording {
+                        self.finishRecordingAndProcess()
+                    } else if self.sharedStore.loadConfig().enableBackgroundVoiceKeepAlive {
+                        self.startUnifiedAudioEngine()
+                    }
+                }
+            }
+        }
+        if mediaResetObserver == nil {
+            mediaResetObserver = NotificationCenter.default.addObserver(
+                forName: AVAudioSession.mediaServicesWereResetNotification,
+                object: AVAudioSession.sharedInstance(),
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.deactivateChannel(reason: "系统音频服务已重置，麦克风已安全释放")
+                }
             }
         }
     }
@@ -876,20 +932,46 @@ public final class BackgroundVoiceBridge: ObservableObject {
         }
 
         let recognized: String = try await withCheckedThrowingContinuation { continuation in
+            let resumeLock = NSLock()
             var resumed = false
-            recognizer.recognitionTask(with: request) { result, error in
-                guard !resumed else { return }
+            var timeoutItem: DispatchWorkItem?
+            var taskRef: SFSpeechRecognitionTask?
+
+            func finish(_ result: Result<String, Error>) {
+                resumeLock.lock()
+                guard !resumed else {
+                    resumeLock.unlock()
+                    return
+                }
+                resumed = true
+                timeoutItem?.cancel()
+                timeoutItem = nil
+                resumeLock.unlock()
+                switch result {
+                case .success(let text): continuation.resume(returning: text)
+                case .failure(let err): continuation.resume(throwing: err)
+                }
+            }
+
+            let timeout = DispatchWorkItem {
+                taskRef?.cancel()
+                finish(.failure(ApiCallError(httpCode: nil, isRetryable: true, friendlyMessage: "端侧语音识别超时，请重试或切换云端 ASR。")))
+            }
+            timeoutItem = timeout
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 15.0, execute: timeout)
+
+            taskRef = recognizer.recognitionTask(with: request) { result, error in
                 if let error {
-                    resumed = true
-                    continuation.resume(throwing: error)
+                    finish(.failure(error))
                     return
                 }
                 if let result, result.isFinal {
-                    resumed = true
-                    continuation.resume(returning: result.bestTranscription.formattedString)
+                    finish(.success(result.bestTranscription.formattedString))
                 }
             }
+            self.activeRecognitionTask = taskRef
         }
+        self.activeRecognitionTask = nil
 
         return autoCleanFillers ? VoiceFillerCleaner.clean(recognized) : VoiceFillerCleaner.stripAsrTagsOnly(recognized)
     }
