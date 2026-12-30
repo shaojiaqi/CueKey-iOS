@@ -4,15 +4,18 @@
 
 **Read the context first, then draft concise, natural replies — a native SwiftUI + UIKit iOS AI keyboard with Apple Vision offline OCR, Shortcuts + Back Tap capture, hold-to-talk voice polish, and BYOK privacy.**
 
+[![TestFlight Public Beta](https://img.shields.io/badge/TestFlight-Public%20Beta%2C%20up%20to%20200%20testers-0a84ff?style=flat-square&logo=apple&logoColor=white)](https://testflight.apple.com/join/AKhtmvSK)
 [![Release](https://img.shields.io/github/v/release/shaojiaqi/CueKey-iOS?style=flat-square&color=4f6f44)](https://github.com/shaojiaqi/CueKey-iOS/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](LICENSE)
-[![Platform](https://img.shields.io/badge/Platform-iOS%2017.0%2B%20(SwiftUI%20%2B%20UIKit)-0a84ff?style=flat-square&logo=apple&logoColor=white)](#build--install-with-xcode)
+[![Platform](https://img.shields.io/badge/Platform-iOS%2017.0%2B%20(SwiftUI%20%2B%20UIKit)-0a84ff?style=flat-square&logo=apple&logoColor=white)](#quick-start--installation)
 [![QA Gate](https://img.shields.io/badge/QA%20Gate-33%20Core%20%2B%20210%20UI%20States%20%2B%20Maestro-brightgreen?style=flat-square)](#engineering-quality-gate)
 [![Android Companion](https://img.shields.io/badge/Android%20Version-shaojiaqi%2FCueKey-3ddc84?style=flat-square&logo=android&logoColor=white)](https://github.com/shaojiaqi/CueKey)
 
 **English** | [简体中文](README.zh-CN.md) | [繁體中文（香港）](README.zh-TW.md)
 
-[Releases (v1.1.13)](https://github.com/shaojiaqi/CueKey-iOS/releases/latest) · [Android Edition](https://github.com/shaojiaqi/CueKey) · [Capabilities](#capabilities) · [Screenshots](#simulator-screenshots) · [Architecture](#architecture) · [Build & Install](#build--install-with-xcode) · [Privacy Pledge](#privacy--security-pledge)
+**[🚀 Join TestFlight Public Beta (up to 200 testers)](https://testflight.apple.com/join/AKhtmvSK)** · [5-Min Guide (iOS)](https://jiaqi.chat/en/cuekey/guide/#ios) · [Product Page](https://jiaqi.chat/cuekey/) · [Chinese Tech Handbook](https://confluence.jiaqi.chat/pages/viewpage.action?pageId=161153045)
+
+[Releases (v1.1.13)](https://github.com/shaojiaqi/CueKey-iOS/releases/latest) · [Android Edition](https://github.com/shaojiaqi/CueKey) · [Capabilities](#capabilities) · [Screenshots](#simulator-screenshots) · [Architecture](#architecture) · [Quick Start](#quick-start--installation) · [Privacy Pledge](#privacy--security-pledge)
 
 </div>
 
@@ -111,7 +114,20 @@ All screenshots below were captured on **iPhone 16 Pro Max (440×956pt @3x)** an
 
 ---
 
-## Build & Install with Xcode
+## Quick Start & Installation
+
+> Prefer an illustrated step-by-step walkthrough? Read the **[5-Min Guide (iOS)](https://jiaqi.chat/en/cuekey/guide/#ios)** on [jiaqi.chat](https://jiaqi.chat/cuekey/), or check the [Chinese Tech Handbook](https://confluence.jiaqi.chat/pages/viewpage.action?pageId=161153045) for full technical details.
+
+### Option 1: Join TestFlight Public Beta (Recommended, No Build Required)
+
+The fastest way to install CueKey-iOS on your iPhone — zero Xcode setup needed (Public Beta, up to 200 testers):
+
+1. **Join TestFlight Public Beta**: Install Apple's **TestFlight** app from the App Store, open **[https://testflight.apple.com/join/AKhtmvSK](https://testflight.apple.com/join/AKhtmvSK)** on your iPhone (iOS 17.0+), and tap **Accept → Install**.
+2. **Enable the Keyboard & Allow Full Access**: Go to **Settings → General → Keyboard → Keyboards → Add New Keyboard → CueKey**, then tap **CueKey** and turn on **Allow Full Access**.
+3. **Configure Your API Key (BYOK)**: Open **CueKey** → **Models & Voice**, tap the SiliconFlow preset (or enter any OpenAI-compatible Base URL & API Key), and test right inside the Home tab Sandbox.
+4. **Set Up Back Tap Screenshot Reading (1 Tap)**: On the Home tab, tap **One-Tap Import Shortcut** to add the pre-wired Apple-signed shortcut, then bind it under **Settings → Accessibility → Touch → Back Tap → Double Tap** (or **Action Button** on iPhone 15 Pro+).
+
+### Option 2: Build from Source with Xcode (For Developers)
 
 Works with **either a free Personal Apple ID** or a **paid Apple Developer Account (including TestFlight)**:
 
@@ -121,13 +137,10 @@ Works with **either a free Personal Apple ID** or a **paid Apple Developer Accou
 2. **Select Signing Team for All 3 Targets**:
    - In Xcode → **CueKey** project → **Signing & Capabilities**, select your Team for `CueKeyApp`, `CueKeyKeyboard`, and `CueKeyLiveBroadcast`.
    - **Free Personal Apple ID note**: Paid accounts & TestFlight use App Groups (`group.<prefix>`) + Keychain Sharing across all 3 targets. If signing with a free Personal Team, simply remove the `com.apple.security.application-groups` capability — `CueKeySharedStore` automatically falls back to shared Keychain synchronization.
-3. **Run (`Cmd+R`) & Enable the Keyboard**:
+3. **Run (`Cmd+R`) & Trust Developer Certificate**:
    - Connect your iPhone and press **`Cmd+R`**.
    - On iPhone: **Settings → General → VPN & Device Management** → Trust your developer certificate.
-   - Enable keyboard: **Settings → General → Keyboard → Keyboards → Add New Keyboard → CueKey**, then tap **CueKey** and turn on **Allow Full Access**.
-   - Open **CueKey** → **Models & Voice**, tap the SiliconFlow preset (or enter any OpenAI-compatible Base URL & API Key), and test right inside the Home tab Sandbox.
-4. **Set Up Back Tap Screenshot Reading (1 Tap)**:
-   - On the Home tab, tap **One-Tap Import Shortcut** to add the pre-wired Apple-signed shortcut, then bind it under **Settings → Accessibility → Touch → Back Tap → Double Tap** (or **Action Button** on iPhone 15 Pro+).
+4. **Complete Setup**: Follow Steps 2–4 in **Option 1** above to enable the keyboard, configure your BYOK API key, and import the Back Tap shortcut.
 
 ---
 

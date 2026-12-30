@@ -4,15 +4,18 @@
 
 **先研判局势，再给出恰到好处的回复 —— 原生 SwiftUI + UIKit iOS AI 键盘，内置 Apple Vision 端侧离线 OCR、快捷指令轻点背面静默读屏、按住说话语音润色与 BYOK 自备密钥隐私保护。**
 
+[![TestFlight 公测](https://img.shields.io/badge/TestFlight-%E5%85%AC%E6%B5%8B%E4%B8%8A%E9%99%90%20200%20%E4%BA%BA-0a84ff?style=flat-square&logo=apple&logoColor=white)](https://testflight.apple.com/join/AKhtmvSK)
 [![Release](https://img.shields.io/github/v/release/shaojiaqi/CueKey-iOS?style=flat-square&color=4f6f44)](https://github.com/shaojiaqi/CueKey-iOS/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](LICENSE)
-[![Platform](https://img.shields.io/badge/Platform-iOS%2017.0%2B%20(SwiftUI%20%2B%20UIKit)-0a84ff?style=flat-square&logo=apple&logoColor=white)](#xcode-源码编译与安装)
+[![Platform](https://img.shields.io/badge/Platform-iOS%2017.0%2B%20(SwiftUI%20%2B%20UIKit)-0a84ff?style=flat-square&logo=apple&logoColor=white)](#快速开始与安装方式)
 [![QA Gate](https://img.shields.io/badge/QA%20Gate-33%20Core%20%2B%20210%20UI%20States%20%2B%20Maestro-brightgreen?style=flat-square)](#工程质量护城河)
 [![Android 版](https://img.shields.io/badge/Android%20%E7%89%88-shaojiaqi%2FCueKey-3ddc84?style=flat-square&logo=android&logoColor=white)](https://github.com/shaojiaqi/CueKey)
 
 [English](README.md) | **简体中文** | [繁體中文（香港）](README.zh-TW.md)
 
-[Release 下载 (v1.1.13)](https://github.com/shaojiaqi/CueKey-iOS/releases/latest) · [Android 同源版](https://github.com/shaojiaqi/CueKey) · [核心能力](#核心能力) · [实测截图](#模拟器实测截图) · [系统架构](#系统架构) · [编译安装](#xcode-源码编译与安装) · [隐私承诺](#隐私与安全承诺)
+**[🚀 加入 TestFlight 公开测试（公测上限 200 人）](https://testflight.apple.com/join/AKhtmvSK)** · [5 分钟上手指南（iOS）](https://jiaqi.chat/cuekey/guide/#ios) · [产品介绍页](https://jiaqi.chat/cuekey/) · [中文技术手册](https://confluence.jiaqi.chat/pages/viewpage.action?pageId=161153045)
+
+[Release 下载 (v1.1.13)](https://github.com/shaojiaqi/CueKey-iOS/releases/latest) · [Android 同源版](https://github.com/shaojiaqi/CueKey) · [核心能力](#核心能力) · [实测截图](#模拟器实测截图) · [系统架构](#系统架构) · [快速开始与安装](#快速开始与安装方式) · [隐私承诺](#隐私与安全承诺)
 
 </div>
 
@@ -111,7 +114,20 @@
 
 ---
 
-## Xcode 源码编译与安装
+## 快速开始与安装方式
+
+> 想看图文精排版一步步配通？直接阅读 **[5 分钟上手指南（iOS）](https://jiaqi.chat/cuekey/guide/#ios)**；更多介绍与完整技术细节可查阅 [产品介绍页](https://jiaqi.chat/cuekey/) 与 [中文技术手册](https://confluence.jiaqi.chat/pages/viewpage.action?pageId=161153045)。
+
+### 方式一：直接加入 TestFlight 公开测试（推荐，免编译）
+
+无需配置 Xcode 或开发者证书，直接在 iPhone 上安装体验（公测上限 200 人）：
+
+1. **加入公开测试**：在 iPhone 上安装 Apple 官方 **TestFlight** 应用，随后打开 **[https://testflight.apple.com/join/AKhtmvSK](https://testflight.apple.com/join/AKhtmvSK)**（支持 iOS 17.0+），点击 **接受 → 安装**。
+2. **启用键盘并开启完全访问**：前往 **设置 → 通用 → 键盘 → 键盘 → 添加新键盘 → CueKey**，点进 **CueKey** 开启 **允许完全访问**。
+3. **配置自有 API Key（BYOK）**：打开 **CueKey** → **模型与语音**，点击「一键填入硅基流动推荐配置」或填入任意 OpenAI 兼容接口与 API Key，回到首页沙盒框即可测试。
+4. **一键配置轻点背面静默读屏**：在首页点击 **「一键导入快捷指令」** 安装内置签名快捷指令，再到 **设置 → 辅助功能 → 触控 → 轻点背面 → 轻点两下**（或 iPhone 15 Pro+ 操作按钮）绑定即可。
+
+### 方式二：开发者从源码构建
 
 支持 **免费个人 Apple ID** 与 **付费 Apple 开发者账号（含 TestFlight 分发）**：
 
@@ -121,12 +137,10 @@
 2. **为 3 个 Target 选择签名 Team**：
    - 在 Xcode → **CueKey** 项目 → **Signing & Capabilities** 中，分别为 `CueKeyApp`、`CueKeyKeyboard`、`CueKeyLiveBroadcast` 选择你的 Apple ID / Team。
    - **免费个人账号兜底说明**：付费开发者账号默认使用 `App Groups`（`group.<前缀>`）与 `Keychain Sharing`；若使用免费 Personal Team 签名，移除 3 个 Target 的 `com.apple.security.application-groups` 能力即可，`CueKeySharedStore` 会自动无缝降级至共享 Keychain 同步数据。
-3. **连接 iPhone 按 `Cmd+R` 安装并启用键盘**：
-   - 真机上打开 **设置 → 通用 → VPN 与设备管理** 信任证书；
-   - 前往 **设置 → 通用 → 键盘 → 键盘 → 添加新键盘 → CueKey**，点进 **CueKey** 开启 **允许完全访问**；
-   - 打开 **CueKey** → **模型与语音**，点击「一键填入硅基流动推荐配置」或填入任意 OpenAI 兼容接口与 API Key，回到首页沙盒框即可测试。
-4. **一键配置轻点背面静默读屏**：
-   - 在首页点击 **「一键导入快捷指令」** 安装内置签名快捷指令，再到 **设置 → 辅助功能 → 触控 → 轻点背面 → 轻点两下**（或 iPhone 15 Pro+ 操作按钮）绑定即可。
+3. **连接 iPhone 按 `Cmd+R` 编译安装并信任证书**：
+   - 连接 iPhone 按 **`Cmd+R`** 安装到真机；
+   - 真机上打开 **设置 → 通用 → VPN 与设备管理** 信任开发者证书。
+4. **完成初始化配置**：参照上方「方式一」第 2–4 步，启用键盘、填入 BYOK API Key 并导入轻点背面快捷指令即可开始使用。
 
 ---
 
