@@ -57,6 +57,7 @@ targets:
         excludes:
           - Info.plist
           - "*.entitlements"
+      - path: Shared/CueKeyVision
     dependencies:
       - target: CueKeyCore
       - sdk: ReplayKit.framework
@@ -80,6 +81,7 @@ targets:
         excludes:
           - Info.plist
           - "*.entitlements"
+      - path: Shared/CueKeyVision
     dependencies:
       - target: CueKeyCore
       - target: CueKeyKeyboard

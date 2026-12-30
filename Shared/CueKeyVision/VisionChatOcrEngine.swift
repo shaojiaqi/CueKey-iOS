@@ -2,6 +2,7 @@ import Foundation
 import CoreGraphics
 import ImageIO
 import Vision
+import CueKeyCore
 
 /// Low-memory on-device Apple Vision OCR engine shared by Shortcuts AppIntent and ReplayKit Broadcast Extension.
 /// Always downsamples to `maxWidth` (default 720px) inside an `autoreleasepool` to stay well inside

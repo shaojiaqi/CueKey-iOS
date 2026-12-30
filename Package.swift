@@ -11,12 +11,21 @@ let package = Package(
         .library(
             name: "CueKeyCore",
             targets: ["CueKeyCore"]
+        ),
+        .library(
+            name: "CueKeyVision",
+            targets: ["CueKeyVision"]
         )
     ],
     targets: [
         .target(
             name: "CueKeyCore",
             path: "Shared/CueKeyCore"
+        ),
+        .target(
+            name: "CueKeyVision",
+            dependencies: ["CueKeyCore"],
+            path: "Shared/CueKeyVision"
         ),
         .testTarget(
             name: "CueKeyCoreTests",

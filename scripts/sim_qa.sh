@@ -114,6 +114,7 @@ APPEX_CRASH_MARKER="$OUT_DIR/.appex_crash_marker"
 touch "$APPEX_CRASH_MARKER"
 xcrun simctl spawn "$SE_UDID" defaults write -g AppleKeyboards -array "$KB_BUNDLE_ID" "en_US@hw=Automatic;sw=QWERTY"
 xcrun simctl spawn "$SE_UDID" defaults write -g AppleKeyboardsExpanded -int 1
+xcrun simctl spawn "$SE_UDID" defaults write com.apple.keyboard.preferences AutomaticMinimizationEnabled -bool false
 xcrun simctl terminate "$SE_UDID" "$BUNDLE_ID" 2>/dev/null || true
 xcrun simctl ui "$SE_UDID" appearance light
 xcrun simctl launch "$SE_UDID" "$BUNDLE_ID" -cuekey-qa-tab 0 -cuekey-qa-lang zhCN -cuekey-qa-theme light >/dev/null
