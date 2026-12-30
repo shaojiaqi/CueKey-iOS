@@ -260,6 +260,25 @@ public final class CueKeySharedStore: @unchecked Sendable {
         static let backgroundVoiceHeartbeat = "voice_heartbeat.json"
         static let keyboardHiddenAt = "keyboard_hidden_at.json"
         static let ipcDiagnostics = "ipc_diagnostics.json"
+        static let diagShortcut = "diag_shortcut.json"
+        static let diagLive = "diag_live.json"
+        static let diagVoice = "diag_voice.json"
+    }
+
+    private struct ShortcutDiagPayload: Codable {
+        var lastShortcutRunEpochMs: Int64
+        var lastShortcutStatus: String
+    }
+
+    private struct LiveDiagPayload: Codable {
+        var lastLiveOcrEpochMs: Int64
+        var lastLiveOcrLineCount: Int
+        var lastLiveGatePassed: Bool
+        var lastLiveStatus: String
+    }
+
+    private struct VoiceDiagPayload: Codable {
+        var lastVoiceError: String?
     }
 
     public static let sharedStateKeychainService = "chat.jiaqi.cuekey.sharedstate"
@@ -268,8 +287,8 @@ public final class CueKeySharedStore: @unchecked Sendable {
     private let hasAppGroupAccess: Bool
     private let keychainFallback: KeychainSecretStore?
     private let atomicStore: CueKeyAtomicFileStore?
-    private let encoder = JSONEncoder()
-    private let decoder = JSONDecoder()
+    private var encoder: JSONEncoder { JSONEncoder() }
+    private var decoder: JSONDecoder { JSONDecoder() }
 
     public init(suiteName: String = CueKeyConstants.appGroupId()) {
         let containerURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: suiteName)
@@ -635,24 +654,87 @@ public final class CueKeySharedStore: @unchecked Sendable {
         return Int64(str)
     }
 
-    // MARK: Cross-Process Diagnostics (Atomic File)
+    // MARK: Cross-Process Diagnostics (Producer-Isolated Atomic Files — Zero Cross-Process RMW Races)
 
     public func loadIpcDiagnostics() -> CueKeyIpcDiagnostics {
+        var base: CueKeyIpcDiagnostics
         if let atomicStore, let loaded = atomicStore.read(CueKeyIpcDiagnostics.self, fileName: AtomicFiles.ipcDiagnostics) {
-            return loaded
+            base = loaded
+        } else if let data = readData(forKey: Keys.ipcDiagnostics),
+                  let decoded = try? decoder.decode(CueKeyIpcDiagnostics.self, from: data) {
+            base = decoded
+        } else {
+            base = CueKeyIpcDiagnostics()
         }
-        if let data = readData(forKey: Keys.ipcDiagnostics),
-           let decoded = try? decoder.decode(CueKeyIpcDiagnostics.self, from: data) {
-            return decoded
+
+        if let atomicStore {
+            if let sc = atomicStore.read(ShortcutDiagPayload.self, fileName: AtomicFiles.diagShortcut) {
+                base.lastShortcutRunEpochMs = sc.lastShortcutRunEpochMs
+                base.lastShortcutStatus = sc.lastShortcutStatus
+            }
+            if let lv = atomicStore.read(LiveDiagPayload.self, fileName: AtomicFiles.diagLive) {
+                base.lastLiveOcrEpochMs = lv.lastLiveOcrEpochMs
+                base.lastLiveOcrLineCount = lv.lastLiveOcrLineCount
+                base.lastLiveGatePassed = lv.lastLiveGatePassed
+                base.lastLiveStatus = lv.lastLiveStatus
+            }
+            if let vc = atomicStore.read(VoiceDiagPayload.self, fileName: AtomicFiles.diagVoice) {
+                base.lastVoiceError = vc.lastVoiceError
+            }
         }
-        return CueKeyIpcDiagnostics()
+        return base
+    }
+
+    /// Direct zero-read producer-isolated live diagnostic write (avoids reading 4 files every 2s during ReplayKit).
+    public func saveLiveDiagnostics(epochMs: Int64, lineCount: Int, gatePassed: Bool, status: String) {
+        if let atomicStore {
+            atomicStore.write(
+                LiveDiagPayload(
+                    lastLiveOcrEpochMs: epochMs,
+                    lastLiveOcrLineCount: lineCount,
+                    lastLiveGatePassed: gatePassed,
+                    lastLiveStatus: status
+                ),
+                fileName: AtomicFiles.diagLive
+            )
+        } else {
+            updateIpcDiagnostics { diag in
+                diag.lastLiveOcrEpochMs = epochMs
+                diag.lastLiveOcrLineCount = lineCount
+                diag.lastLiveGatePassed = gatePassed
+                diag.lastLiveStatus = status
+            }
+        }
     }
 
     public func updateIpcDiagnostics(_ mutate: (inout CueKeyIpcDiagnostics) -> Void) {
-        var diag = loadIpcDiagnostics()
+        let before = loadIpcDiagnostics()
+        var diag = before
         mutate(&diag)
         if let atomicStore {
-            atomicStore.write(diag, fileName: AtomicFiles.ipcDiagnostics)
+            if diag.lastShortcutRunEpochMs != before.lastShortcutRunEpochMs || diag.lastShortcutStatus != before.lastShortcutStatus {
+                atomicStore.write(
+                    ShortcutDiagPayload(lastShortcutRunEpochMs: diag.lastShortcutRunEpochMs, lastShortcutStatus: diag.lastShortcutStatus),
+                    fileName: AtomicFiles.diagShortcut
+                )
+            }
+            if diag.lastLiveOcrEpochMs != before.lastLiveOcrEpochMs ||
+                diag.lastLiveOcrLineCount != before.lastLiveOcrLineCount ||
+                diag.lastLiveGatePassed != before.lastLiveGatePassed ||
+                diag.lastLiveStatus != before.lastLiveStatus {
+                atomicStore.write(
+                    LiveDiagPayload(
+                        lastLiveOcrEpochMs: diag.lastLiveOcrEpochMs,
+                        lastLiveOcrLineCount: diag.lastLiveOcrLineCount,
+                        lastLiveGatePassed: diag.lastLiveGatePassed,
+                        lastLiveStatus: diag.lastLiveStatus
+                    ),
+                    fileName: AtomicFiles.diagLive
+                )
+            }
+            if diag.lastVoiceError != before.lastVoiceError {
+                atomicStore.write(VoiceDiagPayload(lastVoiceError: diag.lastVoiceError), fileName: AtomicFiles.diagVoice)
+            }
         } else if let data = try? encoder.encode(diag) {
             writeData(data, forKey: Keys.ipcDiagnostics)
         }

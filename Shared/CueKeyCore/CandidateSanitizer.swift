@@ -68,6 +68,112 @@ public enum CandidateSanitizer {
             .map { $0 }
     }
 
+    private static let ungroundedExcuseCues: [String] = [
+        "赶工", "在加班", "得加班", "要加班", "出差", "生病", "发烧", "刚下班", "还在开会", "养了猫", "养了狗"
+    ]
+
+    private static let blacklistedLeadingPrefixes: [String] = [
+        "行啊，", "行啊,", "行啊 ", "确实，", "确实,", "没问题收到，", "没问题收到！", "完全理解你的感受，"
+    ]
+
+    private static let blacklistedClichePhrases: [String] = [
+        "蹲个链接", "别到时候又鸽了", "懂的都懂", "这波稳了", "安排上了", "笑死我了", "超级治愈", "无论发生什么我都支持你"
+    ]
+
+    private static let defaultAiEmojis: [String] = ["😂", "🙏", "🔥", "✨", "🎉"]
+
+    /// Post-generation programmatic guardrail enforcing:
+    /// 1. Default AI emoji stripping (unless present in context)
+    /// 2. Leading blacklisted cliché stripping & phrase deprioritization
+    /// 3. Ungrounded excuse/fact fabrication deprioritization when `strictNoFabrication == true`
+    /// 4. Dating max-1-question-mark cap via smart ranking (never mangling grammar!)
+    public static func applyGuardrails(
+        _ candidates: [ReplyCandidate],
+        contextText: String,
+        selfProfile: SelfProfile,
+        scenarioPackId: String?
+    ) -> [ReplyCandidate] {
+        guard !candidates.isEmpty else { return [] }
+        let groundedCorpus = "\(contextText)\n\(selfProfile.facts)\n\(selfProfile.styleAndTaboos)"
+
+        var scored: [(candidate: ReplyCandidate, penalty: Int, originalIndex: Int)] = []
+        for (idx, item) in candidates.enumerated() {
+            var updated = item
+            // Strip unwanted default AI emojis when user/context did not use them
+            for emoji in defaultAiEmojis where !contextText.contains(emoji) {
+                updated.text = updated.text.replacingOccurrences(of: emoji, with: "")
+                if !updated.segments.isEmpty {
+                    updated.segments = updated.segments.map { $0.replacingOccurrences(of: emoji, with: "").trimmingCharacters(in: .whitespacesAndNewlines) }
+                }
+            }
+            // Strip blacklisted stiff leading fillers ("行啊，", "确实，") cleanly when enough text remains
+            for prefix in blacklistedLeadingPrefixes {
+                if updated.text.hasPrefix(prefix) && updated.text.count > prefix.count + 3 {
+                    updated.text = String(updated.text.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !updated.segments.isEmpty && updated.segments[0].hasPrefix(prefix) && updated.segments[0].count > prefix.count + 3 {
+                        updated.segments[0] = String(updated.segments[0].dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+                    }
+                    break
+                }
+            }
+            updated.text = updated.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard updated.text.count >= 2 else { continue }
+
+            var penalty = 0
+            for cliche in blacklistedClichePhrases {
+                if updated.text.contains(cliche) && !contextText.contains(cliche) {
+                    penalty += 25
+                }
+            }
+            if selfProfile.strictNoFabrication {
+                for cue in ungroundedExcuseCues {
+                    if updated.text.contains(cue) && !groundedCorpus.contains(cue) {
+                        penalty += 30
+                    }
+                }
+            }
+            scored.append((updated, penalty, idx))
+        }
+
+        // Rank clean grounded candidates ahead of any hallucinated/cliché ones
+        scored.sort { lhs, rhs in
+            if lhs.penalty != rhs.penalty { return lhs.penalty < rhs.penalty }
+            if lhs.candidate.fitScore != rhs.candidate.fitScore { return lhs.candidate.fitScore > rhs.candidate.fitScore }
+            return lhs.originalIndex < rhs.originalIndex
+        }
+
+        var result = scored.map(\.candidate)
+
+        // Dating anti-interrogation cap: keep at most 1 trailing question candidate in top results.
+        // Drop redundant extra question candidates when non-question alternatives exist, or soften particle endings safely.
+        if scenarioPackId == BuiltInScenarioPacks.idDating {
+            var kept: [ReplyCandidate] = []
+            var questionCount = 0
+            for var item in result {
+                let endsWithQuestion = item.text.hasSuffix("？") || item.text.hasSuffix("?")
+                if endsWithQuestion {
+                    questionCount += 1
+                    if questionCount > 1 {
+                        // Prefer keeping non-question alternatives; only include softened version if total < 2
+                        if kept.count >= 2 { continue }
+                        for softEnding in ["吗？", "吧？", "呢？", "？", "?"] {
+                            if item.text.hasSuffix(softEnding) && item.text.count > softEnding.count + 2 {
+                                item.text = String(item.text.dropLast(softEnding.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+                                break
+                            }
+                        }
+                    }
+                }
+                kept.append(item)
+            }
+            if !kept.isEmpty {
+                result = kept
+            }
+        }
+
+        return result
+    }
+
     public static func cleanReplyText(_ raw: String, scenarioPackId: String? = nil) -> String {
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         text = text.replacingOccurrences(of: "\r\n", with: "\n")

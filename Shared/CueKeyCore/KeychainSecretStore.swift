@@ -110,13 +110,23 @@ public final class KeychainSecretStore: @unchecked Sendable {
 
     private func saveInternal(data: Data, account: String, group: String?) -> Bool {
         let query = baseQuery(account: account, group: group)
-        SecItemDelete(query as CFDictionary)
+        let updateAttributes: [String: Any] = [
+            kSecValueData as String: data
+        ]
+        // Atomic in-place update avoids a Delete-then-Add race window across App & Keyboard processes.
+        let updateStatus = SecItemUpdate(query as CFDictionary, updateAttributes as CFDictionary)
+        if updateStatus == errSecSuccess {
+            return true
+        }
+        if updateStatus != errSecItemNotFound {
+            SecItemDelete(query as CFDictionary)
+        }
 
         var addQuery = query
         addQuery[kSecValueData as String] = data
-        addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-        let status = SecItemAdd(addQuery as CFDictionary, nil)
-        return status == errSecSuccess
+        addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
+        return addStatus == errSecSuccess
     }
 
     private func deleteInternal(account: String, group: String?) -> Bool {

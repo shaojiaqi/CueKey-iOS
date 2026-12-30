@@ -90,17 +90,24 @@ final class CueKeyShortcutsUITests: XCTestCase {
         app.launch()
         sleep(2)
 
-        // 1. Scroll down to sandbox TextField on HomeTabView and focus it -> launches CueKeyKeyboard.appex
+        // 1. Locate sandbox TextField on HomeTabView (scroll only if not yet hittable) and focus it -> launches CueKeyKeyboard.appex
+        let sandboxField = app.textFields["cuekey_sandbox_input"].firstMatch
+        let sandboxView = app.textViews["cuekey_sandbox_input"].firstMatch
         for _ in 0..<4 {
+            if (sandboxField.exists && sandboxField.isHittable) || (sandboxView.exists && sandboxView.isHittable) {
+                break
+            }
             app.swipeUp()
             usleep(350_000)
         }
-        let textField = app.textFields.firstMatch
-        let textView = app.textViews.firstMatch
-        if textField.waitForExistence(timeout: 3) {
-            textField.tap()
-        } else if textView.waitForExistence(timeout: 3) {
-            textView.tap()
+        if sandboxField.exists && sandboxField.isHittable {
+            sandboxField.tap()
+        } else if sandboxView.exists && sandboxView.isHittable {
+            sandboxView.tap()
+        } else if app.textFields.firstMatch.waitForExistence(timeout: 3) {
+            app.textFields.firstMatch.tap()
+        } else if app.textViews.firstMatch.waitForExistence(timeout: 3) {
+            app.textViews.firstMatch.tap()
         } else {
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72)).tap()
         }
@@ -117,15 +124,19 @@ final class CueKeyShortcutsUITests: XCTestCase {
 
         // 1b. Tap CueKey's bottom-left "@符" / "@#" toggle to exercise collapsible quick symbol bar in real .appex
         let symToggle = app.buttons.matching(NSPredicate(format: "label == '@符' OR label == '@#'")).firstMatch
-        if symToggle.waitForExistence(timeout: 2) && symToggle.isHittable {
+        XCTAssertTrue(symToggle.waitForExistence(timeout: 4), "CueKeyKeyboard.appex '@符' quick symbol toggle must be visible and hittable")
+        if symToggle.isHittable {
             symToggle.tap()
             sleep(1)
             saveScreen("appex_real_keyboard_symbols_expanded")
             // Tap "@" to verify real cross-process text insertion, then collapse back
             let atKey = app.buttons["@"].firstMatch
-            if atKey.exists && atKey.isHittable {
+            XCTAssertTrue(atKey.waitForExistence(timeout: 2), "Expanded quick symbol bar must expose '@' button")
+            if atKey.isHittable {
                 atKey.tap()
-                usleep(300_000)
+                usleep(400_000)
+                let currentVal = (sandboxField.exists ? (sandboxField.value as? String) : (sandboxView.value as? String)) ?? ""
+                XCTAssertTrue(currentVal.contains("@"), "Tapping '@' in real CueKeyKeyboard.appex must insert '@' into host sandbox input; got '\(currentVal)'")
             }
             symToggle.tap()
             sleep(1)
@@ -169,6 +180,10 @@ final class CueKeyShortcutsUITests: XCTestCase {
             addressBar.tap()
             sleep(2)
             saveScreen("appex_real_keyboard_safari")
+            XCTAssertFalse(
+                safari.keys["q"].firstMatch.exists || safari.keys["Q"].firstMatch.exists,
+                "CueKeyKeyboard.appex crashed or fell back to system QWERTY inside Safari!"
+            )
         }
     }
 }

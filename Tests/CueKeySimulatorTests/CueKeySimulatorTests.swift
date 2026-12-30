@@ -518,7 +518,10 @@ final class CueKeySimulatorTests: XCTestCase {
 
     private func renderSyntheticChatScreenshot(formatUTI: CFString) -> Data {
         let size = CGSize(width: 750, height: 1334)
-        let renderer = UIGraphicsImageRenderer(size: size)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
         let image = renderer.image { ctx in
             UIColor(white: 0.94, alpha: 1.0).setFill()
             ctx.fill(CGRect(origin: .zero, size: size))
@@ -2217,6 +2220,70 @@ final class CueKeySimulatorTests: XCTestCase {
         XCTAssertTrue(s8.formattedTranscript.contains("[时间: 昨天 23:40]"))
         XCTAssertTrue(s8.formattedTranscript.contains("[时间: 今天 09:15]"))
         XCTAssertTrue(s8.hasTwoSidedConversation)
+
+        // Scenario 9: Left-side colored share card (mini-program / Xiaohongshu) on custom wallpaper -> MUST stay [对方], NEVER invert to [我]!
+        let s9Lines = [
+            OcrTextLine(text: "林溪", leftRatio: 0.44, topRatio: 0.06, rightRatio: 0.56, bottomRatio: 0.085, pixelToneHint: .unknown),
+            OcrTextLine(text: "周末看展推荐：当代艺术双年展", leftRatio: 0.16, topRatio: 0.22, rightRatio: 0.62, bottomRatio: 0.245, pixelToneHint: .selfTint),
+            OcrTextLine(text: "这家展不错", leftRatio: 0.16, topRatio: 0.255, rightRatio: 0.42, bottomRatio: 0.28, pixelToneHint: .selfTint)
+        ]
+        let s9 = ChatScreenshotLayoutParser.parse(s9Lines)
+        XCTAssertTrue(
+            s9.messages.allSatisfy { $0.speaker == .other },
+            "Scenario 9 left-aligned colored share card must NEVER invert to [我]; got \(s9.formattedTranscript)"
+        )
+
+        // Scenario 10: Multi-line English bubble wrapping -> MUST preserve spaces between wrapped English words!
+        let s10Lines = [
+            OcrTextLine(text: "Alex", leftRatio: 0.44, topRatio: 0.06, rightRatio: 0.56, bottomRatio: 0.085, pixelToneHint: .unknown),
+            OcrTextLine(text: "Sounds great, Thursday evening", leftRatio: 0.16, topRatio: 0.20, rightRatio: 0.72, bottomRatio: 0.222, pixelToneHint: .otherTint),
+            OcrTextLine(text: "works well for me!", leftRatio: 0.16, topRatio: 0.228, rightRatio: 0.55, bottomRatio: 0.250, pixelToneHint: .otherTint)
+        ]
+        let s10 = ChatScreenshotLayoutParser.parse(s10Lines)
+        XCTAssertTrue(
+            s10.formattedTranscript.contains("Thursday evening works well"),
+            "Scenario 10 multi-line English bubble must preserve space on line wrap; got \(s10.formattedTranscript)"
+        )
+
+        // Scenario 11: Structured workplace/dating key-value lines ("时间：明晚7点", "地址：静安寺") -> MUST NOT be swallowed as quotes or deleted as pinned banners!
+        let s11Lines = [
+            OcrTextLine(text: "产品评审群 (12)", leftRatio: 0.30, topRatio: 0.06, rightRatio: 0.70, bottomRatio: 0.085, pixelToneHint: .unknown),
+            OcrTextLine(text: "时间：明晚7点", leftRatio: 0.17, topRatio: 0.15, rightRatio: 0.50, bottomRatio: 0.172, pixelToneHint: .otherTint),
+            OcrTextLine(text: "地址：静安寺附近咖啡馆", leftRatio: 0.17, topRatio: 0.178, rightRatio: 0.66, bottomRatio: 0.200, pixelToneHint: .otherTint)
+        ]
+        let s11 = ChatScreenshotLayoutParser.parse(s11Lines)
+        XCTAssertTrue(
+            s11.formattedTranscript.contains("时间：明晚7点") && s11.formattedTranscript.contains("地址：静安寺"),
+            "Scenario 11 structured key-value lines must NOT be dropped as pinned banners or quote bars; got \(s11.formattedTranscript)"
+        )
+
+        // Scenario 12: WhatsApp / Telegram inline bubble timestamp ("See you at 7pm 14:22 ✓✓") stripped cleanly
+        let s12Lines = [
+            OcrTextLine(text: "Sam", leftRatio: 0.45, topRatio: 0.06, rightRatio: 0.55, bottomRatio: 0.085, pixelToneHint: .unknown),
+            OcrTextLine(text: "See you at 7pm 14:22 ✓✓", leftRatio: 0.16, topRatio: 0.22, rightRatio: 0.64, bottomRatio: 0.244, pixelToneHint: .otherTint),
+            OcrTextLine(text: "Sounds good 14:23 ✓✓", leftRatio: 0.48, topRatio: 0.29, rightRatio: 0.88, bottomRatio: 0.314, pixelToneHint: .selfTint)
+        ]
+        let s12 = ChatScreenshotLayoutParser.parse(s12Lines)
+        XCTAssertEqual(s12.messages.first?.text, "See you at 7pm")
+        XCTAssertEqual(s12.messages.last?.text, "Sounds good")
+
+        // Scenario 13: All-left-aligned workplace IM (Slack / Feishu) using selfDisplayName matching
+        let s13Lines = [
+            OcrTextLine(text: "项目沟通频道", leftRatio: 0.35, topRatio: 0.06, rightRatio: 0.65, bottomRatio: 0.085, pixelToneHint: .unknown),
+            OcrTextLine(text: "Alex", leftRatio: 0.15, topRatio: 0.18, rightRatio: 0.24, bottomRatio: 0.196, pixelToneHint: .unknown),
+            OcrTextLine(text: "接口联调文档刚更新完了", leftRatio: 0.15, topRatio: 0.204, rightRatio: 0.66, bottomRatio: 0.228, pixelToneHint: .otherTint),
+            OcrTextLine(text: "陈默", leftRatio: 0.15, topRatio: 0.26, rightRatio: 0.24, bottomRatio: 0.276, pixelToneHint: .unknown),
+            OcrTextLine(text: "收到，下午三点我来过一遍", leftRatio: 0.15, topRatio: 0.284, rightRatio: 0.70, bottomRatio: 0.308, pixelToneHint: .otherTint)
+        ]
+        let s13 = ChatScreenshotLayoutParser.parse(s13Lines, selfDisplayName: "Alex")
+        XCTAssertTrue(
+            s13.messages.contains { $0.speaker == .selfSpeaker && $0.text.contains("联调文档") },
+            "Scenario 13 Slack/Feishu left-aligned self message must match selfDisplayName -> [我]; got \(s13.formattedTranscript)"
+        )
+        XCTAssertTrue(
+            s13.messages.contains { $0.speaker == .other && $0.senderName == "陈默" && $0.text.contains("下午三点") },
+            "Scenario 13 Slack/Feishu other message must remain [对方·陈默]; got \(s13.formattedTranscript)"
+        )
     }
 
     // MARK: - 16. iPhone 16 Pro Max (440x956 @3x = 1320x2868) OCR Scale, Avatar Rail & Voice Visual Tests
@@ -2480,5 +2547,134 @@ final class CueKeySimulatorTests: XCTestCase {
         kbVoice.debugSetVoiceProcessing(mode: .polish)
         assertNoClippingOrOverlap(in: kbVoice, requireFullVerticalFit: true, context: "promax440_voice_processing")
         captureKeyboardPNG(kbVoice, name: "promax440_08_voice_processing_light")
+    }
+
+    func testRound3FlagshipDraftPulseAutoMemoryAndNoReplyVisuals() {
+        // 1. Woah Feature #1: On-device Pre-Send Draft Pulse ("发前分寸脉搏") in SE 375pt Light & Dark
+        for style in [UIUserInterfaceStyle.light, UIUserInterfaceStyle.dark] {
+            let suffix = style == .dark ? "dark" : "light"
+            let proxy = MockTextDocumentProxy()
+            proxy.returnKeyType = .send
+            proxy.insertText("你明天到底几点有空啊，怎么一直不回我消息")
+            let (_, kb, _) = makeHostedKeyboard(width: 375, screenHeight: 667, style: style, hasFullAccess: true, needsSwitchKey: true, proxy: proxy)
+            assertNoClippingOrOverlap(in: kb, requireFullVerticalFit: true, context: "draft_pulse_\(suffix)")
+            captureKeyboardPNG(kb, name: "keyboard_14_draft_pulse_\(suffix)")
+
+            var foundPulse = false
+            func walk(_ v: UIView) {
+                if let lbl = v as? UILabel, lbl.text?.contains("语气偏冲") == true { foundPulse = true }
+                for sub in v.subviews { walk(sub) }
+            }
+            walk(kb.view)
+            XCTAssertTrue(foundPulse, "Expected Draft Pulse amber tile to surface '语气偏冲' in \(suffix)")
+        }
+
+        // 2. Woah Feature #2: Zero-Friction Auto-Memory + Restrained "建议留白 · 收起键盘" Pill
+        let store = CueKeySharedStore()
+        store.saveActivePersonaId(PersonaProfile.genericId)
+        for style in [UIUserInterfaceStyle.light, UIUserInterfaceStyle.dark] {
+            let suffix = style == .dark ? "dark" : "light"
+            let proxy = MockTextDocumentProxy()
+            proxy.returnKeyType = .send
+            let (_, kb, _) = makeHostedKeyboard(width: 375, screenHeight: 667, style: style, hasFullAccess: true, needsSwitchKey: true, proxy: proxy)
+            let judge = JudgeResult(
+                intent: "随口客套",
+                confidence: 0.92,
+                subtext: "对方在自然收尾，这轮不用强行找话题",
+                risk: 1,
+                riskReason: "过度追问反而显得紧绷",
+                pacing: "留白降温",
+                recommendedTones: ["自然接话"],
+                optionalNoReplyHint: NoReplyAdvisor.noReplyHintText,
+                extractedFacts: ["对海鲜过敏", "周五下班去打羽毛球"]
+            )
+            let resp = PipelineResponse(
+                mode: .screenshotReply,
+                contextSummary: "[对方] 好的呀，那你早点休息",
+                judge: judge,
+                activeTone: "自然接话",
+                candidates: [
+                    ReplyCandidate(text: "好嘞，你也早点睡", fitScore: 93, angle: "轻快收尾"),
+                    ReplyCandidate(text: "嗯嗯晚安，明天见", fitScore: 90, angle: "温和结束")
+                ],
+                scenarioPackId: BuiltInScenarioPacks.idFriends
+            )
+            kb.debugSetResultWithAutoMemory(resp, detectedContactName: "林溪", facts: judge.extractedFacts)
+            assertNoClippingOrOverlap(in: kb, requireFullVerticalFit: false, context: "auto_memory_noreply_\(suffix)")
+            captureKeyboardPNG(kb, name: "keyboard_15_auto_memory_noreply_\(suffix)")
+
+            // Verify Auto-Memory 1-line capsule ("建档记住") is visible ABOVE the fold on SE 375pt (y < contentScrollView.bounds.height)!
+            var foundMemoryAboveFold = false
+            let scrollVisibleH = kb.debugContentScrollView.bounds.height
+            func walkMem(_ v: UIView) {
+                if let btn = v as? UIButton,
+                   (btn.configuration?.attributedTitle.map { String($0.characters) } ?? btn.currentTitle ?? "").contains("建档记住") {
+                    let frameInScroll = btn.convert(btn.bounds, to: kb.debugContentScrollView)
+                    if frameInScroll.maxY <= scrollVisibleH + 2 {
+                        foundMemoryAboveFold = true
+                    }
+                }
+                for sub in v.subviews { walkMem(sub) }
+            }
+            walkMem(kb.view)
+            XCTAssertTrue(foundMemoryAboveFold, "Auto-Memory '建档记住' pill MUST be visible above the fold on SE 375pt in \(suffix)")
+        }
+
+        // 3. Verify Draft Pulse updates LIVE in-place during textDidChange (no renderPanel reload needed!)
+        let liveProxy = MockTextDocumentProxy()
+        liveProxy.returnKeyType = .send
+        let (_, kbLive, _) = makeHostedKeyboard(width: 375, screenHeight: 667, style: .light, hasFullAccess: true, needsSwitchKey: true, proxy: liveProxy)
+        liveProxy.insertText("电话发你 138-1234-5678")
+        kbLive.textDidChange(nil)
+        kbLive.view.layoutIfNeeded()
+        var foundLivePii = false
+        func walkPii(_ v: UIView) {
+            if let lbl = v as? UILabel, lbl.text == "含敏感号码" { foundLivePii = true }
+            for sub in v.subviews { walkPii(sub) }
+        }
+        walkPii(kbLive.view)
+        XCTAssertTrue(foundLivePii, "Draft Pulse must update live in-place during textDidChange for hyphenated PII!")
+
+        // 4. Scenario 14 (Japanese Chat OCR) & Scenario 15 (Gradient Photo Wallpaper + Avatarless iMessage 1v1)
+        let jaSize = CGSize(width: 375, height: 667)
+        let jaFmt = UIGraphicsImageRendererFormat()
+        jaFmt.scale = 2.0
+        jaFmt.opaque = true
+        let jaPng = UIGraphicsImageRenderer(size: jaSize, format: jaFmt).image { ctx in
+            UIColor(red: 0.93, green: 0.93, blue: 0.93, alpha: 1).setFill()
+            ctx.cgContext.fill(CGRect(origin: .zero, size: jaSize))
+            NSString(string: "佐藤").draw(at: CGPoint(x: 170, y: 40), withAttributes: [.font: UIFont.systemFont(ofSize: 17, weight: .semibold)])
+            UIColor.white.setFill()
+            UIBezierPath(roundedRect: CGRect(x: 60, y: 140, width: 240, height: 48), cornerRadius: 10).fill()
+            UIColor(red: 0.72, green: 0.35, blue: 0.35, alpha: 1).setFill()
+            UIBezierPath(roundedRect: CGRect(x: 12, y: 140, width: 38, height: 38), cornerRadius: 6).fill()
+            NSString(string: "今週の木曜日にコーヒーどう？").draw(at: CGPoint(x: 72, y: 152), withAttributes: [.font: UIFont.systemFont(ofSize: 15), .foregroundColor: UIColor.black])
+            UIColor(red: 0x95 / 255.0, green: 0xEC / 255.0, blue: 0x69 / 255.0, alpha: 1).setFill()
+            UIBezierPath(roundedRect: CGRect(x: 130, y: 215, width: 180, height: 44), cornerRadius: 10).fill()
+            UIColor(red: 0.25, green: 0.45, blue: 0.72, alpha: 1).setFill()
+            UIBezierPath(roundedRect: CGRect(x: 325, y: 215, width: 38, height: 38), cornerRadius: 6).fill()
+            NSString(string: "いいよ、何時がいい？").draw(at: CGPoint(x: 142, y: 227), withAttributes: [.font: UIFont.systemFont(ofSize: 15), .foregroundColor: UIColor.black])
+        }.pngData() ?? Data()
+        let jaParsed = try! VisionChatOcrEngine.recognizeAndParse(imageData: jaPng, grayscale: false)
+        XCTAssertTrue(jaParsed.messages.contains { $0.speaker == .other && ($0.text.contains("コーヒー") || $0.text.contains("木曜")) }, "Japanese OTHER bubble must OCR cleanly; got \(jaParsed.formattedTranscript)")
+        XCTAssertTrue(jaParsed.messages.contains { $0.speaker == .selfSpeaker && ($0.text.contains("いいよ") || $0.text.contains("何時")) }, "Japanese SELF bubble must OCR cleanly; got \(jaParsed.formattedTranscript)")
+
+        // Scenario 15: Textured gradient photo wallpaper + avatarless iMessage 1v1 (right iMessage blue vs left light gray)
+        let wpPng = UIGraphicsImageRenderer(size: jaSize, format: jaFmt).image { ctx in
+            let colors = [UIColor(red: 0.85, green: 0.88, blue: 0.94, alpha: 1).cgColor, UIColor(red: 0.94, green: 0.86, blue: 0.84, alpha: 1).cgColor] as CFArray
+            if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1]) {
+                ctx.cgContext.drawLinearGradient(grad, start: .zero, end: CGPoint(x: 375, y: 667), options: [])
+            }
+            NSString(string: "Alex").draw(at: CGPoint(x: 170, y: 40), withAttributes: [.font: UIFont.systemFont(ofSize: 17, weight: .semibold)])
+            UIColor(white: 0.93, alpha: 1).setFill()
+            UIBezierPath(roundedRect: CGRect(x: 16, y: 140, width: 225, height: 44), cornerRadius: 16).fill()
+            NSString(string: "Are we still on for tonight?").draw(at: CGPoint(x: 28, y: 152), withAttributes: [.font: UIFont.systemFont(ofSize: 15), .foregroundColor: UIColor.black])
+            UIColor(red: 0.0, green: 0.48, blue: 1.0, alpha: 1).setFill()
+            UIBezierPath(roundedRect: CGRect(x: 145, y: 210, width: 214, height: 44), cornerRadius: 16).fill()
+            NSString(string: "Yes, see you around 7!").draw(at: CGPoint(x: 158, y: 222), withAttributes: [.font: UIFont.systemFont(ofSize: 15), .foregroundColor: UIColor.white])
+        }.pngData() ?? Data()
+        let wpParsed = try! VisionChatOcrEngine.recognizeAndParse(imageData: wpPng, grayscale: false)
+        XCTAssertTrue(wpParsed.messages.contains { $0.speaker == .other && $0.text.contains("tonight") }, "Wallpaper avatarless OTHER iMessage must remain [对方]; got \(wpParsed.formattedTranscript)")
+        XCTAssertTrue(wpParsed.messages.contains { $0.speaker == .selfSpeaker && $0.text.contains("around 7") }, "Wallpaper avatarless SELF iMessage blue bubble must remain [我]; got \(wpParsed.formattedTranscript)")
     }
 }

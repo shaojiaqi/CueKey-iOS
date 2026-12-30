@@ -45,6 +45,15 @@ public protocol LlmGateway: Sendable {
         maxTokens: Int
     ) async throws -> String
 
+    func chatCompletionMessagesStream(
+        config: AiConfig,
+        apiKey: String,
+        messages: [ChatMessage],
+        temperature: Double,
+        maxTokens: Int,
+        onDelta: @escaping @Sendable (String) async -> Void
+    ) async throws -> String
+
     func visionCompletion(
         config: AiConfig,
         apiKey: String,
@@ -95,6 +104,25 @@ public extension LlmGateway {
         )
     }
 
+    func chatCompletionMessagesStream(
+        config: AiConfig,
+        apiKey: String,
+        messages: [ChatMessage],
+        temperature: Double = 0.4,
+        maxTokens: Int = 700,
+        onDelta: @escaping @Sendable (String) async -> Void
+    ) async throws -> String {
+        let full = try await chatCompletionMessages(
+            config: config,
+            apiKey: apiKey,
+            messages: messages,
+            temperature: temperature,
+            maxTokens: maxTokens
+        )
+        await onDelta(full)
+        return full
+    }
+
     func transcribeAudio(wavBytes: Data, config: AiConfig, apiKey: String) async -> Result<String, Error> {
         .failure(ApiCallError(httpCode: nil, isRetryable: false, friendlyMessage: "ASR 未配置"))
     }
@@ -114,11 +142,15 @@ public final class AiApiClient: LlmGateway, @unchecked Sendable {
             self.session = session
         } else {
             let cfg = URLSessionConfiguration.ephemeral
-            cfg.timeoutIntervalForRequest = 35
-            cfg.timeoutIntervalForResource = 55
+            cfg.timeoutIntervalForRequest = 14
+            cfg.timeoutIntervalForResource = 45
             cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
             self.session = URLSession(configuration: cfg)
         }
+    }
+
+    deinit {
+        session.finishTasksAndInvalidate()
     }
 
     public func consumeLastFailoverNotice() -> String? {
@@ -174,6 +206,139 @@ public final class AiApiClient: LlmGateway, @unchecked Sendable {
         )
     }
 
+    public func chatCompletionMessagesStream(
+        config: AiConfig,
+        apiKey: String,
+        messages: [ChatMessage],
+        temperature: Double = 0.4,
+        maxTokens: Int = 700,
+        onDelta: @escaping @Sendable (String) async -> Void
+    ) async throws -> String {
+        let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else {
+            throw ApiCallError(httpCode: nil, isRetryable: false, friendlyMessage: "尚未配置 API Key，请先在主 App「模型与语音」页填写。")
+        }
+        let primaryModel = config.textModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? AiConfig.defaultTextModel
+            : config.textModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        let endpoint = Self.normalizeChatEndpoint(config.baseUrl)
+        guard let url = URL(string: endpoint) else {
+            throw ApiCallError(httpCode: nil, isRetryable: false, friendlyMessage: "Base URL 地址无效，请在「模型与语音」页检查。")
+        }
+
+        let msgPayload: [[String: Any]] = messages.map { ["role": $0.role, "content": $0.content] }
+        var bodyDict = buildChatRequestBody(
+            model: primaryModel,
+            messages: msgPayload,
+            temperature: temperature,
+            maxTokens: maxTokens,
+            jsonMode: false,
+            includeDisableThinking: config.disableThinking
+        )
+        bodyDict["stream"] = true
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        request.httpBody = try JSONSerialization.data(withJSONObject: bodyDict)
+
+        do {
+            let (bytes, response) = try await session.bytes(for: request)
+            try Task.checkCancellation()
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard (200...299).contains(code) else {
+                let mapped = mapHttpFailure(code: code, rawBody: "", prefix: "对话请求失败")
+                // Non-retryable (e.g., 401/403/404): fail fast immediately — NEVER triple-request!
+                guard mapped.isRetryable else {
+                    throw mapped
+                }
+                let fallbackModel = config.fallbackTextModel.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !fallbackModel.isEmpty, fallbackModel != primaryModel {
+                    let full = try await executeChatWithModel(
+                        config: config,
+                        apiKey: key,
+                        model: fallbackModel,
+                        messages: messages,
+                        temperature: temperature,
+                        maxTokens: maxTokens,
+                        jsonMode: false
+                    )
+                    setFailoverNotice("主模型繁忙 · 已自动切至高速备用")
+                    await onDelta(full)
+                    return full
+                }
+                throw mapped
+            }
+
+            var accumulated = ""
+            var lastEmitCount = 0
+            for try await line in bytes.lines {
+                try Task.checkCancellation()
+                let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard trimmed.hasPrefix("data:") else { continue }
+                let payload = String(trimmed.dropFirst(5)).trimmingCharacters(in: .whitespacesAndNewlines)
+                if payload == "[DONE]" { break }
+                guard let data = payload.data(using: .utf8),
+                      let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                      let choices = root["choices"] as? [[String: Any]],
+                      let delta = choices.first?["delta"] as? [String: Any],
+                      let piece = delta["content"] as? String,
+                      !piece.isEmpty else {
+                    continue
+                }
+                accumulated.append(piece)
+                if accumulated.count - lastEmitCount >= 6 {
+                    lastEmitCount = accumulated.count
+                    await onDelta(accumulated)
+                }
+            }
+            try Task.checkCancellation()
+            let final = accumulated.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !final.isEmpty {
+                await onDelta(final)
+                return final
+            }
+            let full = try await executeChatWithModel(
+                config: config,
+                apiKey: key,
+                model: primaryModel,
+                messages: messages,
+                temperature: temperature,
+                maxTokens: maxTokens,
+                jsonMode: false
+            )
+            await onDelta(full)
+            return full
+        } catch {
+            if Task.isCancelled || error is CancellationError { throw error }
+            // Gate fallback strictly on retryable errors or transient transport failures (never retry 401/403!)
+            let shouldFallback: Bool
+            if let apiErr = error as? ApiCallError {
+                shouldFallback = apiErr.isRetryable
+            } else {
+                shouldFallback = (error is URLError)
+            }
+            let fallbackModel = config.fallbackTextModel.trimmingCharacters(in: .whitespacesAndNewlines)
+            if shouldFallback, !fallbackModel.isEmpty, fallbackModel != primaryModel {
+                let full = try await executeChatWithModel(
+                    config: config,
+                    apiKey: key,
+                    model: fallbackModel,
+                    messages: messages,
+                    temperature: temperature,
+                    maxTokens: maxTokens,
+                    jsonMode: false
+                )
+                setFailoverNotice("主模型繁忙 · 已自动切至高速备用")
+                await onDelta(full)
+                return full
+            }
+            throw error
+        }
+    }
+
     private func chatCompletionInternal(
         config: AiConfig,
         apiKey: String,
@@ -213,8 +378,7 @@ public final class AiApiClient: LlmGateway, @unchecked Sendable {
                         maxTokens: maxTokens,
                         jsonMode: jsonMode
                     )
-                    let shortFallback = fallbackModel.split(separator: "/").last.map(String.init) ?? fallbackModel
-                    setFailoverNotice("主模型繁忙，已自动降级至备用模型（\(shortFallback)）")
+                    setFailoverNotice("主模型繁忙 · 已自动切至高速备用")
                     return result
                 } catch let fallbackErr as ApiCallError {
                     throw ApiCallError(
@@ -435,33 +599,50 @@ public final class AiApiClient: LlmGateway, @unchecked Sendable {
 
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
+        req.timeoutInterval = 20 // 2 attempts <= 40.5s, strictly within keyboard's 45s processing freshness window
         req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         req.httpBody = body
 
-        do {
-            let (data, response) = try await session.data(for: req)
-            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-            let raw = String(data: data, encoding: .utf8) ?? ""
-            guard (200...299).contains(code) else {
-                return .failure(mapHttpFailure(code: code, rawBody: raw, prefix: "语音识别失败"))
+        var lastError: Error?
+        for attempt in 1...2 {
+            do {
+                let (data, response) = try await session.data(for: req)
+                let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+                let raw = String(data: data, encoding: .utf8) ?? ""
+                guard (200...299).contains(code) else {
+                    let mapped = mapHttpFailure(code: code, rawBody: raw, prefix: "语音识别失败")
+                    if attempt == 1 && mapped.isRetryable {
+                        lastError = mapped
+                        try? await Task.sleep(nanoseconds: 450_000_000)
+                        continue
+                    }
+                    return .failure(mapped)
+                }
+                let parsedText = extractTranscriptionText(raw)
+                let finalText = config.voiceAutoCleanFillers
+                    ? VoiceFillerCleaner.clean(parsedText)
+                    : VoiceFillerCleaner.stripAsrTagsOnly(parsedText)
+                if finalText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    return .failure(ApiCallError(httpCode: nil, isRetryable: false, friendlyMessage: "未识别到清晰人声，请靠近麦克风重试。"))
+                }
+                return .success(finalText)
+            } catch let urlErr as URLError {
+                let msg = urlErr.code == .timedOut
+                    ? "语音识别响应超时，请稍后重试"
+                    : "网络连接异常，无法调用云端语音识别"
+                let mapped = ApiCallError(httpCode: nil, isRetryable: true, friendlyMessage: msg)
+                if attempt == 1 {
+                    lastError = mapped
+                    try? await Task.sleep(nanoseconds: 450_000_000)
+                    continue
+                }
+                return .failure(mapped)
+            } catch {
+                return .failure(error)
             }
-            let parsedText = extractTranscriptionText(raw)
-            let finalText = config.voiceAutoCleanFillers
-                ? VoiceFillerCleaner.clean(parsedText)
-                : VoiceFillerCleaner.stripAsrTagsOnly(parsedText)
-            if finalText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                return .failure(ApiCallError(httpCode: nil, isRetryable: false, friendlyMessage: "未识别到清晰人声，请靠近麦克风重试。"))
-            }
-            return .success(finalText)
-        } catch let urlErr as URLError {
-            let msg = urlErr.code == .timedOut
-                ? "语音识别响应超时，请稍后重试"
-                : "网络连接异常，无法调用云端语音识别"
-            return .failure(ApiCallError(httpCode: nil, isRetryable: true, friendlyMessage: msg))
-        } catch {
-            return .failure(error)
         }
+        return .failure(lastError ?? ApiCallError(httpCode: nil, isRetryable: true, friendlyMessage: "语音识别响应超时，请稍后重试"))
     }
 
     // MARK: - Helpers

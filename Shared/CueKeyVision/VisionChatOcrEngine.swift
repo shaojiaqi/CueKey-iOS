@@ -2,6 +2,7 @@ import Foundation
 import CoreGraphics
 import ImageIO
 import Vision
+import CueKeyCore
 
 /// Low-memory on-device Apple Vision OCR engine shared by Shortcuts AppIntent and ReplayKit Broadcast Extension.
 /// Always downsamples to `maxWidth` (default 720px) inside an `autoreleasepool` to stay well inside
@@ -10,23 +11,25 @@ import Vision
 ///   Signal B: Left/right avatar column presence fallback (for monochrome/grayscale or low-chroma themes)
 public enum VisionChatOcrEngine {
     public static let defaultMaxWidth: Int = 720
-    public static let recognitionLanguages = ["zh-Hans", "zh-Hant", "en-US"]
+    public static let recognitionLanguages = ["zh-Hans", "zh-Hant", "en-US", "ja-JP", "ko-KR", "fr-FR", "es-ES", "de-DE"]
     private static let toneSampleMaxWidth: Int = 360
 
     public static func recognizeAndParse(
         imageData: Data,
         maxWidth: Int = defaultMaxWidth,
-        grayscale: Bool = false
+        grayscale: Bool = false,
+        selfDisplayName: String? = nil
     ) throws -> ParsedChatScreenshot {
         let lines = try recognizeLines(imageData: imageData, maxWidth: maxWidth, grayscale: grayscale)
-        return ChatScreenshotLayoutParser.parse(lines)
+        return ChatScreenshotLayoutParser.parse(lines, selfDisplayName: selfDisplayName)
     }
 
     public static func recognizeAndParse(
         cgImage: CGImage,
         maxWidth: Int = defaultMaxWidth,
         grayscale: Bool = false,
-        alreadyPrepared: Bool = false
+        alreadyPrepared: Bool = false,
+        selfDisplayName: String? = nil
     ) throws -> ParsedChatScreenshot {
         let lines = try recognizeLines(
             cgImage: cgImage,
@@ -34,7 +37,7 @@ public enum VisionChatOcrEngine {
             grayscale: grayscale,
             alreadyPrepared: alreadyPrepared
         )
-        return ChatScreenshotLayoutParser.parse(lines)
+        return ChatScreenshotLayoutParser.parse(lines, selfDisplayName: selfDisplayName)
     }
 
     public static func recognizeLines(
@@ -177,6 +180,7 @@ public enum VisionChatOcrEngine {
         }
         request.recognitionLevel = .accurate
         request.recognitionLanguages = recognitionLanguages
+        request.automaticallyDetectsLanguage = true
         request.usesLanguageCorrection = true
 
         let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
@@ -410,11 +414,12 @@ public enum VisionChatOcrEngine {
 
             // Signal A: Chromatic Bubble Background Color (when frame is color)
             if !isGrayscale {
-                // High-chroma colored bubble distinct from canvas -> SELF
-                // Covers WeChat light green (#95EC69, chroma=131), WeChat dark green (#3EB575, chroma=119),
-                // WhatsApp light/dark green (#D9FDD3 chroma=42 / #005C4B chroma=92),
-                // iMessage blue/green (#007AFF / #34C759), Telegram/Feishu/DingTalk/Tinder colored self bubbles.
+                // High-chroma colored bubble distinct from canvas -> verify avatar rail first so
+                // left-side colored cards (mini-programs, red envelopes, Xiaohongshu shares) NEVER invert to SELF!
                 if bubbleChroma >= 22 && distFromCanvas >= 24 {
+                    if let avatarHint = sampleAvatarColumnHint(topRatio: topRatio, bottomRatio: bottomRatio) {
+                        return avatarHint
+                    }
                     return .selfTint
                 }
 

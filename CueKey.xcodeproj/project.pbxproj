@@ -10,7 +10,8 @@
 		027D075983946197A3D10C04 /* ChatScreenshotLayoutParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2AB376F87730E820F8FADAA /* ChatScreenshotLayoutParser.swift */; };
 		03A3D77A5C612D6301EE005B /* CueKeyKeyboard.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 939359024DBC5BE4EBB06886 /* CueKeyKeyboard.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		07B5CD19AE63ED8BB7D02B42 /* AVFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F8AF9BAC3768D81F8A3ABEC2 /* AVFoundation.framework */; };
-		08ADF166F0AD0845032C7EF3 /* VisionChatOcrEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9820381C80731F01DE87E67 /* VisionChatOcrEngine.swift */; };
+		C1A2B3C4D5E6000000000001 /* VisionChatOcrEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9820381C80731F01DE87E67 /* VisionChatOcrEngine.swift */; };
+		C1A2B3C4D5E6000000000002 /* VisionChatOcrEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9820381C80731F01DE87E67 /* VisionChatOcrEngine.swift */; };
 		0F0C7294DB2AF04A227820EE /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE2A1545DB75089B1E7377EF /* Models.swift */; };
 		10393F84D09140F3775E3024 /* JudgeParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A3B8EF7A3D723C125F13212 /* JudgeParser.swift */; };
 		142B3594650AE36905FABE85 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B8B39B3EB29BE37CBB72620E /* Assets.xcassets */; };
@@ -183,7 +184,7 @@
 		939359024DBC5BE4EBB06886 /* CueKeyKeyboard.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = CueKeyKeyboard.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		A2F442289414D46C7961590C /* VoiceAudioUtils.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceAudioUtils.swift; sourceTree = "<group>"; };
 		A4B63063298F5A4E94E55A62 /* PromptBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PromptBuilder.swift; sourceTree = "<group>"; };
-		A9820381C80731F01DE87E67 /* VisionChatOcrEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisionChatOcrEngine.swift; sourceTree = "<group>"; };
+		A9820381C80731F01DE87E67 /* VisionChatOcrEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = VisionChatOcrEngine.swift; path = ../CueKeyVision/VisionChatOcrEngine.swift; sourceTree = "<group>"; };
 		AAAE5BF92C250B2CF26C59DB /* ContactPersonaMatcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContactPersonaMatcher.swift; sourceTree = "<group>"; };
 		AB368ECF400105D177D8262D /* CueKey.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = CueKey.xcconfig; sourceTree = "<group>"; };
 		AE2A1545DB75089B1E7377EF /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
@@ -736,7 +737,6 @@
 				222B131D7EECE94A8629E45B /* CueKeyDarwinIPC.swift in Sources */,
 				222B131D7EECE94A8629E45C /* CueKeyDesignSystem.swift in Sources */,
 				8FED4ACB5BA95F83ECCA734D /* TimeContextProvider.swift in Sources */,
-				08ADF166F0AD0845032C7EF3 /* VisionChatOcrEngine.swift in Sources */,
 				B548893AFD84643CD04ADC87 /* VoiceAudioUtils.swift in Sources */,
 				609F16CEABC9610E1FBAEE70 /* VoiceHotwordReplacer.swift in Sources */,
 			);
@@ -750,6 +750,7 @@
 				5F9B119362E527C7222AFA53 /* AppStateStore.swift in Sources */,
 				D23017DFF78D8DE2F98C8CB7 /* AppearanceSystemTabView.swift in Sources */,
 				3FAA334687899AFF76AC4151 /* CueKeyApp.swift in Sources */,
+				C1A2B3C4D5E6000000000001 /* VisionChatOcrEngine.swift in Sources */,
 				FE31DAB138BBFD5777720EFF /* HomeTabView.swift in Sources */,
 				93D744E2A29910D170189488 /* ModelsVoiceTabView.swift in Sources */,
 				2CA70FA20514D2C7C05C02C4 /* ProfilesTabView.swift in Sources */,
@@ -764,6 +765,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				2F37B4C32A58233A57F8CB9E /* SampleHandler.swift in Sources */,
+				C1A2B3C4D5E6000000000002 /* VisionChatOcrEngine.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -25,21 +25,43 @@ public final class SampleHandler: RPBroadcastSampleHandler {
     private let sampleIntervalSeconds: TimeInterval = 2.0
     private var lastProcessedTimestamp: TimeInterval = 0
     private var isProcessingFrame = false
+    private var broadcastGeneration: UInt64 = 0
+    private var isBroadcastStopped = false
+    private var cachedSelfDisplayName: String = ""
     private let stateLock = NSLock()
     private var currentSnapshot = LiveScreenSnapshot()
 
     public override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        stateLock.lock()
+        broadcastGeneration &+= 1
+        isBroadcastStopped = false
+        let activeGen = broadcastGeneration
+        // Always start a brand-new session cleanly (never resurrect stale messages from a Jetsam-killed prior session!)
+        let initial = LiveScreenSnapshot(
+            isBroadcasting: true,
+            heartbeatAtEpochMs: nowMs,
+            updatedAtEpochMs: nowMs,
+            detectedContactName: nil,
+            formattedTranscript: "",
+            recentOtherMessages: [],
+            isGroupChat: false
+        )
+        currentSnapshot = initial
+        stateLock.unlock()
+
         ocrQueue.async { [weak self] in
             guard let self else { return }
-            let loaded = self.sharedStore.loadLiveScreenSnapshot() ?? LiveScreenSnapshot()
+            let selfName = self.sharedStore.loadSelfProfile().displayName
             self.stateLock.lock()
-            var initial = loaded
-            initial.isBroadcasting = true
-            initial.heartbeatAtEpochMs = nowMs
-            self.currentSnapshot = initial
+            guard self.broadcastGeneration == activeGen, !self.isBroadcastStopped else {
+                self.stateLock.unlock()
+                return
+            }
+            self.cachedSelfDisplayName = selfName
+            let snap = self.currentSnapshot
             self.stateLock.unlock()
-            self.sharedStore.saveLiveScreenSnapshot(initial)
+            self.sharedStore.saveLiveScreenSnapshot(snap)
         }
     }
 
@@ -48,7 +70,12 @@ public final class SampleHandler: RPBroadcastSampleHandler {
     }
 
     public override func broadcastResumed() {
-        updateHeartbeat(isBroadcasting: true)
+        stateLock.lock()
+        let activeGen = broadcastGeneration
+        let stopped = isBroadcastStopped
+        stateLock.unlock()
+        guard !stopped else { return }
+        updateHeartbeat(isBroadcasting: true, expectedGeneration: activeGen)
     }
 
     public override func broadcastFinished() {
@@ -63,7 +90,8 @@ public final class SampleHandler: RPBroadcastSampleHandler {
 
         let now = Date().timeIntervalSince1970
         stateLock.lock()
-        let shouldProcess = !isProcessingFrame && (now - lastProcessedTimestamp >= sampleIntervalSeconds)
+        let shouldProcess = !isBroadcastStopped && !isProcessingFrame && (now - lastProcessedTimestamp >= sampleIntervalSeconds)
+        let activeGen = broadcastGeneration
         if shouldProcess {
             isProcessingFrame = true
             lastProcessedTimestamp = now
@@ -72,9 +100,10 @@ public final class SampleHandler: RPBroadcastSampleHandler {
 
         guard shouldProcess else { return }
 
-        // Extract and immediately downsample pixel buffer inside autoreleasepool so CVPixelBuffer is released fast.
-        // Keeping 640px RGB (~2.9MB transient) enables real bubble color + avatar column sampling inside 50MB cap.
+        // Single-pass downsample directly via CIContext (eliminates redundant second CGContext bitmap copy)
+        // and immediately purge CIContext caches to stay well below iOS's 50MB ReplayKit Jetsam cap.
         let downsampledFrame: CGImage? = autoreleasepool {
+            defer { ciContext.clearCaches() }
             guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return nil }
             let width = CVPixelBufferGetWidth(pixelBuffer)
             let height = CVPixelBufferGetHeight(pixelBuffer)
@@ -88,12 +117,7 @@ public final class SampleHandler: RPBroadcastSampleHandler {
                 ? ciImage.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
                 : ciImage
 
-            guard let cgImg = ciContext.createCGImage(scaled, from: scaled.extent) else { return nil }
-            return VisionChatOcrEngine.resize(
-                cgImage: cgImg,
-                maxWidth: broadcastMaxWidth,
-                grayscale: false
-            ) ?? cgImg
+            return ciContext.createCGImage(scaled, from: scaled.extent)
         }
 
         guard let frameImage = downsampledFrame else {
@@ -108,15 +132,24 @@ public final class SampleHandler: RPBroadcastSampleHandler {
             autoreleasepool {
                 let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
                 do {
+                    self.stateLock.lock()
+                    let selfDisplayName = self.cachedSelfDisplayName
+                    self.stateLock.unlock()
                     let parsed = try VisionChatOcrEngine.recognizeAndParse(
                         cgImage: frameImage,
                         maxWidth: self.broadcastMaxWidth,
                         grayscale: false,
-                        alreadyPrepared: true
+                        alreadyPrepared: true,
+                        selfDisplayName: selfDisplayName
                     )
 
                     let gatePassed = parsed.hasLiveChatContent
                     self.stateLock.lock()
+                    // Race guard: if broadcastFinished() ran while OCR was in flight, NEVER resurrect isBroadcasting = true!
+                    guard self.broadcastGeneration == activeGen, !self.isBroadcastStopped else {
+                        self.stateLock.unlock()
+                        return
+                    }
                     var next = self.currentSnapshot
                     next.isBroadcasting = true
                     next.heartbeatAtEpochMs = nowMs
@@ -142,20 +175,22 @@ public final class SampleHandler: RPBroadcastSampleHandler {
 
                     self.sharedStore.saveLiveScreenSnapshot(next, notify: true)
                     let capturedCount = next.recentOtherMessages.count
-                    self.sharedStore.updateIpcDiagnostics { diag in
-                        diag.lastLiveOcrEpochMs = nowMs
-                        diag.lastLiveOcrLineCount = parsed.rawLineCount
-                        diag.lastLiveGatePassed = gatePassed
-                        diag.lastLiveStatus = capturedCount > 0
+                    self.sharedStore.saveLiveDiagnostics(
+                        epochMs: nowMs,
+                        lineCount: parsed.rawLineCount,
+                        gatePassed: gatePassed,
+                        status: capturedCount > 0
                             ? "监听中(已捕获\(capturedCount)条)"
                             : "监听中(识别\(parsed.rawLineCount)行·等待聊天气泡)"
-                    }
+                    )
                 } catch {
-                    self.updateHeartbeat(isBroadcasting: true)
-                    self.sharedStore.updateIpcDiagnostics { diag in
-                        diag.lastLiveOcrEpochMs = nowMs
-                        diag.lastLiveStatus = "OCR异常: \(error.localizedDescription)"
-                    }
+                    self.updateHeartbeat(isBroadcasting: true, expectedGeneration: activeGen)
+                    self.sharedStore.saveLiveDiagnostics(
+                        epochMs: nowMs,
+                        lineCount: 0,
+                        gatePassed: false,
+                        status: "OCR异常: \(error.localizedDescription)"
+                    )
                 }
             }
         }
@@ -169,6 +204,10 @@ public final class SampleHandler: RPBroadcastSampleHandler {
 
     private func persistStoppedState(clearCapturedMessages: Bool) {
         stateLock.lock()
+        broadcastGeneration &+= 1
+        if clearCapturedMessages {
+            isBroadcastStopped = true
+        }
         var next = currentSnapshot
         next.isBroadcasting = false
         next.heartbeatAtEpochMs = 0
@@ -180,16 +219,23 @@ public final class SampleHandler: RPBroadcastSampleHandler {
         currentSnapshot = next
         stateLock.unlock()
         sharedStore.saveLiveScreenSnapshot(next, notify: true)
-        sharedStore.updateIpcDiagnostics { diag in
-            diag.lastLiveStatus = "已停止直播"
-        }
+        sharedStore.saveLiveDiagnostics(
+            epochMs: Int64(Date().timeIntervalSince1970 * 1000),
+            lineCount: 0,
+            gatePassed: false,
+            status: "已停止直播"
+        )
     }
 
-    private func updateHeartbeat(isBroadcasting: Bool) {
+    private func updateHeartbeat(isBroadcasting: Bool, expectedGeneration: UInt64) {
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
         ocrQueue.async { [weak self] in
             guard let self else { return }
             self.stateLock.lock()
+            guard self.broadcastGeneration == expectedGeneration, !self.isBroadcastStopped else {
+                self.stateLock.unlock()
+                return
+            }
             var next = self.currentSnapshot
             next.isBroadcasting = isBroadcasting
             next.heartbeatAtEpochMs = isBroadcasting ? nowMs : 0

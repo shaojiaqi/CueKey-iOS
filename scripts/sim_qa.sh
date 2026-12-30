@@ -114,6 +114,7 @@ APPEX_CRASH_MARKER="$OUT_DIR/.appex_crash_marker"
 touch "$APPEX_CRASH_MARKER"
 xcrun simctl spawn "$SE_UDID" defaults write -g AppleKeyboards -array "$KB_BUNDLE_ID" "en_US@hw=Automatic;sw=QWERTY"
 xcrun simctl spawn "$SE_UDID" defaults write -g AppleKeyboardsExpanded -int 1
+xcrun simctl spawn "$SE_UDID" defaults write com.apple.keyboard.preferences AutomaticMinimizationEnabled -bool false
 xcrun simctl terminate "$SE_UDID" "$BUNDLE_ID" 2>/dev/null || true
 xcrun simctl ui "$SE_UDID" appearance light
 xcrun simctl launch "$SE_UDID" "$BUNDLE_ID" -cuekey-qa-tab 0 -cuekey-qa-lang zhCN -cuekey-qa-theme light >/dev/null
@@ -141,6 +142,11 @@ fi
 if [ ! -f "$OUT_DIR/appex_real_keyboard_live.png" ]; then
   echo "ERROR: Missing appex_real_keyboard_live.png from real .appex survival test!"
   exit 1
+fi
+APPEX_PID="$(pgrep -f "CueKeyKeyboard.appex/CueKeyKeyboard" | tail -n 1 || true)"
+if [ -n "$APPEX_PID" ] && command -v footprint >/dev/null 2>&1; then
+  echo "  Measuring real CueKeyKeyboard.appex physical memory footprint (PID $APPEX_PID):"
+  footprint "$APPEX_PID" 2>&1 | grep -E "CueKeyKeyboard|phys_footprint" | head -n 4 || true
 fi
 echo "  Real CueKeyKeyboard.appex survival gate PASSED (0 crash reports)!"
 

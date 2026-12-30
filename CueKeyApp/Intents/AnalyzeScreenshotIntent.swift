@@ -52,7 +52,8 @@ public struct AnalyzeScreenshotIntent: AppIntent {
                 maxWidth: VisionChatOcrEngine.defaultMaxWidth,
                 grayscale: false
             )
-            let parsed = ChatScreenshotLayoutParser.parse(rawLines)
+            let selfDisplayName = store.loadSelfProfile().displayName
+            let parsed = ChatScreenshotLayoutParser.parse(rawLines, selfDisplayName: selfDisplayName)
 
             // Shortcuts screenshot MUST NEVER drop single-sided or minimal text via conversation gates.
             let finalTranscript: String

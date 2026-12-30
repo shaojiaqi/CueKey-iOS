@@ -70,14 +70,12 @@ public final class CueKeyDarwinNotifier: @unchecked Sendable {
         handler: @escaping @Sendable () -> Void
     ) -> CueKeyDarwinObserverToken {
         let id = UUID()
-        let shouldRegisterWithCF: Bool
-
         lock.lock()
+        defer { lock.unlock() }
         var bucket = handlersByEvent[event.rawValue] ?? [:]
-        shouldRegisterWithCF = bucket.isEmpty
+        let shouldRegisterWithCF = bucket.isEmpty
         bucket[id] = handler
         handlersByEvent[event.rawValue] = bucket
-        lock.unlock()
 
         if shouldRegisterWithCF {
             let center = CFNotificationCenterGetDarwinNotifyCenter()
@@ -96,9 +94,9 @@ public final class CueKeyDarwinNotifier: @unchecked Sendable {
     }
 
     fileprivate func removeObserver(id: UUID, event: CueKeyDarwinEvent) {
-        let shouldUnregisterFromCF: Bool
-
         lock.lock()
+        defer { lock.unlock() }
+        let shouldUnregisterFromCF: Bool
         if var bucket = handlersByEvent[event.rawValue] {
             bucket.removeValue(forKey: id)
             if bucket.isEmpty {
@@ -111,7 +109,6 @@ public final class CueKeyDarwinNotifier: @unchecked Sendable {
         } else {
             shouldUnregisterFromCF = false
         }
-        lock.unlock()
 
         if shouldUnregisterFromCF {
             let center = CFNotificationCenterGetDarwinNotifyCenter()
@@ -145,12 +142,10 @@ public final class CueKeyDarwinNotifier: @unchecked Sendable {
 
 /// Lock-free cross-process JSON storage under the App Group shared container.
 /// Writes via `.atomic` (temporary file + POSIX `rename(2)`), preventing `cfprefsd` lag and
-/// `0xdead10cc` suspended-file-lock terminations. Reads via `.mappedIfSafe` to minimize keyboard dirty RAM.
+/// `0xdead10cc` suspended-file-lock terminations. Uses per-call local encoders/decoders for strict concurrency safety.
 public final class CueKeyAtomicFileStore: @unchecked Sendable {
     public let baseDirectory: URL
     private let fileManager: FileManager
-    private let encoder = JSONEncoder()
-    private let decoder = JSONDecoder()
     private let ioQueue = DispatchQueue(label: "chat.jiaqi.cuekey.atomic.io", attributes: .concurrent)
 
     public init(baseDirectory: URL, fileManager: FileManager = .default) {
@@ -173,7 +168,8 @@ public final class CueKeyAtomicFileStore: @unchecked Sendable {
 
     @discardableResult
     public func write<T: Encodable>(_ value: T, fileName: String) -> Bool {
-        guard let data = try? encoder.encode(value) else { return false }
+        let localEncoder = JSONEncoder()
+        guard let data = try? localEncoder.encode(value) else { return false }
         let url = fileURL(for: fileName)
         return ioQueue.sync(flags: .barrier) {
             do {
@@ -192,7 +188,8 @@ public final class CueKeyAtomicFileStore: @unchecked Sendable {
             guard let data = try? Data(contentsOf: url, options: [.uncached]) else {
                 return nil
             }
-            return try? decoder.decode(type, from: data)
+            let localDecoder = JSONDecoder()
+            return try? localDecoder.decode(type, from: data)
         }
     }
 

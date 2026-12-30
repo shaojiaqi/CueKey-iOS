@@ -202,7 +202,7 @@ public enum ChatScreenshotLayoutParser {
         "收到", "可以", "没问题", "谢谢", "晚安", "早安", "ok", "OK", "Ok", "yes", "no"
     ]
 
-    public static func parse(_ rawLines: [OcrTextLine]) -> ParsedChatScreenshot {
+    public static func parse(_ rawLines: [OcrTextLine], selfDisplayName: String? = nil) -> ParsedChatScreenshot {
         let cleaned = rawLines
             .map { OcrTextLine(text: $0.text.trimmingCharacters(in: .whitespacesAndNewlines), leftRatio: $0.leftRatio, topRatio: $0.topRatio, rightRatio: $0.rightRatio, bottomRatio: $0.bottomRatio, pixelToneHint: $0.pixelToneHint) }
             .filter { !$0.text.isEmpty }
@@ -274,9 +274,19 @@ public enum ChatScreenshotLayoutParser {
         let reconciled = reconcileSameBubbleContinuations(initialClassified, timestampYs: timestampYs)
         let referenceBodyHeight = computeReferenceBodyHeight(filteredChatLines)
         let classified = collapseDenseTinyImageBlocks(reconciled, timestampYs: timestampYs, referenceBodyHeight: referenceBodyHeight)
-        let mergedMessages = mergeBubblesAndGroupSenders(classified, timestampYs: timestampYs)
-        let messages = mergedMessages.filter {
-            $0.text == imagePlaceholder || !isOcrNoiseFragment($0.text)
+        let mergedMessages = mergeBubblesAndGroupSenders(classified, timestampYs: timestampYs, selfDisplayName: selfDisplayName)
+        let messages = mergedMessages.compactMap { msg -> ParsedChatMessage? in
+            if msg.text == imagePlaceholder { return msg }
+            let cleanedText = stripInlineBubbleTimestamp(msg.text)
+            guard !cleanedText.isEmpty, !isOcrNoiseFragment(cleanedText) else { return nil }
+            if cleanedText == msg.text { return msg }
+            return ParsedChatMessage(
+                speaker: msg.speaker,
+                senderName: msg.senderName,
+                text: cleanedText,
+                topRatio: msg.topRatio,
+                bottomRatio: msg.bottomRatio
+            )
         }
 
         struct TimelineEntry {
@@ -720,12 +730,15 @@ public enum ChatScreenshotLayoutParser {
             }
         }
 
-        // Extreme far-left avatar/edge noise check (never overrides real colored wide/wrapped self bubbles,
-        // which on 375pt iPhone SE WeChat start around leftRatio ≈ 0.18 with rightRatio ≈ 0.80 or short tails).
+        // Extreme far-left avatar/edge noise check AND left-side colored share-card guard:
+        // Never allow left-aligned colored cards (mini-programs, red envelopes, Xiaohongshu shares anchored
+        // at left <= 0.175, width >= 0.22, right <= 0.66) to invert into [我], while preserving
+        // wide 375pt WeChat green self bubbles (left ≈ 0.185, right ≈ 0.80) and their short wrapped tails (width < 0.22).
         let isExtremeLeftAvatarArtifact = line.leftRatio < 0.145 && line.rightRatio < 0.45
+        let isStrongLeftColoredCard = line.leftRatio <= 0.175 && line.rightRatio <= 0.66 && line.widthRatio >= 0.22 && center <= 0.43
 
         let speaker: MessageSpeaker
-        if line.pixelToneHint == .selfTint && !isExtremeLeftAvatarArtifact {
+        if line.pixelToneHint == .selfTint && !isExtremeLeftAvatarArtifact && !isStrongLeftColoredCard {
             speaker = .selfSpeaker
         } else if isStrongRightGeometry && line.pixelToneHint != .otherTint {
             speaker = .selfSpeaker
@@ -857,7 +870,11 @@ public enum ChatScreenshotLayoutParser {
         while i < lines.count {
             let curr = lines[i]
             let isProtectedQuoteLine = curr.line.heightRatio >= 0.012 && looksLikeQuoteBarText(curr.line.text)
-            if curr.line.heightRatio >= tinyThreshold || isVoiceDurationToken(curr.text) || isProtectedQuoteLine {
+            let isProtectedSenderHeader = curr.line.heightRatio >= 0.012 &&
+                i + 1 < lines.count &&
+                lines[i + 1].line.heightRatio >= tinyThreshold &&
+                looksLikeGroupSenderName(curr, next: lines[i + 1])
+            if curr.line.heightRatio >= tinyThreshold || isVoiceDurationToken(curr.text) || isProtectedQuoteLine || isProtectedSenderHeader {
                 result.append(curr)
                 i += 1
                 continue
@@ -909,7 +926,8 @@ public enum ChatScreenshotLayoutParser {
 
     private static func mergeBubblesAndGroupSenders(
         _ lines: [ClassifiedLine],
-        timestampYs: [Float]
+        timestampYs: [Float],
+        selfDisplayName: String? = nil
     ) -> [ParsedChatMessage] {
         guard !lines.isEmpty else { return [] }
         var result: [ParsedChatMessage] = []
@@ -981,7 +999,7 @@ public enum ChatScreenshotLayoutParser {
                     break
                 }
 
-                textAcc += cand.text
+                textAcc = joinWrappedBubbleLines(textAcc, cand.text)
                 lastLine = cand.line
                 bubbleLeft = min(bubbleLeft, cand.line.leftRatio)
                 bubbleRight = max(bubbleRight, cand.line.rightRatio)
@@ -1013,7 +1031,7 @@ public enum ChatScreenshotLayoutParser {
                         qCont.line.rightRatio <= max(quoteFirst.line.rightRatio, bubbleRight) + 0.04 &&
                         (current.speaker != .selfSpeaker || qCont.line.pixelToneHint != .selfTint)
                     if !sameQuoteBox { break }
-                    quoteAcc += qCont.text
+                    quoteAcc = joinWrappedBubbleLines(quoteAcc, qCont.text)
                     quoteLast = qCont.line
                     j += 1
                 }
@@ -1021,9 +1039,24 @@ public enum ChatScreenshotLayoutParser {
                 lastLine = quoteLast
             }
 
+            // Support all-left-aligned workplace IMs (Slack / Feishu / Discord) where sender header
+            // matches user's own `selfDisplayName` (or "我" / "You").
+            let resolvedSpeaker: MessageSpeaker
+            let resolvedSenderName: String?
+            if current.speaker == .other,
+               let sender = pendingGroupSender?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !sender.isEmpty,
+               matchesSelfSenderName(sender, selfDisplayName: selfDisplayName) {
+                resolvedSpeaker = .selfSpeaker
+                resolvedSenderName = nil
+            } else {
+                resolvedSpeaker = current.speaker
+                resolvedSenderName = current.speaker == .other ? pendingGroupSender : nil
+            }
+
             result.append(ParsedChatMessage(
-                speaker: current.speaker,
-                senderName: current.speaker == .other ? pendingGroupSender : nil,
+                speaker: resolvedSpeaker,
+                senderName: resolvedSenderName,
                 text: textAcc.trimmingCharacters(in: .whitespacesAndNewlines),
                 topRatio: current.line.topRatio,
                 bottomRatio: lastLine.bottomRatio
@@ -1071,6 +1104,49 @@ public enum ChatScreenshotLayoutParser {
         }
     }
 
+    private static let structuredKeyValueLabels: Set<String> = [
+        "时间", "日期", "地址", "地点", "坐标", "备注", "需求", "预算", "链接", "电话",
+        "主题", "人数", "路线", "价格", "项目", "目标", "安排", "日程", "说明", "总结",
+        "Time", "Date", "Address", "Location", "Note", "Link", "Agenda"
+    ]
+
+    private static func joinWrappedBubbleLines(_ base: String, _ next: String) -> String {
+        let a = base.trimmingCharacters(in: .whitespacesAndNewlines)
+        let b = next.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !a.isEmpty else { return b }
+        guard !b.isEmpty else { return a }
+        if let lastScalar = a.unicodeScalars.last, let firstScalar = b.unicodeScalars.first {
+            let lastIsAsciiWordOrPunct = lastScalar.isASCII && (CharacterSet.alphanumerics.contains(lastScalar) || ",.;:!?)]}".unicodeScalars.contains(lastScalar))
+            let firstIsAsciiWord = firstScalar.isASCII && CharacterSet.alphanumerics.contains(firstScalar)
+            if lastIsAsciiWordOrPunct && firstIsAsciiWord {
+                return "\(a) \(b)"
+            }
+        }
+        return a + b
+    }
+
+    private static func stripInlineBubbleTimestamp(_ text: String) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 6 else { return trimmed }
+        let stripped = trimmed.replacingOccurrences(
+            of: "\\s+(?:(?:上午|下午|晚上|凌晨|AM|PM)\\s*)?\\d{1,2}:\\d{2}(?:\\s*(?:AM|PM))?(?:\\s*[✓✔]{1,2})?$",
+            with: "",
+            options: [.regularExpression, .caseInsensitive]
+        ).trimmingCharacters(in: .whitespacesAndNewlines)
+        return stripped.count >= 2 ? stripped : trimmed
+    }
+
+    private static func matchesSelfSenderName(_ sender: String, selfDisplayName: String?) -> Bool {
+        let cleanSender = sender.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if cleanSender == "我" || cleanSender == "you" { return true }
+        if let selfName = selfDisplayName?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           !selfName.isEmpty,
+           (cleanSender == selfName || cleanSender.hasPrefix("\(selfName) ") || cleanSender.hasPrefix("\(selfName)@")) {
+            return true
+        }
+        return false
+    }
+
     internal static func looksLikeQuoteBarText(_ raw: String) -> Bool {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let regex = try? NSRegularExpression(pattern: "^([^:：\\n]{1,22})([:：])\\s*(\\S.*)$"),
@@ -1084,6 +1160,7 @@ public enum ChatScreenshotLayoutParser {
         let sep = String(trimmed[sepRange])
         let body = String(trimmed[bodyRange])
         if author.isEmpty { return false }
+        if structuredKeyValueLabels.contains(author) { return false }
         if matchesRegex(author, pattern: "^(?:https?|ftp|mailto|tel|file|ssh|\\d{1,2})$", caseInsensitive: true) {
             return false
         }

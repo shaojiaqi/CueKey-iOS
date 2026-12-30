@@ -11,20 +11,23 @@ struct HomeTabView: View {
     @State private var shortcutShareItem: ShortcutShareItem?
     @State private var shortcutImportError: String?
     @State private var showAllBroadcastExtensions: Bool = false
+    @State private var showDemoPreview: Bool = false
+    @State private var demoSelectedTone: Int = 0
+    @State private var revealRecentCacheTranscript: Bool = false
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: CueKeyMetrics.appSectionSpacing) {
-                    heroHeader
-                    ipcDiagnosticStrip
-                    backgroundVoiceCard
                     keyboardStatusCard
-                    shortcutsGuideCard
-                    liveBroadcastCard
                     sandboxCard
+                    shortcutsGuideCard
+                    backgroundVoiceCard
+                    liveBroadcastCard
                 }
-                .padding()
+                .padding(.horizontal)
+                .padding(.top, 8)
+                .padding(.bottom, 32)
             }
             .navigationTitle(appState.strings.appName)
             .onAppear {
@@ -52,107 +55,80 @@ struct HomeTabView: View {
         )
     }
 
-    private var ipcDiagnosticStrip: some View {
-        let store = appState.sharedStore
-        let diag = store.loadIpcDiagnostics()
-        let groupText = store.isAppGroupAvailable ? "正常" : "降级"
-
-        let shotText: String = {
-            if let cache = appState.latestScreenshotCache {
-                let age = max(0, Int(Date().timeIntervalSince1970 - Double(cache.capturedAtEpochMs) / 1000.0))
-                return "\(age)秒前(\(cache.totalCharCount)字)"
-            }
-            return diag.lastShortcutRunEpochMs > 0 ? diag.lastShortcutStatus : "无"
-        }()
-
-        let liveText: String = {
-            if let snap = appState.liveScreenSnapshot, snap.isHeartbeatAlive() {
-                return "监听中(\(snap.recentOtherMessages.count)条)"
-            }
-            return diag.lastLiveStatus.isEmpty ? "未开启" : diag.lastLiveStatus
-        }()
-
-        let voiceText: String = {
-            if appState.backgroundVoiceBridge.isChannelActive {
-                if let err = diag.lastVoiceError, !err.isEmpty {
-                    return "就绪(上次:\(String(err.prefix(12))))"
-                }
-                return "就绪"
-            }
-            return diag.lastVoiceError.map { "未激活(\(String($0.prefix(12))))" } ?? "未激活"
-        }()
-
-        return HStack(spacing: 8) {
-            Image(systemName: "waveform.path.ecg")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.tint)
-            Text("App Group: \(groupText) · 捷径: \(shotText) · 直播: \(liveText) · 语音: \(voiceText)")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
-            Spacer(minLength: 4)
-            Button {
-                appState.refreshDiagnostics()
-            } label: {
-                Image(systemName: CueKeySymbols.refresh)
-                    .font(.caption.weight(.semibold))
-            }
-            .buttonStyle(.borderless)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
-    }
-
-    private var heroHeader: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "keyboard.badge.ellipsis")
-                .font(.system(size: 30))
-                .foregroundStyle(.tint)
-                .frame(width: 48, height: 48)
-                .background(.tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
-            VStack(alignment: .leading, spacing: 4) {
-                Text(appState.strings.appName)
-                    .font(.headline)
-                Text(appState.strings.appTagline)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
-        }
-        .padding()
-        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
-        .accessibilityIdentifier("cuekey_home_hero")
+    private var completedOnboardingSteps: Int {
+        (appState.isKeyboardEnabled ? 1 : 0)
+            + (appState.keyboardHasFullAccess ? 1 : 0)
+            + (!appState.primaryApiKey.isEmpty ? 1 : 0)
     }
 
     private var keyboardStatusCard: some View {
-        GroupBox {
+        let readyCount = completedOnboardingSteps
+        return GroupBox {
             VStack(alignment: .leading, spacing: 10) {
-                statusRow(
-                    title: "已添加 CueKey 系统键盘",
-                    ok: appState.isKeyboardEnabled,
-                    hint: "系统设置 → 通用 → 键盘 → 键盘 → 添加新键盘"
-                )
-                statusRow(
-                    title: "已开启「允许完全访问」",
-                    ok: appState.keyboardHasFullAccess,
-                    hint: "打开一次 CueKey 键盘后自动同步状态"
-                )
-                statusRow(
-                    title: "已配置模型 API Key（Keychain 加密）",
-                    ok: !appState.primaryApiKey.isEmpty,
-                    hint: "前往「模型与语音」Tab 配置硅基流动或 OpenAI 兼容密钥"
-                )
+                HStack(spacing: 8) {
+                    Text(readyCount == 3 ? "全部就绪 · 可直接在聊天 App 切出 CueKey" : "3 步完成 2 分钟配置（已完成 \(readyCount)/3）")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(readyCount == 3 ? .green : .secondary)
+                    Spacer()
+                    ProgressView(value: Double(readyCount), total: 3.0)
+                        .frame(width: 68)
+                        .tint(readyCount == 3 ? .green : .accentColor)
+                }
 
-                HStack {
-                    Button {
-                        if let url = URL(string: UIApplication.openSettingsURLString) {
-                            UIApplication.shared.open(url)
-                        }
-                    } label: {
-                        Label(appState.strings.openIosSettings, systemImage: "gear")
+                interactiveStatusRow(
+                    doneTitle: "已添加 CueKey 系统键盘",
+                    pendingTitle: "添加 CueKey 系统键盘",
+                    ok: appState.isKeyboardEnabled,
+                    hint: "系统设置 → 通用 → 键盘 → 键盘 → 添加新键盘",
+                    actionLabel: "去设置"
+                ) {
+                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                        UIApplication.shared.open(url)
                     }
-                    .buttonStyle(.borderedProminent)
+                }
+
+                interactiveStatusRow(
+                    doneTitle: "已开启「允许完全访问」",
+                    pendingTitle: "开启「允许完全访问」",
+                    ok: appState.keyboardHasFullAccess,
+                    hint: "切出一次 CueKey 键盘后状态自动同步",
+                    actionLabel: "去开启"
+                ) {
+                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                        UIApplication.shared.open(url)
+                    }
+                }
+
+                interactiveStatusRow(
+                    doneTitle: "已配置模型 API Key（Keychain 加密）",
+                    pendingTitle: "配置模型 API Key",
+                    ok: !appState.primaryApiKey.isEmpty,
+                    hint: "支持硅基流动或 OpenAI 兼容接口，密钥仅存本机 Keychain",
+                    actionLabel: "去配置"
+                ) {
+                    appState.selectedTab = 2
+                }
+
+                HStack(spacing: 8) {
+                    if readyCount < 3 {
+                        Button {
+                            if !appState.isKeyboardEnabled || !appState.keyboardHasFullAccess {
+                                if let url = URL(string: UIApplication.openSettingsURLString) {
+                                    UIApplication.shared.open(url)
+                                }
+                            } else {
+                                appState.selectedTab = 2
+                            }
+                        } label: {
+                            Label(
+                                (!appState.isKeyboardEnabled || !appState.keyboardHasFullAccess) ? appState.strings.openIosSettings : "前往配置 API Key",
+                                systemImage: (!appState.isKeyboardEnabled || !appState.keyboardHasFullAccess) ? "gear" : "key.fill"
+                            )
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
 
                     Button("刷新自检") {
                         appState.refreshDiagnostics()
@@ -160,18 +136,19 @@ struct HomeTabView: View {
                     .buttonStyle(.bordered)
                     .accessibilityIdentifier("cuekey_home_refresh")
                 }
-                .padding(.top, 4)
+                .padding(.top, 2)
             }
         } label: {
-            Label(appState.strings.homeKeyboardStatusTitle, systemImage: "checkmark.shield")
+            Label(appState.strings.homeKeyboardStatusTitle, systemImage: readyCount == 3 ? "checkmark.seal.fill" : "checkmark.shield")
                 .font(.subheadline.bold())
         }
+        .accessibilityIdentifier("cuekey_home_hero")
     }
 
     private var shortcutsGuideCard: some View {
         GroupBox {
             VStack(alignment: .leading, spacing: 10) {
-                Text("通过原生「快捷指令 + 轻点背面 / 操作按钮」，可在微信/WhatsApp 内静默截屏并离线 OCR，绝不污染系统相册：")
+                Text("通过原生「快捷指令 + 轻点背面 / 操作按钮」，在任意聊天 App 内静默截屏并端侧离线 OCR，绝不写入系统相册：")
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
@@ -183,7 +160,7 @@ struct HomeTabView: View {
                 }
                 .buttonStyle(.borderedProminent)
 
-                Text("1. 若曾导入旧版「CueKey 静默读屏」，请先在「快捷指令」App 长按删除旧版，再点上方按钮重新导入（选「快捷指令」→「添加快捷指令」）。\n2. 首次导入后请先在「快捷指令」App 内点一次该卡片并选「始终允许」，再去「系统设置 → 辅助功能 → 触控 → 轻点背面」绑定「CueKey 静默读屏」。")
+                Text("首次导入后请在「快捷指令」App 内先点一次卡片选「始终允许」，再到「系统设置 → 辅助功能 → 触控 → 轻点背面」绑定「CueKey 静默读屏」。")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
 
@@ -209,18 +186,32 @@ struct HomeTabView: View {
                 if let cache = appState.latestScreenshotCache {
                     let ageSec = max(0, Int(Date().timeIntervalSince1970 - Double(cache.capturedAtEpochMs) / 1000.0))
                     Divider()
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("最近缓存：\(cache.detectedContactName ?? "未识别昵称") · \(cache.totalCharCount) 字（\(cache.isFresh() ? "\(ageSec)秒前 · 新鲜可用" : "已过期")）")
-                            .font(.caption.bold())
-                            .foregroundStyle(cache.isFresh() ? .green : .secondary)
-                        Text(cache.transcript.prefix(100))
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text("捷径: \(ageSec)秒前(\(cache.totalCharCount)字) · \(cache.detectedContactName ?? "聊天截图")")
+                                .font(.caption.bold())
+                                .foregroundStyle(cache.isFresh() ? .green : .secondary)
+                            Spacer()
+                            Button(revealRecentCacheTranscript ? "隐藏内容" : "查看摘要") {
+                                revealRecentCacheTranscript.toggle()
+                            }
                             .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
+                            .buttonStyle(.borderless)
+                        }
+                        if revealRecentCacheTranscript {
+                            Text(cache.transcript.prefix(120))
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                        } else {
+                            Text("内容已隐私脱敏保护，仅在键盘研判时读取")
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                        }
                     }
                 } else if shortcutDiag.lastShortcutRunEpochMs > 0 {
                     Divider()
-                    Text("最近执行状态：\(shortcutDiag.lastShortcutStatus)")
+                    Text("捷径: \(shortcutDiag.lastShortcutStatus)")
                         .font(.caption2)
                         .foregroundStyle(shortcutDiag.lastShortcutStatus.hasPrefix("失败") ? .orange : .secondary)
                 }
@@ -254,7 +245,7 @@ struct HomeTabView: View {
     private var liveBroadcastCard: some View {
         GroupBox {
             VStack(alignment: .leading, spacing: 10) {
-                Text("开启后每 2 秒在本地离线 OCR 抽帧（640px 灰度，严格双侧气泡会话门控，扩展内零网络请求），键盘待机区会直接亮出「读屏幕分析：最新对方消息」。")
+                Text("本地离线识别当前聊天画面，原始截图绝不上传云端。开启后在聊天界面切出 CueKey，待机区会直接浮现最新对方消息一键分析。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
@@ -280,7 +271,7 @@ struct HomeTabView: View {
                                 .foregroundStyle(.secondary)
                                 .lineLimit(2)
                         } else {
-                            Text("支持记住最近 6 条去重对方消息，方便回溯回复")
+                            Text("自动记忆最近 6 条去重对方消息，方便回溯回复")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -289,7 +280,7 @@ struct HomeTabView: View {
                 }
 
                 Toggle(isOn: $showAllBroadcastExtensions) {
-                    Text("显示系统全部直播列表（首次安装若点击空白可开启此项，或在控制中心长按「屏幕录制」选 CueKey 直播读屏激活一次）")
+                    Text("显示系统全部直播列表（首次安装若点击空白可开启此项）")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
@@ -304,32 +295,104 @@ struct HomeTabView: View {
     private var sandboxCard: some View {
         GroupBox {
             VStack(alignment: .leading, spacing: 10) {
-                Text("先复制一条示例消息，再点击下方输入框切换至 CueKey 键盘即可现场体验研判与上屏：")
+                Text("无需先切出 App，点下方按钮即可在本地沙盒体验分寸研判与键盘上屏：")
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
-                HStack(spacing: 8) {
-                    Button("复制示例 · 约会") {
+                HStack(spacing: 6) {
+                    Button {
                         UIPasteboard.general.string = "[时间: 昨天 23:40]\n[对方] 这周想去看新开的展，但怕人太多"
-                        copiedHint = "已复制约会示例消息"
+                        copiedHint = "已复制约会示例，切出 CueKey 点「读剪贴板」即可体验"
+                    } label: {
+                        Text("约会示例")
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.82)
+                            .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.bordered)
                     .font(.caption)
 
-                    Button("复制示例 · 英文") {
+                    Button {
                         UIPasteboard.general.string = "[对方] Hey, wanna grab coffee Thursday evening?"
-                        copiedHint = "已复制英文跨语言示例"
+                        copiedHint = "已复制英文示例，支持自动跨语言回复与中文回译"
+                    } label: {
+                        Text("英文示例")
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.82)
+                            .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.bordered)
                     .font(.caption)
 
-                    Button("填入直白草稿") {
+                    Button {
                         sandboxInput = "你明天到底几点有空啊，怎么一直不回我消息"
+                    } label: {
+                        Text("填入直白草稿")
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.82)
+                            .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.bordered)
                     .font(.caption)
                     .accessibilityIdentifier("cuekey_sandbox_fill_draft")
                 }
+
+                // Zero-Key 10-Second Interactive Demo Preview
+                DisclosureGroup("免密钥 · 10 秒预览真实研判效果", isExpanded: $showDemoPreview) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("对方：「这周想去看新开的展，但怕人太多」")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        HStack(spacing: 6) {
+                            RoundedRectangle(cornerRadius: 2)
+                                .fill(Color.green)
+                                .frame(width: 3, height: 32)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("约见试探 · 2/9 低风险 · 轻快接球")
+                                    .font(.caption.weight(.semibold))
+                                Text("潜台词：在抛兴趣钩子，想看你愿不愿意顺势约")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color(.tertiarySystemBackground), in: RoundedRectangle(cornerRadius: 8))
+
+                        Picker("风格", selection: $demoSelectedTone) {
+                            Text("自然松弛").tag(0)
+                            Text("幽默化解").tag(1)
+                            Text("推进邀约").tag(2)
+                        }
+                        .pickerStyle(.segmented)
+
+                        let demoReplies = [
+                            "工作日傍晚人会少一点，你想看哪个展",
+                            "挑个工作日下班顺路去逛逛，基本不用排队",
+                            "你要是这周想去可以叫我，正好避开周末人流"
+                        ]
+                        Button {
+                            sandboxInput = demoReplies[demoSelectedTone]
+                            copiedHint = "已将模拟候选填入下方沙盒输入框"
+                        } label: {
+                            HStack {
+                                Text(demoReplies[demoSelectedTone])
+                                    .font(.caption)
+                                    .foregroundStyle(.primary)
+                                    .multilineTextAlignment(.leading)
+                                Spacer()
+                                Text("点此上屏")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.tint)
+                            }
+                            .padding(8)
+                            .background(Color(.tertiarySystemBackground), in: RoundedRectangle(cornerRadius: 8))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.top, 6)
+                }
+                .font(.caption.weight(.medium))
 
                 if let copiedHint {
                     Text(copiedHint)
@@ -348,20 +411,43 @@ struct HomeTabView: View {
         }
     }
 
-    private func statusRow(title: String, ok: Bool, hint: String) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: ok ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
-                .foregroundStyle(ok ? .green : .orange)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.subheadline.weight(.medium))
+    private func interactiveStatusRow(
+        doneTitle: String,
+        pendingTitle: String,
+        ok: Bool,
+        hint: String,
+        actionLabel: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(alignment: .center, spacing: 8) {
+                Image(systemName: ok ? "checkmark.circle.fill" : "circle.dashed")
+                    .foregroundStyle(ok ? .green : .orange)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(ok ? doneTitle : pendingTitle)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.primary)
+                    if !ok {
+                        Text(hint)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Spacer(minLength: 4)
                 if !ok {
-                    Text(hint)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    HStack(spacing: 2) {
+                        Text(actionLabel)
+                            .font(.caption.weight(.semibold))
+                        Image(systemName: "chevron.right")
+                            .font(.caption2.weight(.semibold))
+                    }
+                    .foregroundStyle(.tint)
                 }
             }
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .disabled(ok)
     }
 }
 
@@ -383,7 +469,7 @@ private struct BackgroundVoiceStatusCard: View {
                     HStack(spacing: 8) {
                         Image(systemName: "checkmark.circle.fill")
                             .foregroundStyle(.green)
-                        Text("免跳转按住说话已就绪 · 请点左上角返回微信")
+                        Text("免跳转按住说话已就绪 · 请点左上角返回聊天 App")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.green)
                     }
@@ -414,7 +500,7 @@ private struct BackgroundVoiceStatusCard: View {
                             .font(.subheadline.weight(.semibold))
                     }
 
-                    Text("日常待机与快捷指令 100% 不碰麦克风；语音录完即刻销毁音频引擎并释放麦克风，顶部绝不常驻橙色条。如需微信内按住说话免跳转，可在「模型与语音」开启。")
+                    Text("日常待机与快捷指令 100% 不碰麦克风；语音录完即刻销毁音频引擎并释放麦克风，顶部绝不常驻橙色条。如需在聊天 App 内按住说话免跳转，可在「模型与语音」开启。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
 
@@ -441,7 +527,7 @@ private struct BackgroundVoiceStatusCard: View {
                         .buttonStyle(.bordered)
                     }
                 } else {
-                    Text("默认支持微信内「按住说话 · 松开即停 · 上滑取消」免跳转闭环：App 启动绝不摸麦，激活后空闲 \(timeoutLabel) 或收起键盘 10 秒自动彻底释放麦克风。")
+                    Text("默认支持聊天 App 内「按住说话 · 松开即停 · 上滑取消」免跳转闭环：App 启动绝不摸麦，激活后空闲 \(timeoutLabel) 或收起键盘 10 秒自动彻底释放麦克风。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
 

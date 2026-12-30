@@ -32,6 +32,21 @@ public enum CrossLingualResolver {
             clean.contains("简中") || clean.contains("簡中") || clean.contains("繁体") || clean.contains("繁體") {
             return "ZH_CN"
         }
+        if clean == "JA" || clean == "JP" || clean.contains("JAPAN") || clean.contains("日文") || clean.contains("日语") || clean.contains("日語") {
+            return "JA"
+        }
+        if clean == "KO" || clean == "KR" || clean.contains("KOREAN") || clean.contains("韩文") || clean.contains("韩语") || clean.contains("韓語") {
+            return "KO"
+        }
+        if clean == "FR" || clean.contains("FRENCH") || clean.contains("法语") || clean.contains("法語") {
+            return "FR"
+        }
+        if clean == "ES" || clean.contains("SPANISH") || clean.contains("西班牙") {
+            return "ES"
+        }
+        if clean == "DE" || clean.contains("GERMAN") || clean.contains("德语") || clean.contains("德語") {
+            return "DE"
+        }
         return ""
     }
 
@@ -57,8 +72,14 @@ public enum CrossLingualResolver {
 
     public static func needsBackTranslation(
         targetReplyLanguage: ReplyLanguage,
-        uiLanguage: AppLanguage
+        uiLanguage: AppLanguage,
+        detectedOtherLanguage: String? = nil,
+        configuredReplyLanguage: ReplyLanguage = .auto
     ) -> Bool {
+        if configuredReplyLanguage == .auto,
+           let foreignName = dynamicForeignLanguageName(for: detectedOtherLanguage), !foreignName.isEmpty {
+            return true
+        }
         switch uiLanguage {
         case .zhCN:
             return targetReplyLanguage == .en || targetReplyLanguage == .zhHK || targetReplyLanguage == .zhSH
@@ -66,6 +87,19 @@ public enum CrossLingualResolver {
             return targetReplyLanguage == .en || targetReplyLanguage == .zhSH
         case .en:
             return targetReplyLanguage == .zh || targetReplyLanguage == .zhHK || targetReplyLanguage == .zhSH
+        }
+    }
+
+    /// Returns a human-readable target language instruction for extended non-CJK/EN foreign languages
+    /// (`JA`, `KO`, `FR`, `ES`, `DE`) when `replyLanguage == .auto`, preventing silent fallback to Mandarin.
+    public static func dynamicForeignLanguageName(for detectedOtherLanguage: String?) -> String? {
+        switch normalizeLanguageCode(detectedOtherLanguage) {
+        case "JA": return "自然地道的日常日语（日本語）"
+        case "KO": return "自然地道的日常韩语（한국어）"
+        case "FR": return "自然地道的日常法语（Français）"
+        case "ES": return "自然地道的日常西班牙语（Español）"
+        case "DE": return "自然地道的日常德语（Deutsch）"
+        default: return nil
         }
     }
 

@@ -22,6 +22,7 @@ public final class VoiceRelayManager: ObservableObject {
     }
 
     private final class CaptureBuffer: @unchecked Sendable {
+        private static let maxBufferBytes = 2_048_000 // ~64s at 16kHz mono PCM16
         private let lock = NSLock()
         private var data = Data()
         private var level: Float = 0
@@ -37,7 +38,9 @@ public final class VoiceRelayManager: ObservableObject {
 
         func append(_ chunk: Data, level: Float, dbfs: Int) {
             lock.lock()
-            data.append(chunk)
+            if data.count + chunk.count <= Self.maxBufferBytes {
+                data.append(chunk)
+            }
             self.level = level
             self.dbfs = dbfs
             lock.unlock()
@@ -70,8 +73,19 @@ public final class VoiceRelayManager: ObservableObject {
     private let captureBuffer = CaptureBuffer()
     private var recordingStartDate: Date?
     private var timer: Timer?
+    private var interruptionObserver: NSObjectProtocol?
+    private var routeChangeObserver: NSObjectProtocol?
+    private var mediaResetObserver: NSObjectProtocol?
+    private var activeRecognitionTask: SFSpeechRecognitionTask?
 
     public init() {}
+
+    deinit {
+        if let interruptionObserver { NotificationCenter.default.removeObserver(interruptionObserver) }
+        if let routeChangeObserver { NotificationCenter.default.removeObserver(routeChangeObserver) }
+        if let mediaResetObserver { NotificationCenter.default.removeObserver(mediaResetObserver) }
+        activeRecognitionTask?.cancel()
+    }
 
     public func startRecording() {
         teardownAudioHardwareAndDeactivateSession()
@@ -226,6 +240,7 @@ public final class VoiceRelayManager: ObservableObject {
             audioEngine = engine
             recordingStartDate = Date()
             stage = .recording(elapsedSeconds: 0, level01: 0, dbfs: -60)
+            registerSessionObservers()
 
             timer?.invalidate()
             timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
@@ -242,6 +257,59 @@ public final class VoiceRelayManager: ObservableObject {
         }
     }
 
+    private func registerSessionObservers() {
+        if interruptionObserver == nil {
+            interruptionObserver = NotificationCenter.default.addObserver(
+                forName: AVAudioSession.interruptionNotification,
+                object: AVAudioSession.sharedInstance(),
+                queue: .main
+            ) { [weak self] notification in
+                let typeVal = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+                Task { @MainActor [weak self] in
+                    guard let self, let typeVal,
+                          AVAudioSession.InterruptionType(rawValue: typeVal) == .began else { return }
+                    self.teardownAudioHardwareAndDeactivateSession()
+                    if case .recording = self.stage {
+                        self.stage = .failed("录音被系统通话或音频中断，请重新录音。")
+                    }
+                }
+            }
+        }
+        if routeChangeObserver == nil {
+            routeChangeObserver = NotificationCenter.default.addObserver(
+                forName: AVAudioSession.routeChangeNotification,
+                object: AVAudioSession.sharedInstance(),
+                queue: .main
+            ) { [weak self] notification in
+                let reasonVal = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+                Task { @MainActor [weak self] in
+                    guard let self, let reasonVal,
+                          let reason = AVAudioSession.RouteChangeReason(rawValue: reasonVal),
+                          (reason == .oldDeviceUnavailable || reason == .newDeviceAvailable) else { return }
+                    if case .recording = self.stage {
+                        self.teardownAudioHardwareAndDeactivateSession()
+                        self.stage = .failed("音频设备已切换，请重新点击录音。")
+                    }
+                }
+            }
+        }
+        if mediaResetObserver == nil {
+            mediaResetObserver = NotificationCenter.default.addObserver(
+                forName: AVAudioSession.mediaServicesWereResetNotification,
+                object: AVAudioSession.sharedInstance(),
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.teardownAudioHardwareAndDeactivateSession()
+                    if case .recording = self.stage {
+                        self.stage = .failed("系统音频服务已重置，请重新点击录音。")
+                    }
+                }
+            }
+        }
+    }
+
     /// Strict iOS audio teardown sequence to guarantee the orange mic bar disappears immediately:
     /// `removeTap` -> `engine.stop()` -> `engine.reset()` -> `audioEngine = nil` ->
     /// `AVAudioSession.setCategory(.ambient)` -> `AVAudioSession.setActive(false, options: .notifyOthersOnDeactivation)`.
@@ -249,6 +317,18 @@ public final class VoiceRelayManager: ObservableObject {
         timer?.invalidate()
         timer = nil
         recordingStartDate = nil
+        if let interruptionObserver {
+            NotificationCenter.default.removeObserver(interruptionObserver)
+            self.interruptionObserver = nil
+        }
+        if let routeChangeObserver {
+            NotificationCenter.default.removeObserver(routeChangeObserver)
+            self.routeChangeObserver = nil
+        }
+        if let mediaResetObserver {
+            NotificationCenter.default.removeObserver(mediaResetObserver)
+            self.mediaResetObserver = nil
+        }
 
         if let engine = audioEngine {
             if tapInstalled {
@@ -306,20 +386,46 @@ public final class VoiceRelayManager: ObservableObject {
         }
 
         let recognized: String = try await withCheckedThrowingContinuation { continuation in
+            let resumeLock = NSLock()
             var resumed = false
-            recognizer.recognitionTask(with: request) { result, error in
-                guard !resumed else { return }
+            var timeoutItem: DispatchWorkItem?
+            var taskRef: SFSpeechRecognitionTask?
+
+            func finish(_ result: Result<String, Error>) {
+                resumeLock.lock()
+                guard !resumed else {
+                    resumeLock.unlock()
+                    return
+                }
+                resumed = true
+                timeoutItem?.cancel()
+                timeoutItem = nil
+                resumeLock.unlock()
+                switch result {
+                case .success(let text): continuation.resume(returning: text)
+                case .failure(let err): continuation.resume(throwing: err)
+                }
+            }
+
+            let timeout = DispatchWorkItem {
+                taskRef?.cancel()
+                finish(.failure(ApiCallError(httpCode: nil, isRetryable: true, friendlyMessage: "端侧语音识别超时，请重试或切换云端 ASR。")))
+            }
+            timeoutItem = timeout
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 15.0, execute: timeout)
+
+            taskRef = recognizer.recognitionTask(with: request) { result, error in
                 if let error {
-                    resumed = true
-                    continuation.resume(throwing: error)
+                    finish(.failure(error))
                     return
                 }
                 if let result, result.isFinal {
-                    resumed = true
-                    continuation.resume(returning: result.bestTranscription.formattedString)
+                    finish(.success(result.bestTranscription.formattedString))
                 }
             }
+            self.activeRecognitionTask = taskRef
         }
+        self.activeRecognitionTask = nil
 
         return autoCleanFillers ? VoiceFillerCleaner.clean(recognized) : VoiceFillerCleaner.stripAsrTagsOnly(recognized)
     }

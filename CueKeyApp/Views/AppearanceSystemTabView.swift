@@ -10,6 +10,7 @@ struct AppearanceSystemTabView: View {
     @State private var showingImporter = false
     @State private var backupDocument = CueKeyBackupDocument(json: "")
     @State private var statusAlert: String?
+    @State private var showDiagnostics = false
 
     var body: some View {
         NavigationStack {
@@ -18,6 +19,7 @@ struct AppearanceSystemTabView: View {
                 languageSection
                 keyboardHeightSection
                 backupSection
+                diagnosticsSection
                 aboutAndSupportSection
             }
             .navigationTitle(appState.strings.tabSystem)
@@ -170,9 +172,45 @@ struct AppearanceSystemTabView: View {
                 Label("从剪贴板导入备份 JSON", systemImage: "doc.on.clipboard")
             }
         } header: {
-            Text("数据备份与 Android 100% 互通")
+            Text("配置备份与跨设备迁移")
         } footer: {
-            Text("备份文件格式与 CueKey Android 版完全一致（严格剥离所有 API Key），支持双向迁移我的档案、对象档案与场景能力包。")
+            Text("导出的 JSON 严格剥离所有 API Key，支持跨设备无缝迁移我的档案、对象档案与场景能力包。")
+        }
+    }
+
+    private var diagnosticsSection: some View {
+        let store = appState.sharedStore
+        let diag = store.loadIpcDiagnostics()
+        let groupText = store.isAppGroupAvailable ? "正常" : "降级（请检查签名）"
+        let shotText: String = {
+            if let cache = appState.latestScreenshotCache {
+                let age = max(0, Int(Date().timeIntervalSince1970 - Double(cache.capturedAtEpochMs) / 1000.0))
+                return "\(age)秒前（\(cache.totalCharCount)字）"
+            }
+            return diag.lastShortcutRunEpochMs > 0 ? diag.lastShortcutStatus : "暂无记录"
+        }()
+        let liveText: String = {
+            if let snap = appState.liveScreenSnapshot, snap.isHeartbeatAlive() {
+                return "监听中（已捕获 \(snap.recentOtherMessages.count) 条）"
+            }
+            return diag.lastLiveStatus.isEmpty ? "未开启" : diag.lastLiveStatus
+        }()
+        let voiceText = appState.backgroundVoiceBridge.isChannelActive ? "免跳转通道就绪" : "待机（未占麦）"
+
+        return Section {
+            DisclosureGroup("系统运行状态与 IPC 诊断", isExpanded: $showDiagnostics) {
+                LabeledContent("共享存储 (App Group)", value: groupText)
+                LabeledContent("最近捷径读屏", value: shotText)
+                LabeledContent("直播读屏状态", value: liveText)
+                LabeledContent("语音通道状态", value: voiceText)
+                Button {
+                    appState.refreshDiagnostics()
+                } label: {
+                    Label("刷新诊断状态", systemImage: CueKeySymbols.refresh)
+                }
+            }
+        } header: {
+            Text("诊断与排障")
         }
     }
 

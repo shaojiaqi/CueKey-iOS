@@ -1205,6 +1205,156 @@ final class CueKeyCoreTests: XCTestCase {
         let zeroHeartbeat = LiveScreenSnapshot(isBroadcasting: true, heartbeatAtEpochMs: 0, recentOtherMessages: ["你好"])
         XCTAssertFalse(zeroHeartbeat.isHeartbeatAlive(), "Zero heartbeat epoch must NEVER report alive")
     }
+
+    func testRound2GuardrailsLruCacheAndCrossLingualExpansion() {
+        // 1. JudgeCache bounded LRU eviction
+        var fakeNow = Date(timeIntervalSince1970: 1_767_200_000)
+        let cache = JudgeCache(ttlSeconds: 300, maxEntries: 3, nowProvider: { fakeNow })
+        let baseJudge = JudgeResult(intent: "分享日常", confidence: 0.9, subtext: "s", risk: 1, riskReason: "r", pacing: "轻松接话", recommendedTones: [])
+        for i in 1...4 {
+            fakeNow = fakeNow.addingTimeInterval(1)
+            cache.put("k\(i)", result: baseJudge)
+        }
+        XCTAssertEqual(cache.count(), 3, "JudgeCache must enforce maxEntries LRU cap")
+        XCTAssertNil(cache.get("k1"), "Oldest entry k1 must be evicted")
+        XCTAssertNotNil(cache.get("k4"))
+
+        // 2. CandidateSanitizer.applyGuardrails: deprioritizes ungrounded excuse fabrication & caps dating questions
+        let raw = [
+            ReplyCandidate(text: "今晚得赶工，明天晚上有空😂", fitScore: 95, angle: "改期"),
+            ReplyCandidate(text: "周四晚上可以啊，你想看哪个展？", fitScore: 90, angle: "自然承接"),
+            ReplyCandidate(text: "你几点下班？", fitScore: 88, angle: "追问")
+        ]
+        let guarded = CandidateSanitizer.applyGuardrails(
+            raw,
+            contextText: "[对方] 周四晚上想去看展，你那边方便一起去吗",
+            selfProfile: SelfProfile(facts: "在上海工作", strictNoFabrication: true),
+            scenarioPackId: BuiltInScenarioPacks.idDating
+        )
+        XCTAssertTrue(guarded.first?.text.contains("看哪个展") == true, "Grounded reply must outrank fabricated excuse '赶工'")
+        let qCount = guarded.filter { $0.text.hasSuffix("？") || $0.text.hasSuffix("?") }.count
+        XCTAssertLessThanOrEqual(qCount, 1, "Dating scenario must cap trailing questions to <= 1")
+        XCTAssertFalse(guarded.contains { $0.text.contains("😂") }, "Default AI emojis not in context must be stripped")
+
+        // 3. CrossLingualResolver expanded JA/KO/FR support
+        XCTAssertEqual(CrossLingualResolver.normalizeLanguageCode("JA"), "JA")
+        XCTAssertEqual(CrossLingualResolver.normalizeLanguageCode("日语"), "JA")
+        XCTAssertTrue(CrossLingualResolver.shouldDisplayOriginalGist(detectedOtherLanguage: "JA", originalGistInUiLang: "对方问周末要不要喝咖啡", uiLanguage: .zhCN))
+    }
+
+    func testRound3DraftPulseSanitizerPrefixAndDynamicForeignLanguage() {
+        // 1. DraftPulseAnalyzer: PII, chasing, workplace over-promise, late-night essay, calm draft
+        let pii = DraftPulseAnalyzer.analyze(draft: "我手机号是 13812345678 联系我")
+        XCTAssertEqual(pii?.severity, .privacyAlert)
+
+        let chasing = DraftPulseAnalyzer.analyze(draft: "你明天到底几点有空啊，怎么一直不回我消息")
+        XCTAssertEqual(chasing?.severity, .cautionAmber)
+        XCTAssertEqual(chasing?.shortTitle, "语气偏冲 · 可软化")
+
+        let overPromise = DraftPulseAnalyzer.analyze(draft: "放心吧这个需求明天一定能上线，出事我负责")
+        XCTAssertEqual(overPromise?.severity, .cautionAmber)
+        XCTAssertEqual(overPromise?.shortTitle, "含绝对承诺 · 留余地")
+
+        var lateComponents = DateComponents(year: 2026, month: 6, day: 15, hour: 1, minute: 30)
+        lateComponents.timeZone = TimeZone(secondsFromGMT: 8 * 3600)
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
+        let lateNight = cal.date(from: lateComponents)!
+        let essay = DraftPulseAnalyzer.analyze(
+            draft: "其实我今天一直觉得很委屈，也不知道该怎么跟你说才好，总感觉你最近对我态度变淡了很多，我一直在等你的消息。",
+            now: lateNight,
+            calendar: cal
+        )
+        XCTAssertEqual(essay?.severity, .cautionAmber)
+        XCTAssertEqual(essay?.shortTitle, "深夜长文 · 宜克制")
+
+        let calm = DraftPulseAnalyzer.analyze(draft: "周四晚上我正好有空，一起去看看展")
+        XCTAssertEqual(calm?.severity, .calmInfo)
+
+        XCTAssertNil(DraftPulseAnalyzer.analyze(draft: "好的"))
+
+        // 2. CandidateSanitizer leading blacklist stripping + smart Dating question cap
+        let prefixRaw = [
+            ReplyCandidate(text: "行啊，周四晚上顺路去看看", fitScore: 92, angle: "自然接球"),
+            ReplyCandidate(text: "确实，那家展听说人不少", fitScore: 88, angle: "顺势聊"),
+            ReplyCandidate(text: "好呀，几点方便？", fitScore: 85, angle: "轻快确认"),
+            ReplyCandidate(text: "你下班早吗？", fitScore: 80, angle: "追问")
+        ]
+        let cleaned = CandidateSanitizer.applyGuardrails(
+            prefixRaw,
+            contextText: "[对方] 这周想去看展，但怕人太多",
+            selfProfile: SelfProfile(),
+            scenarioPackId: BuiltInScenarioPacks.idDating
+        )
+        XCTAssertFalse(cleaned.contains { $0.text.hasPrefix("行啊，") || $0.text.hasPrefix("确实，") })
+        let trailingQs = cleaned.filter { $0.text.hasSuffix("？") || $0.text.hasSuffix("?") }
+        XCTAssertLessThanOrEqual(trailingQs.count, 1)
+        // Ensure no mangled question ending with bare "吗"
+        XCTAssertFalse(cleaned.contains { $0.text.hasSuffix("吗") })
+
+        // 3. CrossLingualResolver dynamic JA/KO follow + mother-tongue backTranslation
+        let jaPrompt = PromptBuilder.buildDraftSystemPrompt(
+            selfProfile: SelfProfile(),
+            scenarioPack: BuiltInScenarioPacks.friends,
+            replyLanguage: .auto,
+            uiLanguage: .zhCN,
+            requireBackTranslation: true,
+            dynamicForeignLanguageOverride: CrossLingualResolver.dynamicForeignLanguageName(for: "JA")
+        )
+        XCTAssertTrue(jaPrompt.contains("日语") || jaPrompt.contains("Japanese"), "Auto mode with JA context must instruct Japanese reply")
+        XCTAssertTrue(jaPrompt.contains("backTranslation"), "Auto mode with JA context must require mother-tongue backTranslation")
+        XCTAssertTrue(
+            CrossLingualResolver.needsBackTranslation(
+                targetReplyLanguage: .auto,
+                uiLanguage: .zhCN,
+                detectedOtherLanguage: "JA",
+                configuredReplyLanguage: .auto
+            )
+        )
+
+        // 4. AiConfig default fallbackTextModel enabled out-of-the-box
+        XCTAssertEqual(AiConfig().fallbackTextModel, AiConfig.defaultFallbackTextModel)
+    }
+
+    func testRound4MultilingualDraftPulseWorkplaceNoReplyAndAskAiDeAiRules() {
+        // 1. DraftPulseAnalyzer catches hyphenated / spaced / HK / US PII numbers
+        XCTAssertEqual(DraftPulseAnalyzer.analyze(draft: "电话发你 138-1234-5678 方便打")?.severity, .privacyAlert)
+        XCTAssertEqual(DraftPulseAnalyzer.analyze(draft: "call me +852 9123 4567 later")?.severity, .privacyAlert)
+        XCTAssertEqual(DraftPulseAnalyzer.analyze(draft: "my number +1 (415) 555-0199")?.severity, .privacyAlert)
+
+        // 2. DraftPulseAnalyzer does NOT false-positive on happy enthusiastic "哈哈真的吗？？"
+        let happy = DraftPulseAnalyzer.analyze(draft: "哈哈真的吗？？我也想去！！")
+        XCTAssertEqual(happy?.severity, .calmInfo, "Happy enthusiastic message must NOT trigger cautionAmber")
+
+        // 3. DraftPulseAnalyzer catches English & Cantonese chasing / over-promise
+        XCTAssertEqual(DraftPulseAnalyzer.analyze(draft: "why aren't you replying to my message")?.severity, .cautionAmber)
+        XCTAssertEqual(DraftPulseAnalyzer.analyze(draft: "做咩唔覆我消息啊")?.severity, .cautionAmber)
+        XCTAssertEqual(DraftPulseAnalyzer.analyze(draft: "I guarantee it will ship by Friday")?.severity, .cautionAmber)
+
+        // 4. NoReplyAdvisor now supports Workplace scenario ("客套寒暄" + "稳妥同步" / "留痕缓处理")
+        let workJudge = JudgeResult(
+            intent: "客套寒暄",
+            confidence: 0.91,
+            subtext: "同事确认收到，无需追问",
+            risk: 1,
+            riskReason: "重复回复反而打扰",
+            pacing: "稳妥同步",
+            recommendedTones: ["稳妥确认"]
+        )
+        XCTAssertEqual(
+            NoReplyAdvisor.evaluate(judge: workJudge, contextText: "[对方] 收到，辛苦了", mode: .screenshotReply),
+            NoReplyAdvisor.noReplyHintText
+        )
+        XCTAssertEqual(
+            NoReplyAdvisor.evaluate(judge: workJudge, contextText: "[对方] Got it, thanks!", mode: .screenshotReply),
+            NoReplyAdvisor.noReplyHintText
+        )
+
+        // 5. AskAiSession system prompt enforces anti-AI-flavor texting guidelines
+        let askPrompt = AskAiSession.buildSystemPrompt()
+        XCTAssertTrue(askPrompt.contains("禁止感叹号宣发腔"))
+        XCTAssertTrue(askPrompt.contains("咱们"))
+    }
 }
 
 private final class MockLlmGateway: LlmGateway, @unchecked Sendable {

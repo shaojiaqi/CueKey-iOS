@@ -102,7 +102,7 @@ public enum BuiltInScenarioPacks {
         defaultLanguage: .auto,
         boundPackages: [],
         judgeSchema: JudgeSchema(
-            intents: ["分享日常", "吐槽解压", "约饭邀约", "求助咨询", "随口寒暄", "暂不方便"],
+            intents: ["分享日常", "吐槽解压", "约见邀约", "求助咨询", "随口寒暄", "暂不方便"],
             riskLabel: "分寸风险",
             riskDescription: "0 轻松自在，9 容易显得敷衍、说教或伤感情",
             pacingOptions: ["顺势热聊", "轻松接话", "适度留白"],
