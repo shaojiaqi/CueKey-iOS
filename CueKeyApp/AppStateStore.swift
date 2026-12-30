@@ -117,7 +117,9 @@ public final class AppStateStore: ObservableObject {
         let modes = UserDefaults.standard.object(forKey: "AppleKeyboards") as? [String] ?? []
         let bundleIdPrefix = Bundle.main.bundleIdentifier ?? CueKeyConstants.defaultBundlePrefix
         isKeyboardEnabled = modes.contains { $0.contains(bundleIdPrefix) || $0.localizedCaseInsensitiveContains("cuekey") }
-        keyboardHasFullAccess = sharedStore.lastRecordedKeyboardFullAccess()
+        // Real-time containing-app Full Access probe via Apple's official UIInputViewController().hasFullAccess
+        // so HomeTabView NEVER displays a stale green checkmark when Full Access is disabled!
+        keyboardHasFullAccess = isKeyboardEnabled && UIInputViewController().hasFullAccess
         latestScreenshotCache = sharedStore.loadScreenshotCache()
         liveScreenSnapshot = sharedStore.loadLiveScreenSnapshot()
     }

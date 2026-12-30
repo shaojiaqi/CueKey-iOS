@@ -27,6 +27,7 @@ public final class SampleHandler: RPBroadcastSampleHandler {
     private var isProcessingFrame = false
     private var broadcastGeneration: UInt64 = 0
     private var isBroadcastStopped = false
+    private var cachedSelfDisplayName: String = ""
     private let stateLock = NSLock()
     private var currentSnapshot = LiveScreenSnapshot()
 
@@ -36,22 +37,31 @@ public final class SampleHandler: RPBroadcastSampleHandler {
         broadcastGeneration &+= 1
         isBroadcastStopped = false
         let activeGen = broadcastGeneration
+        // Always start a brand-new session cleanly (never resurrect stale messages from a Jetsam-killed prior session!)
+        let initial = LiveScreenSnapshot(
+            isBroadcasting: true,
+            heartbeatAtEpochMs: nowMs,
+            updatedAtEpochMs: nowMs,
+            detectedContactName: nil,
+            formattedTranscript: "",
+            recentOtherMessages: [],
+            isGroupChat: false
+        )
+        currentSnapshot = initial
         stateLock.unlock()
 
         ocrQueue.async { [weak self] in
             guard let self else { return }
-            let loaded = self.sharedStore.loadLiveScreenSnapshot() ?? LiveScreenSnapshot()
+            let selfName = self.sharedStore.loadSelfProfile().displayName
             self.stateLock.lock()
             guard self.broadcastGeneration == activeGen, !self.isBroadcastStopped else {
                 self.stateLock.unlock()
                 return
             }
-            var initial = loaded
-            initial.isBroadcasting = true
-            initial.heartbeatAtEpochMs = nowMs
-            self.currentSnapshot = initial
+            self.cachedSelfDisplayName = selfName
+            let snap = self.currentSnapshot
             self.stateLock.unlock()
-            self.sharedStore.saveLiveScreenSnapshot(initial)
+            self.sharedStore.saveLiveScreenSnapshot(snap)
         }
     }
 
@@ -122,7 +132,9 @@ public final class SampleHandler: RPBroadcastSampleHandler {
             autoreleasepool {
                 let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
                 do {
-                    let selfDisplayName = self.sharedStore.loadSelfProfile().displayName
+                    self.stateLock.lock()
+                    let selfDisplayName = self.cachedSelfDisplayName
+                    self.stateLock.unlock()
                     let parsed = try VisionChatOcrEngine.recognizeAndParse(
                         cgImage: frameImage,
                         maxWidth: self.broadcastMaxWidth,
@@ -207,9 +219,12 @@ public final class SampleHandler: RPBroadcastSampleHandler {
         currentSnapshot = next
         stateLock.unlock()
         sharedStore.saveLiveScreenSnapshot(next, notify: true)
-        sharedStore.updateIpcDiagnostics { diag in
-            diag.lastLiveStatus = "已停止直播"
-        }
+        sharedStore.saveLiveDiagnostics(
+            epochMs: Int64(Date().timeIntervalSince1970 * 1000),
+            lineCount: 0,
+            gatePassed: false,
+            status: "已停止直播"
+        )
     }
 
     private func updateHeartbeat(isBroadcasting: Bool, expectedGeneration: UInt64) {

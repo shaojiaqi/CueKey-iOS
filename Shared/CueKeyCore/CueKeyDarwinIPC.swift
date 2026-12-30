@@ -70,14 +70,12 @@ public final class CueKeyDarwinNotifier: @unchecked Sendable {
         handler: @escaping @Sendable () -> Void
     ) -> CueKeyDarwinObserverToken {
         let id = UUID()
-        let shouldRegisterWithCF: Bool
-
         lock.lock()
+        defer { lock.unlock() }
         var bucket = handlersByEvent[event.rawValue] ?? [:]
-        shouldRegisterWithCF = bucket.isEmpty
+        let shouldRegisterWithCF = bucket.isEmpty
         bucket[id] = handler
         handlersByEvent[event.rawValue] = bucket
-        lock.unlock()
 
         if shouldRegisterWithCF {
             let center = CFNotificationCenterGetDarwinNotifyCenter()
@@ -96,9 +94,9 @@ public final class CueKeyDarwinNotifier: @unchecked Sendable {
     }
 
     fileprivate func removeObserver(id: UUID, event: CueKeyDarwinEvent) {
-        let shouldUnregisterFromCF: Bool
-
         lock.lock()
+        defer { lock.unlock() }
+        let shouldUnregisterFromCF: Bool
         if var bucket = handlersByEvent[event.rawValue] {
             bucket.removeValue(forKey: id)
             if bucket.isEmpty {
@@ -111,7 +109,6 @@ public final class CueKeyDarwinNotifier: @unchecked Sendable {
         } else {
             shouldUnregisterFromCF = false
         }
-        lock.unlock()
 
         if shouldUnregisterFromCF {
             let center = CFNotificationCenterGetDarwinNotifyCenter()

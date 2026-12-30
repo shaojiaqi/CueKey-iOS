@@ -143,6 +143,11 @@ if [ ! -f "$OUT_DIR/appex_real_keyboard_live.png" ]; then
   echo "ERROR: Missing appex_real_keyboard_live.png from real .appex survival test!"
   exit 1
 fi
+APPEX_PID="$(pgrep -f "CueKeyKeyboard.appex/CueKeyKeyboard" | tail -n 1 || true)"
+if [ -n "$APPEX_PID" ] && command -v footprint >/dev/null 2>&1; then
+  echo "  Measuring real CueKeyKeyboard.appex physical memory footprint (PID $APPEX_PID):"
+  footprint "$APPEX_PID" 2>&1 | grep -E "CueKeyKeyboard|phys_footprint" | head -n 4 || true
+fi
 echo "  Real CueKeyKeyboard.appex survival gate PASSED (0 crash reports)!"
 
 echo "=== [7/7] Running Secret, Shortcut Structure & AppIntents Trademark Audit ==="

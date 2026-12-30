@@ -139,6 +139,13 @@ public final class KeyboardViewController: UIInputViewController {
     private var quickSymbolMode: QuickSymbolMode = .symbols
     private var suppressedLiveSnapshotUpdatedAtMs: Int64 = 0
     private weak var currentLiveBannerView: UIView?
+    private weak var currentLiveHeaderLabel: UILabel?
+    private weak var currentDraftTile: TactileControl?
+    private weak var currentDraftIconBg: UIView?
+    private weak var currentDraftIconView: UIImageView?
+    private weak var currentDraftTitleLabel: UILabel?
+    private weak var currentDraftSubLabel: UILabel?
+    private var currentDraftTileDense: Bool = false
     private var hasCompletedInitialAppear: Bool = false
     private var lastBottomBarSignature: String = ""
     private var backspaceHoldWorkItem: DispatchWorkItem?
@@ -337,6 +344,9 @@ public final class KeyboardViewController: UIInputViewController {
                 isPickerVisible = false
             }
             renderPanel()
+        } else if !isSecureFieldActive && currentTab == .reply && isCurrentlyIdle && !isPickerVisible {
+            // Live in-place Draft Pulse refresh as the user types/deletes/pastes (zero view teardown!)
+            refreshDraftPulseTileInPlace()
         }
     }
 
@@ -500,8 +510,14 @@ public final class KeyboardViewController: UIInputViewController {
             DispatchQueue.main.async {
                 guard let self, !self.isSecureFieldActive else { return }
                 self.cachedLiveSnapshot = self.sharedStore.loadLiveScreenSnapshot()
-                self.updateKeyboardHeightConstraint()
-                if case .idle = self.panelState {
+                guard self.currentTab == .reply, case .idle = self.panelState, !self.isPickerVisible else { return }
+                // Non-destructive in-place text update when Live Banner is already mounted (never rips buttons mid-tap!)
+                if let liveCtx = self.activeLiveBannerContext(),
+                   self.currentLiveBannerView != nil,
+                   let headerLbl = self.currentLiveHeaderLabel {
+                    headerLbl.text = "\(self.strings.liveScreenAnalyzePrefix)：「\(String(liveCtx.latestMessage.prefix(22)))」"
+                } else {
+                    self.updateKeyboardHeightConstraint()
                     self.renderPanel()
                 }
             }
@@ -1363,13 +1379,19 @@ public final class KeyboardViewController: UIInputViewController {
 
     private func renderPanel() {
         currentLiveBannerView = nil
+        currentLiveHeaderLabel = nil
+        currentDraftTile = nil
+        currentDraftIconBg = nil
+        currentDraftIconView = nil
+        currentDraftTitleLabel = nil
+        currentDraftSubLabel = nil
         streamingAskAiLabel = nil
         contentStack.arrangedSubviews.forEach { v in
             contentStack.removeArrangedSubview(v)
             v.removeFromSuperview()
         }
         updateKeyboardHeightConstraint()
-        let denseCompact = isCompactScreen && isIdleBannerStackDense()
+        let denseCompact = isCompactScreen && (isIdleBannerStackDense() || currentTab == .askAi)
         contentStack.spacing = denseCompact ? 5 : (isCompactScreen ? 7 : CueKeyMetrics.idleTileSpacing)
         contentScrollView.showsVerticalScrollIndicator = !isSecureFieldActive && (currentTab == .askAi || !isCurrentlyIdle)
 
@@ -1430,12 +1452,12 @@ public final class KeyboardViewController: UIInputViewController {
                 ))
             }
             contentStack.addArrangedSubview(makeJudgeCard(response.judge))
+            if canOfferMemorySave() {
+                contentStack.addArrangedSubview(makeExtractedFactsCard(pendingExtractedFacts))
+            }
             contentStack.addArrangedSubview(makeToneSwitcherRow(activeTone: response.activeTone, recommended: response.judge.recommendedTones))
             for (idx, candidate) in response.candidates.enumerated() {
                 contentStack.addArrangedSubview(makeCandidateCard(candidate: candidate, index: idx))
-            }
-            if canOfferMemorySave() {
-                contentStack.addArrangedSubview(makeExtractedFactsCard(pendingExtractedFacts))
             }
             contentStack.addArrangedSubview(makeNoJumpVoicePanel(compact: true))
         case .error(let msg):
@@ -1513,7 +1535,7 @@ public final class KeyboardViewController: UIInputViewController {
                 shotSubtitle = "上一对话旧图 · 请重截屏"
                 shotReadyHighlight = false
             case .expired:
-                shotSubtitle = "截图已过期 · 请重新截屏"
+                shotSubtitle = "已过期 · 重新截屏"
                 shotReadyHighlight = false
             case .missing:
                 shotSubtitle = "快捷指令缓存 / 直播屏"
@@ -1539,54 +1561,8 @@ public final class KeyboardViewController: UIInputViewController {
 
         // On-Device Zero-Latency Pre-Send Draft Pulse ("发前分寸脉搏"):
         // Quietly detects PII leakage, chasing/interrogation tone, workplace over-promises,
-        // or late-night essays in the host input box (<0.1ms, zero network) and upgrades the Draft tile.
-        let currentDraft = readCurrentInputText()
-        let draftPulse = DraftPulseAnalyzer.analyze(draft: currentDraft)
-        let draftTile: UIView
-        if let pulse = draftPulse {
-            switch pulse.severity {
-            case .privacyAlert:
-                draftTile = makeActionTile(
-                    symbol: "exclamationmark.shield.fill",
-                    title: pulse.shortTitle,
-                    subtitle: pulse.subtitle,
-                    highlighted: true,
-                    dense: denseCompact,
-                    accentOverride: theme.riskHigh,
-                    bgOverride: theme.riskHighSoft,
-                    action: #selector(handleDraftCheck)
-                )
-            case .cautionAmber:
-                draftTile = makeActionTile(
-                    symbol: "waveform.path.ecg",
-                    title: pulse.shortTitle,
-                    subtitle: pulse.subtitle,
-                    highlighted: true,
-                    dense: denseCompact,
-                    accentOverride: theme.riskMid,
-                    bgOverride: theme.riskMidSoft,
-                    action: #selector(handleDraftCheck)
-                )
-            case .calmInfo:
-                draftTile = makeActionTile(
-                    symbol: CueKeySymbols.draftCheck,
-                    title: pulse.shortTitle,
-                    subtitle: pulse.subtitle,
-                    highlighted: true,
-                    dense: denseCompact,
-                    action: #selector(handleDraftCheck)
-                )
-            }
-        } else {
-            draftTile = makeActionTile(
-                symbol: CueKeySymbols.draftCheck,
-                title: "体检 / 润色草稿",
-                subtitle: "查雷区 / 扩写优化",
-                highlighted: false,
-                dense: denseCompact,
-                action: #selector(handleDraftCheck)
-            )
-        }
+        // or late-night essays in the host input box (<0.1ms, zero network) and updates in-place on textDidChange!
+        let draftTile = makeInteractiveDraftPulseTile(dense: denseCompact)
 
         let row2 = UIStackView(arrangedSubviews: [
             draftTile,
@@ -1764,6 +1740,129 @@ public final class KeyboardViewController: UIInputViewController {
         return card
     }
 
+    private func makeInteractiveDraftPulseTile(dense: Bool) -> UIView {
+        let tile = TactileControl()
+        tile.layer.borderWidth = CueKeyMetrics.hairlineBorderWidth
+        theme.applyKeycapElevation(to: tile, cornerRadius: CueKeyMetrics.idleTileCornerRadius)
+        let tileH: CGFloat = dense ? 44 : (isCompactScreen ? 54 : 56)
+        tile.heightAnchor.constraint(equalToConstant: tileH).isActive = true
+        tile.addTarget(self, action: #selector(handleDraftCheck), for: .touchUpInside)
+
+        let iconBg = UIView()
+        iconBg.layer.cornerRadius = dense ? 7 : 8
+        iconBg.layer.cornerCurve = .continuous
+        iconBg.isUserInteractionEnabled = false
+        let iconBoxSize: CGFloat = dense ? 26 : 30
+        NSLayoutConstraint.activate([
+            iconBg.widthAnchor.constraint(equalToConstant: iconBoxSize),
+            iconBg.heightAnchor.constraint(equalToConstant: iconBoxSize)
+        ])
+
+        let iconView = UIImageView()
+        iconView.contentMode = .scaleAspectFit
+        iconView.isUserInteractionEnabled = false
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        iconBg.addSubview(iconView)
+        NSLayoutConstraint.activate([
+            iconView.centerXAnchor.constraint(equalTo: iconBg.centerXAnchor),
+            iconView.centerYAnchor.constraint(equalTo: iconBg.centerYAnchor)
+        ])
+
+        let titleLabel = UILabel()
+        titleLabel.font = .systemFont(ofSize: dense ? 12.5 : 13.5, weight: .semibold)
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.isUserInteractionEnabled = false
+
+        let subLabel = UILabel()
+        subLabel.font = .systemFont(ofSize: dense ? 10.5 : 11, weight: .regular)
+        subLabel.lineBreakMode = .byTruncatingTail
+        subLabel.isUserInteractionEnabled = false
+
+        let textStack = UIStackView(arrangedSubviews: [titleLabel, subLabel])
+        textStack.axis = .vertical
+        textStack.spacing = dense ? 1 : 2
+        textStack.isUserInteractionEnabled = false
+
+        let hStack = UIStackView(arrangedSubviews: [iconBg, textStack])
+        hStack.axis = .horizontal
+        hStack.alignment = .center
+        hStack.spacing = dense ? 7 : 9
+        hStack.isUserInteractionEnabled = false
+        hStack.translatesAutoresizingMaskIntoConstraints = false
+        tile.addSubview(hStack)
+        NSLayoutConstraint.activate([
+            hStack.leadingAnchor.constraint(equalTo: tile.leadingAnchor, constant: 10),
+            hStack.trailingAnchor.constraint(equalTo: tile.trailingAnchor, constant: -10),
+            hStack.centerYAnchor.constraint(equalTo: tile.centerYAnchor)
+        ])
+
+        currentDraftTile = tile
+        currentDraftIconBg = iconBg
+        currentDraftIconView = iconView
+        currentDraftTitleLabel = titleLabel
+        currentDraftSubLabel = subLabel
+        currentDraftTileDense = dense
+        refreshDraftPulseTileInPlace()
+        return tile
+    }
+
+    private func refreshDraftPulseTileInPlace() {
+        guard let tile = currentDraftTile,
+              let iconBg = currentDraftIconBg,
+              let iconView = currentDraftIconView,
+              let titleLabel = currentDraftTitleLabel,
+              let subLabel = currentDraftSubLabel else { return }
+
+        let dense = currentDraftTileDense
+        let iconPt: CGFloat = dense ? 14 : 16
+        let pulse = DraftPulseAnalyzer.analyze(draft: readCurrentInputText())
+
+        if let pulse {
+            let tint: UIColor
+            let normalBg: UIColor
+            let symbolName: String
+            let tintTitle: Bool
+            switch pulse.severity {
+            case .privacyAlert:
+                tint = theme.riskHigh
+                normalBg = theme.riskHighSoft
+                symbolName = "exclamationmark.shield.fill"
+                tintTitle = true
+            case .cautionAmber:
+                tint = theme.riskMid
+                normalBg = theme.riskMidSoft
+                symbolName = "waveform.path.ecg"
+                tintTitle = true
+            case .calmInfo:
+                tint = theme.accent
+                normalBg = theme.accentSoft
+                symbolName = CueKeySymbols.draftCheck
+                tintTitle = false
+            }
+            tile.normalBackgroundColor = normalBg
+            tile.highlightedBackgroundColor = theme.surface
+            tile.layer.borderColor = tint.withAlphaComponent(theme.isDark ? 0.48 : 0.36).cgColor
+            iconBg.backgroundColor = tint.withAlphaComponent(theme.isDark ? 0.24 : 0.14)
+            iconView.image = symbolImage(symbolName, size: iconPt, weight: .semibold)
+            iconView.tintColor = tint
+            titleLabel.textColor = tintTitle ? tint : theme.primaryText
+            titleLabel.text = pulse.shortTitle
+            subLabel.textColor = tint
+            subLabel.text = pulse.subtitle
+        } else {
+            tile.normalBackgroundColor = theme.cardBackground
+            tile.highlightedBackgroundColor = theme.surface
+            tile.layer.borderColor = theme.cardBorder.cgColor
+            iconBg.backgroundColor = theme.surface.withAlphaComponent(theme.isDark ? 0.75 : 0.65)
+            iconView.image = symbolImage(CueKeySymbols.draftCheck, size: iconPt, weight: .medium)
+            iconView.tintColor = theme.primaryText
+            titleLabel.textColor = theme.primaryText
+            titleLabel.text = "体检 / 润色草稿"
+            subLabel.textColor = theme.secondaryText
+            subLabel.text = "查雷区 / 扩写优化"
+        }
+    }
+
     private func makeActionTile(
         symbol: String,
         title: String,
@@ -1901,7 +2000,23 @@ public final class KeyboardViewController: UIInputViewController {
 
         let trailingView: UIView
         if hasFullAccess {
-            // Opaque high-contrast UIPasteControl guarantees zero iOS "Allow Paste" banner AND safe slot rendering
+            // Opaque rounded container with crisp white clipboard fallback icon behind native UIPasteControl
+            // so pasteboardd warm-up or snapshots NEVER render a blank air gap or unrounded blue square!
+            let pasteW: CGFloat = dense ? 32 : 34
+            let pasteH: CGFloat = dense ? 28 : 32
+            let pasteWrapper = UIView()
+            pasteWrapper.backgroundColor = theme.accent
+            pasteWrapper.layer.cornerRadius = 8
+            pasteWrapper.layer.cornerCurve = .continuous
+            pasteWrapper.clipsToBounds = true
+            pasteWrapper.translatesAutoresizingMaskIntoConstraints = false
+
+            let fallbackGlyph = UIImageView(image: symbolImage(CueKeySymbols.clipboard, size: dense ? 13 : 14, weight: .semibold))
+            fallbackGlyph.tintColor = .white
+            fallbackGlyph.isUserInteractionEnabled = false
+            fallbackGlyph.translatesAutoresizingMaskIntoConstraints = false
+            pasteWrapper.addSubview(fallbackGlyph)
+
             let pasteCfg = UIPasteControl.Configuration()
             pasteCfg.displayMode = .iconOnly
             pasteCfg.cornerStyle = .medium
@@ -1909,12 +2024,22 @@ public final class KeyboardViewController: UIInputViewController {
             pasteCfg.baseForegroundColor = .white
             let pasteControl = UIPasteControl(configuration: pasteCfg)
             pasteControl.target = self
+            pasteControl.layer.cornerRadius = 8
+            pasteControl.clipsToBounds = true
             pasteControl.translatesAutoresizingMaskIntoConstraints = false
+            pasteWrapper.addSubview(pasteControl)
+
             NSLayoutConstraint.activate([
-                pasteControl.widthAnchor.constraint(equalToConstant: dense ? 32 : 34),
-                pasteControl.heightAnchor.constraint(equalToConstant: dense ? 28 : 32)
+                pasteWrapper.widthAnchor.constraint(equalToConstant: pasteW),
+                pasteWrapper.heightAnchor.constraint(equalToConstant: pasteH),
+                fallbackGlyph.centerXAnchor.constraint(equalTo: pasteWrapper.centerXAnchor),
+                fallbackGlyph.centerYAnchor.constraint(equalTo: pasteWrapper.centerYAnchor),
+                pasteControl.topAnchor.constraint(equalTo: pasteWrapper.topAnchor),
+                pasteControl.bottomAnchor.constraint(equalTo: pasteWrapper.bottomAnchor),
+                pasteControl.leadingAnchor.constraint(equalTo: pasteWrapper.leadingAnchor),
+                pasteControl.trailingAnchor.constraint(equalTo: pasteWrapper.trailingAnchor)
             ])
-            trailingView = pasteControl
+            trailingView = pasteWrapper
         } else {
             let lockBtn = UIButton(type: .system)
             var lockCfg = UIButton.Configuration.plain()
@@ -2003,7 +2128,7 @@ public final class KeyboardViewController: UIInputViewController {
         let heartbeatAlive = cachedVoiceHeartbeat?.isAlive() == true
         let voiceState = latestVoiceState
         let isRecording = isHoldingVoiceButton || (voiceState?.status == .recording && (voiceState?.isFresh(maxAgeSeconds: 15) == true))
-        let isProcessing = !isHoldingVoiceButton && voiceState?.status == .processing && (voiceState?.isFresh(maxAgeSeconds: 30) == true)
+        let isProcessing = !isHoldingVoiceButton && voiceState?.status == .processing && (voiceState?.isFresh(maxAgeSeconds: 45) == true)
 
         let panel = ShadowCardView()
         panel.backgroundColor = theme.cardBackground
@@ -2014,7 +2139,7 @@ public final class KeyboardViewController: UIInputViewController {
             ? (dense ? 42 : 44)
             : (dense ? 54 : (isCompactScreen ? 64 : CueKeyMetrics.voicePanelMinHeight))
         let voiceBtnH: CGFloat = compact
-            ? (dense ? 32 : 34)
+            ? 34
             : (dense ? 42 : (isCompactScreen ? 50 : 52))
         panel.heightAnchor.constraint(greaterThanOrEqualToConstant: panelMinH).isActive = true
 
@@ -2142,7 +2267,7 @@ public final class KeyboardViewController: UIInputViewController {
         row.spacing = 6
         row.translatesAutoresizingMaskIntoConstraints = false
         panel.addSubview(row)
-        let vPad: CGFloat = (compact || dense) ? 5 : 7
+        let vPad: CGFloat = (compact && dense) ? 4 : ((compact || dense) ? 5 : 7)
         NSLayoutConstraint.activate([
             row.topAnchor.constraint(equalTo: panel.topAnchor, constant: vPad),
             row.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -vPad),
@@ -2177,7 +2302,7 @@ public final class KeyboardViewController: UIInputViewController {
         let heartbeatAlive = cachedVoiceHeartbeat?.isAlive() == true
         let voiceState = latestVoiceState
         let isRecording = isHoldingVoiceButton || (voiceState?.status == .recording && (voiceState?.isFresh(maxAgeSeconds: 15) == true))
-        let isProcessing = !isHoldingVoiceButton && voiceState?.status == .processing && (voiceState?.isFresh(maxAgeSeconds: 30) == true)
+        let isProcessing = !isHoldingVoiceButton && voiceState?.status == .processing && (voiceState?.isFresh(maxAgeSeconds: 45) == true)
         let iconSize: CGFloat = voiceButtonIsCompact ? 15 : 17
 
         // Hide destructive "关麦" button while actively holding/recording so user's thumb cannot accidentally tap it
@@ -2280,6 +2405,7 @@ public final class KeyboardViewController: UIInputViewController {
         headerLabel.textColor = theme.primaryText
         headerLabel.text = "\(strings.liveScreenAnalyzePrefix)：「\(String(latestMessage.prefix(22)))」"
         headerLabel.lineBreakMode = .byTruncatingTail
+        currentLiveHeaderLabel = headerLabel
 
         let topRow = UIStackView(arrangedSubviews: [dotIcon, headerLabel])
         topRow.axis = .horizontal
@@ -2543,7 +2669,7 @@ public final class KeyboardViewController: UIInputViewController {
             let closeBtn = UIButton(type: .system)
             var closeCfg = UIButton.Configuration.filled()
             closeCfg.cornerStyle = .capsule
-            closeCfg.baseBackgroundColor = theme.riskLow
+            closeCfg.baseBackgroundColor = theme.riskLowAction
             closeCfg.baseForegroundColor = .white
             var closeAttr = AttributedString("收起键盘")
             closeAttr.font = .systemFont(ofSize: 10.5, weight: .semibold)
@@ -2681,7 +2807,25 @@ public final class KeyboardViewController: UIInputViewController {
         let primaryLabel = UILabel()
         primaryLabel.font = .systemFont(ofSize: 14.5, weight: .medium)
         primaryLabel.textColor = theme.primaryText
-        primaryLabel.text = candidate.text
+        if candidate.segments.count == 2 {
+            // Show explicit visual split cues (① / ②) so users know exact boundaries before tapping 发第1句 / 发第2句
+            let attr = NSMutableAttributedString()
+            let badgeAttrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 12, weight: .semibold),
+                .foregroundColor: theme.accent
+            ]
+            let bodyAttrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 14.5, weight: .medium),
+                .foregroundColor: theme.primaryText
+            ]
+            attr.append(NSAttributedString(string: "① ", attributes: badgeAttrs))
+            attr.append(NSAttributedString(string: candidate.segments[0], attributes: bodyAttrs))
+            attr.append(NSAttributedString(string: "\n② ", attributes: badgeAttrs))
+            attr.append(NSAttributedString(string: candidate.segments[1], attributes: bodyAttrs))
+            primaryLabel.attributedText = attr
+        } else {
+            primaryLabel.text = candidate.text
+        }
         primaryLabel.numberOfLines = 0
         primaryLabel.setContentCompressionResistancePriority(.required, for: .vertical)
         textColumn.addArrangedSubview(primaryLabel)
@@ -2795,56 +2939,68 @@ public final class KeyboardViewController: UIInputViewController {
         return card
     }
 
+    /// Sleek 1-line 32pt above-the-fold Auto-Memory capsule placed directly below JudgeCard
+    /// so users see & tap 1-click "建档记住" without scrolling past candidate cards!
     private func makeExtractedFactsCard(_ facts: [String]) -> UIView {
         let card = ShadowCardView()
         card.backgroundColor = theme.accentSoft
         card.layer.borderWidth = CueKeyMetrics.hairlineBorderWidth
-        card.layer.borderColor = theme.accent.withAlphaComponent(0.38).cgColor
-        theme.applyKeycapElevation(to: card, cornerRadius: CueKeyMetrics.cardCornerRadius)
+        card.layer.borderColor = theme.accent.withAlphaComponent(0.36).cgColor
+        theme.applyKeycapElevation(to: card, cornerRadius: 10)
 
         let isNewAutoProfile = activePersona.isGeneric
         let targetName: String = isNewAutoProfile
             ? (lastDetectedContactName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             : activePersona.name
 
-        let icon = UIImageView(image: symbolImage(CueKeySymbols.personMemory, size: 13, weight: .semibold))
+        let icon = UIImageView(image: symbolImage(CueKeySymbols.personMemory, size: 12.5, weight: .semibold))
         icon.tintColor = theme.accent
         icon.setContentHuggingPriority(.required, for: .horizontal)
 
         let lbl = UILabel()
-        lbl.font = .systemFont(ofSize: 12, weight: .medium)
+        lbl.font = .systemFont(ofSize: 11.5, weight: .medium)
         lbl.textColor = theme.primaryText
-        lbl.numberOfLines = 2
+        lbl.numberOfLines = 1
         lbl.lineBreakMode = .byTruncatingTail
-        let joinedFacts = facts.joined(separator: "；")
-        lbl.text = isNewAutoProfile
-            ? "记住「\(targetName)」：\(joinedFacts)"
-            : "「\(targetName)」新偏好：\(joinedFacts)"
+        let joinedFacts = facts.joined(separator: "·")
+        lbl.text = "记住「\(targetName)」：\(joinedFacts)"
+        lbl.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        let headerRow = UIStackView(arrangedSubviews: [icon, lbl])
-        headerRow.axis = .horizontal
-        headerRow.alignment = .center
-        headerRow.spacing = 6
+        let saveBtn = UIButton(type: .system)
+        var saveCfg = UIButton.Configuration.filled()
+        saveCfg.cornerStyle = .capsule
+        saveCfg.baseBackgroundColor = theme.accent
+        saveCfg.baseForegroundColor = .white
+        var saveAttr = AttributedString(isNewAutoProfile ? "建档记住" : strings.factSaveBtn)
+        saveAttr.font = .systemFont(ofSize: 10.5, weight: .semibold)
+        saveCfg.attributedTitle = saveAttr
+        saveCfg.contentInsets = NSDirectionalEdgeInsets(top: 3, leading: 8, bottom: 3, trailing: 8)
+        saveBtn.configuration = saveCfg
+        saveBtn.setContentHuggingPriority(.required, for: .horizontal)
+        saveBtn.setContentCompressionResistancePriority(.required, for: .horizontal)
+        saveBtn.addTarget(self, action: #selector(handleSaveExtractedFacts), for: .touchUpInside)
 
-        let saveTitle = isNewAutoProfile ? "自动建档并记住" : strings.factSaveBtn
-        let row = UIStackView(arrangedSubviews: [
-            makeUniformChipButton(symbol: CueKeySymbols.checkmark, title: saveTitle, highlighted: true, action: #selector(handleSaveExtractedFacts)),
-            makeUniformChipButton(symbol: nil, title: strings.factIgnoreBtn, nested: true, action: #selector(handleIgnoreExtractedFacts)),
-            UIView()
-        ])
+        let ignoreBtn = UIButton(type: .system)
+        ignoreBtn.setImage(symbolImage("xmark", size: 10.5, weight: .semibold), for: .normal)
+        ignoreBtn.tintColor = theme.secondaryText
+        ignoreBtn.accessibilityLabel = strings.factIgnoreBtn
+        ignoreBtn.setContentHuggingPriority(.required, for: .horizontal)
+        ignoreBtn.setContentCompressionResistancePriority(.required, for: .horizontal)
+        ignoreBtn.widthAnchor.constraint(equalToConstant: 22).isActive = true
+        ignoreBtn.heightAnchor.constraint(equalToConstant: 22).isActive = true
+        ignoreBtn.addTarget(self, action: #selector(handleIgnoreExtractedFacts), for: .touchUpInside)
+
+        let row = UIStackView(arrangedSubviews: [icon, lbl, saveBtn, ignoreBtn])
         row.axis = .horizontal
-        row.spacing = 8
-
-        let stack = UIStackView(arrangedSubviews: [headerRow, row])
-        stack.axis = .vertical
-        stack.spacing = 7
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        card.addSubview(stack)
+        row.alignment = .center
+        row.spacing = 6
+        row.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(row)
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: card.topAnchor, constant: 8),
-            stack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -8),
-            stack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 10),
-            stack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -10)
+            row.topAnchor.constraint(equalTo: card.topAnchor, constant: 5),
+            row.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -5),
+            row.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 9),
+            row.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -6)
         ])
         return card
     }
@@ -3012,7 +3168,7 @@ public final class KeyboardViewController: UIInputViewController {
         lbl.numberOfLines = 0
         hStack.addArrangedSubview(lbl)
 
-        let vPad: CGFloat = compact ? 6 : 8
+        let vPad: CGFloat = compact ? 5 : 8
         NSLayoutConstraint.activate([
             hStack.topAnchor.constraint(equalTo: card.topAnchor, constant: vPad),
             hStack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -vPad),
@@ -3259,7 +3415,7 @@ public final class KeyboardViewController: UIInputViewController {
         config = sharedStore.loadConfig()
 
         // Ignore presses while previous recording is still processing
-        if let st = latestVoiceState, st.status == .processing, st.isFresh(maxAgeSeconds: 30) {
+        if let st = latestVoiceState, st.status == .processing, st.isFresh(maxAgeSeconds: 45) {
             return
         }
 
@@ -3326,7 +3482,7 @@ public final class KeyboardViewController: UIInputViewController {
         // If channel was offline at touchDown -> treat as clean activation tap (never trigger cancel/short-tap error!)
         if !isHoldingVoiceButton {
             config = sharedStore.loadConfig()
-            if let st = latestVoiceState, st.status == .processing, st.isFresh(maxAgeSeconds: 30) {
+            if let st = latestVoiceState, st.status == .processing, st.isFresh(maxAgeSeconds: 45) {
                 return
             }
             lightHaptic.impactOccurred()

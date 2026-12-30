@@ -56,7 +56,7 @@ struct ModelsVoiceTabView: View {
             }
 
             HStack(spacing: 8) {
-                SecureField("API Key（sk-... 仅存本机 Keychain）", text: $appState.primaryApiKey)
+                SecureField("API Key（sk-...）", text: $appState.primaryApiKey)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                 if appState.primaryApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -71,7 +71,16 @@ struct ModelsVoiceTabView: View {
                         }
                     }
                     .buttonStyle(.bordered)
-                    .font(.caption)
+                    .controlSize(.small)
+                    .fixedSize()
+                }
+            }
+            .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+
+            if appState.primaryApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Link(destination: URL(string: "https://cloud.siliconflow.cn/account/ak")!) {
+                    Label("30 秒免费领取硅基流动 API Key", systemImage: "arrow.up.right.square")
+                        .font(.caption)
                 }
             }
 
@@ -142,6 +151,10 @@ struct ModelsVoiceTabView: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
 
+                TextField("云端 ASR 模型", text: $appState.config.asrModel)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+
                 Toggle("关闭推理思考链（enable_thinking = false，加速出词）", isOn: $appState.config.disableThinking)
 
                 Toggle("启用 Track B · Jev /v1/systemone 研判", isOn: $appState.config.enableJevTrackB)
@@ -167,12 +180,6 @@ struct ModelsVoiceTabView: View {
             Picker("语音识别引擎", selection: $appState.config.voiceEngineType) {
                 Text("硅基流动云端 ASR（推荐）").tag(VoiceEngineType.cloudASR)
                 Text("Apple SFSpeechRecognizer 端侧离线").tag(VoiceEngineType.systemOnDevice)
-            }
-
-            if appState.config.voiceEngineType == .cloudASR {
-                TextField("云端 ASR 模型", text: $appState.config.asrModel)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
             }
 
             Toggle("自动去除语气口癖（嗯、呃、那个…）", isOn: $appState.config.voiceAutoCleanFillers)
@@ -246,7 +253,7 @@ struct ModelsVoiceTabView: View {
             }
             .id("voiceEngineBottomRow")
         } header: {
-            Text("语音接力与 20ms 本地静音过滤")
+            Text("语音输入与免跳转通道")
         }
     }
 }

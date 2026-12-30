@@ -58,22 +58,57 @@ struct ProfilesTabView: View {
                     .accessibilityIdentifier("cuekey_self_display_name")
             }
 
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 6) {
                 Text("我的真实情况（仅本地存储）")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                TextEditor(text: $appState.selfProfile.facts)
-                    .frame(minHeight: 64)
-                    .onChange(of: appState.selfProfile.facts) { _, _ in appState.saveSelfProfile() }
+                ZStack(alignment: .topLeading) {
+                    if appState.selfProfile.facts.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Text("例如：在上海做产品、周末常去打球、不喝酒（仅作防捏造依据）")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                            .padding(.top, 8)
+                            .padding(.leading, 5)
+                            .allowsHitTesting(false)
+                    }
+                    TextEditor(text: $appState.selfProfile.facts)
+                        .frame(minHeight: 64)
+                        .onChange(of: appState.selfProfile.facts) { _, _ in appState.saveSelfProfile() }
+                }
             }
 
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 6) {
                 Text("表达习惯与禁用词")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                TextEditor(text: $appState.selfProfile.styleAndTaboos)
-                    .frame(minHeight: 54)
-                    .onChange(of: appState.selfProfile.styleAndTaboos) { _, _ in appState.saveSelfProfile() }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(["不用感叹号", "少用 Emoji", "简短直接", "不用「咱们」"], id: \.self) { tag in
+                            Button("+ \(tag)") {
+                                let cur = appState.selfProfile.styleAndTaboos.trimmingCharacters(in: .whitespacesAndNewlines)
+                                if !cur.contains(tag) {
+                                    appState.selfProfile.styleAndTaboos = cur.isEmpty ? tag : "\(cur)，\(tag)"
+                                    appState.saveSelfProfile()
+                                }
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                        }
+                    }
+                }
+                ZStack(alignment: .topLeading) {
+                    if appState.selfProfile.styleAndTaboos.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Text("点击上方标签快速填入，或写下你反感的语气词…")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                            .padding(.top, 8)
+                            .padding(.leading, 5)
+                            .allowsHitTesting(false)
+                    }
+                    TextEditor(text: $appState.selfProfile.styleAndTaboos)
+                        .frame(minHeight: 54)
+                        .onChange(of: appState.selfProfile.styleAndTaboos) { _, _ in appState.saveSelfProfile() }
+                }
             }
         } header: {
             Text("全局我的档案（防捏造）")

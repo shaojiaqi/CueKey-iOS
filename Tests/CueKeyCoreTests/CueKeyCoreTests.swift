@@ -1315,6 +1315,46 @@ final class CueKeyCoreTests: XCTestCase {
         // 4. AiConfig default fallbackTextModel enabled out-of-the-box
         XCTAssertEqual(AiConfig().fallbackTextModel, AiConfig.defaultFallbackTextModel)
     }
+
+    func testRound4MultilingualDraftPulseWorkplaceNoReplyAndAskAiDeAiRules() {
+        // 1. DraftPulseAnalyzer catches hyphenated / spaced / HK / US PII numbers
+        XCTAssertEqual(DraftPulseAnalyzer.analyze(draft: "电话发你 138-1234-5678 方便打")?.severity, .privacyAlert)
+        XCTAssertEqual(DraftPulseAnalyzer.analyze(draft: "call me +852 9123 4567 later")?.severity, .privacyAlert)
+        XCTAssertEqual(DraftPulseAnalyzer.analyze(draft: "my number +1 (415) 555-0199")?.severity, .privacyAlert)
+
+        // 2. DraftPulseAnalyzer does NOT false-positive on happy enthusiastic "哈哈真的吗？？"
+        let happy = DraftPulseAnalyzer.analyze(draft: "哈哈真的吗？？我也想去！！")
+        XCTAssertEqual(happy?.severity, .calmInfo, "Happy enthusiastic message must NOT trigger cautionAmber")
+
+        // 3. DraftPulseAnalyzer catches English & Cantonese chasing / over-promise
+        XCTAssertEqual(DraftPulseAnalyzer.analyze(draft: "why aren't you replying to my message")?.severity, .cautionAmber)
+        XCTAssertEqual(DraftPulseAnalyzer.analyze(draft: "做咩唔覆我消息啊")?.severity, .cautionAmber)
+        XCTAssertEqual(DraftPulseAnalyzer.analyze(draft: "I guarantee it will ship by Friday")?.severity, .cautionAmber)
+
+        // 4. NoReplyAdvisor now supports Workplace scenario ("客套寒暄" + "稳妥同步" / "留痕缓处理")
+        let workJudge = JudgeResult(
+            intent: "客套寒暄",
+            confidence: 0.91,
+            subtext: "同事确认收到，无需追问",
+            risk: 1,
+            riskReason: "重复回复反而打扰",
+            pacing: "稳妥同步",
+            recommendedTones: ["稳妥确认"]
+        )
+        XCTAssertEqual(
+            NoReplyAdvisor.evaluate(judge: workJudge, contextText: "[对方] 收到，辛苦了", mode: .screenshotReply),
+            NoReplyAdvisor.noReplyHintText
+        )
+        XCTAssertEqual(
+            NoReplyAdvisor.evaluate(judge: workJudge, contextText: "[对方] Got it, thanks!", mode: .screenshotReply),
+            NoReplyAdvisor.noReplyHintText
+        )
+
+        // 5. AskAiSession system prompt enforces anti-AI-flavor texting guidelines
+        let askPrompt = AskAiSession.buildSystemPrompt()
+        XCTAssertTrue(askPrompt.contains("禁止感叹号宣发腔"))
+        XCTAssertTrue(askPrompt.contains("咱们"))
+    }
 }
 
 private final class MockLlmGateway: LlmGateway, @unchecked Sendable {

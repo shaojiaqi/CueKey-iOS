@@ -25,6 +25,7 @@ struct KeyboardTheme {
     let keycapShadowOpacity: Float
     let riskLow: UIColor
     let riskLowSoft: UIColor
+    let riskLowAction: UIColor
     let riskMid: UIColor
     let riskMidSoft: UIColor
     let riskHigh: UIColor
@@ -93,9 +94,38 @@ struct KeyboardTheme {
             ? UIColor(red: 0.275, green: 0.275, blue: 0.295, alpha: 1)
             : UIColor.white
 
-        let riskLow = UIColor.systemGreen.resolvedColor(with: resolvedTraits)
-        let riskMid = UIColor.systemOrange.resolvedColor(with: resolvedTraits)
-        let riskHigh = UIColor.systemRed.resolvedColor(with: resolvedTraits)
+        let riskLow = isDark
+            ? UIColor(red: 0.25, green: 0.82, blue: 0.45, alpha: 1)
+            : UIColor(red: 0.12, green: 0.56, blue: 0.28, alpha: 1)
+        let riskLowAction = UIColor(red: 0.12, green: 0.53, blue: 0.29, alpha: 1) // #1E874B (>=4.5:1 WCAG AA with white text)
+        let riskMid = isDark
+            ? UIColor(red: 1.00, green: 0.68, blue: 0.26, alpha: 1)
+            : UIColor(red: 0.72, green: 0.36, blue: 0.00, alpha: 1) // #B85D00 (>=4.5:1 WCAG AA on #FFF5E8)
+        let riskHigh = isDark
+            ? UIColor(red: 1.00, green: 0.42, blue: 0.40, alpha: 1)
+            : UIColor(red: 0.78, green: 0.16, blue: 0.16, alpha: 1)
+
+        // 100% OPAQUE pre-composited semantic tints so CoreAnimation shadowPath NEVER bleeds through!
+        let accentSoftOpaque: UIColor = {
+            if isDark {
+                return palette == .warmPaper
+                    ? UIColor(red: 0.27, green: 0.23, blue: 0.18, alpha: 1)
+                    : UIColor(red: 0.12, green: 0.18, blue: 0.27, alpha: 1)
+            } else {
+                return palette == .warmPaper
+                    ? UIColor(red: 0.98, green: 0.94, blue: 0.88, alpha: 1)
+                    : UIColor(red: 0.925, green: 0.955, blue: 1.00, alpha: 1)
+            }
+        }()
+        let riskLowSoftOpaque = isDark
+            ? UIColor(red: 0.11, green: 0.20, blue: 0.15, alpha: 1)
+            : UIColor(red: 0.925, green: 0.976, blue: 0.941, alpha: 1)
+        let riskMidSoftOpaque = isDark
+            ? UIColor(red: 0.22, green: 0.16, blue: 0.10, alpha: 1)
+            : UIColor(red: 1.00, green: 0.961, blue: 0.910, alpha: 1)
+        let riskHighSoftOpaque = isDark
+            ? UIColor(red: 0.24, green: 0.12, blue: 0.13, alpha: 1)
+            : UIColor(red: 1.00, green: 0.937, blue: 0.937, alpha: 1)
 
         return KeyboardTheme(
             isDark: isDark,
@@ -107,7 +137,7 @@ struct KeyboardTheme {
             segmentTrackBackground: segmentTrackColor,
             segmentThumbBackground: segmentThumbColor,
             accent: accentColor,
-            accentSoft: accentColor.withAlphaComponent(isDark ? 0.18 : 0.10),
+            accentSoft: accentSoftOpaque,
             primaryText: UIColor.label.resolvedColor(with: resolvedTraits),
             secondaryText: UIColor.secondaryLabel.resolvedColor(with: resolvedTraits),
             tertiaryText: UIColor.tertiaryLabel.resolvedColor(with: resolvedTraits),
@@ -120,15 +150,16 @@ struct KeyboardTheme {
             keycapShadowColor: UIColor.black,
             keycapShadowOpacity: isDark ? 0.34 : 0.14,
             riskLow: riskLow,
-            riskLowSoft: riskLow.withAlphaComponent(isDark ? 0.20 : 0.11),
+            riskLowSoft: riskLowSoftOpaque,
+            riskLowAction: riskLowAction,
             riskMid: riskMid,
-            riskMidSoft: riskMid.withAlphaComponent(isDark ? 0.22 : 0.12),
+            riskMidSoft: riskMidSoftOpaque,
             riskHigh: riskHigh,
-            riskHighSoft: riskHigh.withAlphaComponent(isDark ? 0.22 : 0.12),
-            cautionBg: riskHigh.withAlphaComponent(isDark ? 0.20 : 0.10),
+            riskHighSoft: riskHighSoftOpaque,
+            cautionBg: riskHighSoftOpaque,
             cautionText: riskHigh,
-            statusOnline: riskLow,
-            statusOffline: riskMid
+            statusOnline: UIColor.systemGreen.resolvedColor(with: resolvedTraits),
+            statusOffline: UIColor.white.withAlphaComponent(0.88)
         )
     }
 

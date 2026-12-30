@@ -143,10 +143,14 @@ public final class AiApiClient: LlmGateway, @unchecked Sendable {
         } else {
             let cfg = URLSessionConfiguration.ephemeral
             cfg.timeoutIntervalForRequest = 14
-            cfg.timeoutIntervalForResource = 32
+            cfg.timeoutIntervalForResource = 45
             cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
             self.session = URLSession(configuration: cfg)
         }
+    }
+
+    deinit {
+        session.finishTasksAndInvalidate()
     }
 
     public func consumeLastFailoverNotice() -> String? {
@@ -242,11 +246,16 @@ public final class AiApiClient: LlmGateway, @unchecked Sendable {
 
         do {
             let (bytes, response) = try await session.bytes(for: request)
+            try Task.checkCancellation()
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
             guard (200...299).contains(code) else {
-                // Jump directly to fallback model if retryable (never double-timeout on primary!)
+                let mapped = mapHttpFailure(code: code, rawBody: "", prefix: "对话请求失败")
+                // Non-retryable (e.g., 401/403/404): fail fast immediately — NEVER triple-request!
+                guard mapped.isRetryable else {
+                    throw mapped
+                }
                 let fallbackModel = config.fallbackTextModel.trimmingCharacters(in: .whitespacesAndNewlines)
-                if (code == 429 || (500...599).contains(code)), !fallbackModel.isEmpty, fallbackModel != primaryModel {
+                if !fallbackModel.isEmpty, fallbackModel != primaryModel {
                     let full = try await executeChatWithModel(
                         config: config,
                         apiKey: key,
@@ -260,23 +269,13 @@ public final class AiApiClient: LlmGateway, @unchecked Sendable {
                     await onDelta(full)
                     return full
                 }
-                let full = try await executeChatWithModel(
-                    config: config,
-                    apiKey: key,
-                    model: primaryModel,
-                    messages: messages,
-                    temperature: temperature,
-                    maxTokens: maxTokens,
-                    jsonMode: false
-                )
-                await onDelta(full)
-                return full
+                throw mapped
             }
 
             var accumulated = ""
             var lastEmitCount = 0
             for try await line in bytes.lines {
-                guard !Task.isCancelled else { break }
+                try Task.checkCancellation()
                 let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard trimmed.hasPrefix("data:") else { continue }
                 let payload = String(trimmed.dropFirst(5)).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -295,6 +294,7 @@ public final class AiApiClient: LlmGateway, @unchecked Sendable {
                     await onDelta(accumulated)
                 }
             }
+            try Task.checkCancellation()
             let final = accumulated.trimmingCharacters(in: .whitespacesAndNewlines)
             if !final.isEmpty {
                 await onDelta(final)
@@ -312,10 +312,16 @@ public final class AiApiClient: LlmGateway, @unchecked Sendable {
             await onDelta(full)
             return full
         } catch {
-            if Task.isCancelled { throw error }
-            // Jump directly to fallback model on primary stream timeout/network error (zero 28s double-timeout!)
+            if Task.isCancelled || error is CancellationError { throw error }
+            // Gate fallback strictly on retryable errors or transient transport failures (never retry 401/403!)
+            let shouldFallback: Bool
+            if let apiErr = error as? ApiCallError {
+                shouldFallback = apiErr.isRetryable
+            } else {
+                shouldFallback = (error is URLError)
+            }
             let fallbackModel = config.fallbackTextModel.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !fallbackModel.isEmpty, fallbackModel != primaryModel {
+            if shouldFallback, !fallbackModel.isEmpty, fallbackModel != primaryModel {
                 let full = try await executeChatWithModel(
                     config: config,
                     apiKey: key,
@@ -593,7 +599,7 @@ public final class AiApiClient: LlmGateway, @unchecked Sendable {
 
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
-        req.timeoutInterval = 22
+        req.timeoutInterval = 20 // 2 attempts <= 40.5s, strictly within keyboard's 45s processing freshness window
         req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         req.httpBody = body

@@ -116,6 +116,8 @@ public final class BackgroundVoiceBridge: ObservableObject {
     private var routeChangeObserver: NSObjectProtocol?
     private var mediaResetObserver: NSObjectProtocol?
     private var activeRecognitionTask: SFSpeechRecognitionTask?
+    private var activeProcessingTask: Task<Void, Never>?
+    private lazy var fallbackApiClient = AiApiClient()
 
     public init(sharedStore: CueKeySharedStore) {
         self.sharedStore = sharedStore
@@ -212,6 +214,10 @@ public final class BackgroundVoiceBridge: ObservableObject {
     // MARK: - Strict Hardware Teardown
 
     private func teardownAudioHardwareAndDeactivateSession(forceSessionDeactivate: Bool) {
+        activeProcessingTask?.cancel()
+        activeProcessingTask = nil
+        activeRecognitionTask?.cancel()
+        activeRecognitionTask = nil
         if let interruptionObserver {
             NotificationCenter.default.removeObserver(interruptionObserver)
             self.interruptionObserver = nil
@@ -308,11 +314,11 @@ public final class BackgroundVoiceBridge: ObservableObject {
                         return
                     }
                     // Audio hardware format may change (e.g. AirPods HFP 16kHz <-> built-in 48kHz).
-                    // Safely rebuild engine if idle, or commit/finish if actively recording.
+                    // Safely rebuild engine preserving the existing absolute 60s deadline (NEVER extend timer!).
                     if self.activeSessionStatus == .recording {
                         self.finishRecordingAndProcess()
                     } else if self.sharedStore.loadConfig().enableBackgroundVoiceKeepAlive {
-                        self.startUnifiedAudioEngine()
+                        self.startUnifiedAudioEngine(preserveExistingDeadline: true)
                     }
                 }
             }
@@ -434,10 +440,13 @@ public final class BackgroundVoiceBridge: ObservableObject {
 
     // MARK: - Single Unified Audio Engine (Allocated Lazily, Destroyed Completely on Teardown)
 
-    private func startUnifiedAudioEngine() {
+    private func startUnifiedAudioEngine(preserveExistingDeadline: Bool = false) {
         // Always start from a clean slate
+        let preservedDeadline = preserveExistingDeadline ? lifecycle.idleDeadline : nil
         teardownAudioHardwareAndDeactivateSession(forceSessionDeactivate: false)
-        sharedStore.saveKeyboardHiddenAtEpochMs(nil)
+        if !preserveExistingDeadline {
+            sharedStore.saveKeyboardHiddenAtEpochMs(nil)
+        }
 
         do {
             let session = AVAudioSession.sharedInstance()
@@ -506,14 +515,24 @@ public final class BackgroundVoiceBridge: ObservableObject {
 
             let timeout = configuredIdleTimeoutSeconds()
             setCapturing(false, clearBuffer: true)
-            lifecycle.activate(
-                now: Date(),
-                keepAliveEnabled: true,
-                idleTimeoutSeconds: timeout
-            )
+            if let existingDeadline = preservedDeadline {
+                let remaining = max(1.0, existingDeadline.timeIntervalSinceNow)
+                lifecycle.activate(
+                    now: Date(),
+                    keepAliveEnabled: true,
+                    idleTimeoutSeconds: remaining
+                )
+                idleRemainingSeconds = Int(remaining.rounded(.up))
+            } else {
+                lifecycle.activate(
+                    now: Date(),
+                    keepAliveEnabled: true,
+                    idleTimeoutSeconds: timeout
+                )
+                idleRemainingSeconds = Int(timeout)
+            }
             isChannelActive = true
             activeSessionStatus = .ready
-            idleRemainingSeconds = Int(timeout)
             statusBannerMessage = "免跳转语音通道已就绪 · 请点左上角返回原 App（\(Int(timeout)) 秒无操作或收起键盘 10 秒自动关麦）"
 
             publishHeartbeat(isActive: true)
@@ -703,6 +722,7 @@ public final class BackgroundVoiceBridge: ObservableObject {
         activeSessionId = sessionId
         activeMode = mode
         recordingStartDate = Date()
+        audioConverter?.reset()
         setCapturing(true, clearBuffer: true)
         activeSessionStatus = .recording
         statusBannerMessage = "正在后台录音（\(mode == .direct ? "直出" : "润色")）…"
@@ -809,9 +829,11 @@ public final class BackgroundVoiceBridge: ObservableObject {
             statusMessage: procMsg
         ))
 
-        Task { [weak self] in
+        activeProcessingTask?.cancel()
+        activeProcessingTask = Task { [weak self] in
             guard let self else { return }
             do {
+                try Task.checkCancellation()
                 let rawTranscript: String
                 if config.voiceEngineType == .systemOnDevice {
                     rawTranscript = try await self.transcribeOnDevice(
@@ -820,7 +842,7 @@ public final class BackgroundVoiceBridge: ObservableObject {
                         autoCleanFillers: config.voiceAutoCleanFillers
                     )
                 } else {
-                    let client = self.appState?.apiClient ?? AiApiClient()
+                    let client = self.appState?.apiClient ?? self.fallbackApiClient
                     let result = await client.transcribeAudio(
                         wavBytes: wavData,
                         config: config,
@@ -828,6 +850,7 @@ public final class BackgroundVoiceBridge: ObservableObject {
                     )
                     rawTranscript = try result.get()
                 }
+                try Task.checkCancellation()
 
                 let hotwordFixed = VoiceHotwordReplacer.applyLocalReplacements(
                     rawTranscript,
@@ -842,7 +865,7 @@ public final class BackgroundVoiceBridge: ObservableObject {
                         mode: mode,
                         statusMessage: "正在第一人称润色…"
                     ))
-                    let pipeline = self.appState?.pipeline ?? JudgeDraftPipeline(gateway: AiApiClient())
+                    let pipeline = self.appState?.pipeline ?? JudgeDraftPipeline(gateway: self.fallbackApiClient)
                     let response = try await pipeline.executeVoicePolish(
                         spokenNativeThought: hotwordFixed,
                         chatContext: latestShot,

@@ -11,7 +11,7 @@ import CueKeyCore
 ///   Signal B: Left/right avatar column presence fallback (for monochrome/grayscale or low-chroma themes)
 public enum VisionChatOcrEngine {
     public static let defaultMaxWidth: Int = 720
-    public static let recognitionLanguages = ["zh-Hans", "zh-Hant", "en-US"]
+    public static let recognitionLanguages = ["zh-Hans", "zh-Hant", "en-US", "ja-JP", "ko-KR", "fr-FR", "es-ES", "de-DE"]
     private static let toneSampleMaxWidth: Int = 360
 
     public static func recognizeAndParse(
@@ -180,6 +180,7 @@ public enum VisionChatOcrEngine {
         }
         request.recognitionLevel = .accurate
         request.recognitionLanguages = recognitionLanguages
+        request.automaticallyDetectsLanguage = true
         request.usesLanguageCorrection = true
 
         let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])

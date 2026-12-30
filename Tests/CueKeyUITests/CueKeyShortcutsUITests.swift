@@ -134,7 +134,9 @@ final class CueKeyShortcutsUITests: XCTestCase {
             XCTAssertTrue(atKey.waitForExistence(timeout: 2), "Expanded quick symbol bar must expose '@' button")
             if atKey.isHittable {
                 atKey.tap()
-                usleep(300_000)
+                usleep(400_000)
+                let currentVal = (sandboxField.exists ? (sandboxField.value as? String) : (sandboxView.value as? String)) ?? ""
+                XCTAssertTrue(currentVal.contains("@"), "Tapping '@' in real CueKeyKeyboard.appex must insert '@' into host sandbox input; got '\(currentVal)'")
             }
             symToggle.tap()
             sleep(1)
@@ -178,6 +180,10 @@ final class CueKeyShortcutsUITests: XCTestCase {
             addressBar.tap()
             sleep(2)
             saveScreen("appex_real_keyboard_safari")
+            XCTAssertFalse(
+                safari.keys["q"].firstMatch.exists || safari.keys["Q"].firstMatch.exists,
+                "CueKeyKeyboard.appex crashed or fell back to system QWERTY inside Safari!"
+            )
         }
     }
 }

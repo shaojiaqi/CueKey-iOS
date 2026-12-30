@@ -55,13 +55,19 @@ public enum NoReplyAdvisor {
     }
 
     public static func isCasualPolitenessIntent(_ intent: String) -> Bool {
-        let trimmed = intent.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.contains("随口客套") || trimmed.contains("随口寒暄")
+        let trimmed = intent.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return trimmed.contains("客套") || trimmed.contains("寒暄") || trimmed.contains("casual") || trimmed.contains("acknowledg")
     }
 
     public static func isCoolDownPacing(_ pacing: String) -> Bool {
-        let trimmed = pacing.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.contains("留白") || trimmed.contains("降温")
+        let trimmed = pacing.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return trimmed.contains("留白")
+            || trimmed.contains("降温")
+            || trimmed.contains("收尾")
+            || trimmed.contains("留痕")
+            || trimmed.contains("稳妥")
+            || trimmed.contains("cool")
+            || trimmed.contains("close")
     }
 
     public static func extractLatestOtherMessage(_ contextText: String) -> String? {
@@ -95,6 +101,13 @@ public enum NoReplyAdvisor {
         guard compactLen <= maxClosingCoreLength else { return false }
         if matchesClosingClause(cleaned) { return true }
 
+        let punctClauses = cleaned
+            .components(separatedBy: CharacterSet(charactersIn: ",，、!！。.~～"))
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        if (2...3).contains(punctClauses.count) && punctClauses.allSatisfy(matchesClosingClause) {
+            return true
+        }
         let clauses = cleaned.components(separatedBy: CharacterSet(charactersIn: " \t,，、!！。.~～")).filter { !$0.isEmpty }
         if (2...3).contains(clauses.count) && clauses.allSatisfy(matchesClosingClause) {
             return true
@@ -162,13 +175,19 @@ public struct DraftPulseSignal: Equatable, Sendable {
 /// 4. Late-night emotional essays (23:00–05:00, >= 42 chars)
 public enum DraftPulseAnalyzer {
     private static let chasingCues = [
-        "到底", "怎么一直", "怎么不回", "已读不回", "几个意思", "为什么不", "能不能给个准话", "你到底"
+        "到底", "怎么一直", "怎么不回", "已读不回", "几个意思", "为什么不", "能不能给个准话", "你到底",
+        "做咩唔覆", "做乜唔覆", "点解唔回", "why aren't you replying", "still no reply", "why did you ignore"
+    ]
+    private static let positiveLaughCues = [
+        "哈哈", "嘿嘿", "嘻嘻", "太好", "期待", "太赞", "太棒", "好耶", "哈哈", "lol", "haha", "awesome", "yay"
     ]
     private static let overPromiseCues = [
-        "一定能上线", "肯定没问题", "绝对没问题", "保证没问题", "出事我负责", "出问题我负责", "包在我身上", "百分之百"
+        "一定能上线", "肯定没问题", "绝对没问题", "保证没问题", "出事我负责", "出问题我负责", "包在我身上", "百分之百",
+        "一定搞掂", "绝对搞掂", "i guarantee", "100% sure it will"
     ]
     private static let lateNightEmotionCues = [
-        "难受", "失望", "委屈", "崩溃", "算了", "解释", "其实我", "我觉得你", "为什么"
+        "难受", "失望", "委屈", "崩溃", "算了", "解释", "其实我", "我觉得你", "为什么",
+        "disappointed", "exhausted", "overthinking"
     ]
 
     public static func analyze(
@@ -178,53 +197,62 @@ public enum DraftPulseAnalyzer {
     ) -> DraftPulseSignal? {
         let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count >= 6 else { return nil }
+        let lowered = trimmed.lowercased()
 
-        // 1. Sensitive PII check (11-digit China mobile / 18-digit ID / 16-19 digit card)
-        if trimmed.range(of: "(?<!\\d)(?:1[3-9]\\d{9}|\\d{17}[0-9Xx]|\\d{16,19})(?!\\d)", options: .regularExpression) != nil {
+        // 1. Sensitive PII check (normalize spaces/hyphens/parentheses inside digit runs so
+        //    "138-1234-5678", "138 1234 5678", "+852 9123 4567", "+1 (415) 555-0199" are all caught!)
+        let compactDigits = trimmed.replacingOccurrences(of: "[\\s\\-().]+", with: "", options: .regularExpression)
+        if compactDigits.range(
+            of: "(?<!\\d)(?:(?:\\+?86)?1[3-9]\\d{9}|\\+852[5689]\\d{7}|\\+1\\d{10}|\\d{17}[0-9Xx]|\\d{16,19})(?!\\d)",
+            options: .regularExpression
+        ) != nil {
             return DraftPulseSignal(
                 severity: .privacyAlert,
                 shortTitle: "含敏感号码",
-                subtitle: "确认隐私后再发 · 点此体检"
+                subtitle: "确认隐私后再发"
             )
         }
 
-        // 2. Aggressive chasing / interrogation tone
+        // 2. Aggressive chasing / interrogation tone (avoid false-positive on happy "哈哈真的吗？？")
         let questionCount = trimmed.filter { $0 == "?" || $0 == "？" }.count
         let exclamationCount = trimmed.filter { $0 == "!" || $0 == "！" }.count
-        if chasingCues.contains(where: { trimmed.contains($0) }) || questionCount >= 2 || exclamationCount >= 2 {
+        let hasChasingCue = chasingCues.contains { lowered.contains($0) }
+        let hasPositiveCue = positiveLaughCues.contains { lowered.contains($0) }
+        let hasHostilePunctuation = !hasPositiveCue && (questionCount >= 2 || exclamationCount >= 2)
+        if hasChasingCue || hasHostilePunctuation {
             return DraftPulseSignal(
                 severity: .cautionAmber,
                 shortTitle: "语气偏冲 · 可软化",
-                subtitle: "点此一键调柔，保留本意"
+                subtitle: "点此调柔 · 保留立场"
             )
         }
 
         // 3. Workplace over-commitment / liability risk
-        if overPromiseCues.contains(where: { trimmed.contains($0) }) {
+        if overPromiseCues.contains(where: { lowered.contains($0) }) {
             return DraftPulseSignal(
                 severity: .cautionAmber,
                 shortTitle: "含绝对承诺 · 留余地",
-                subtitle: "点此转为稳妥留痕表达"
+                subtitle: "建议留缓冲空间"
             )
         }
 
         // 4. Late-night emotional essay (23:00–04:59, >= 42 chars with emotional cues)
         let hour = calendar.component(.hour, from: now)
         let isLateNight = (hour >= 23 || hour < 5)
-        if isLateNight && trimmed.count >= 42 && lateNightEmotionCues.contains(where: { trimmed.contains($0) }) {
+        if isLateNight && trimmed.count >= 42 && lateNightEmotionCues.contains(where: { lowered.contains($0) }) {
             return DraftPulseSignal(
                 severity: .cautionAmber,
                 shortTitle: "深夜长文 · 宜克制",
-                subtitle: "点此精简语气，避免冲动"
+                subtitle: "点此精简 · 更从容"
             )
         }
 
         // 5. Calm preview when user already has a draft ready to polish
-        let preview = String(trimmed.prefix(9))
+        let preview = String(trimmed.prefix(7))
         return DraftPulseSignal(
             severity: .calmInfo,
             shortTitle: "体检 / 润色草稿",
-            subtitle: "「\(preview)…」点此优化"
+            subtitle: "「\(preview)…」可优化"
         )
     }
 }

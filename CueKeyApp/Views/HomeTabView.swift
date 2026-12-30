@@ -367,9 +367,9 @@ struct HomeTabView: View {
                         .pickerStyle(.segmented)
 
                         let demoReplies = [
-                            "听说工作日晚上人少很多，这周三下班顺路去逛逛？",
-                            "那咱反其道而行，挑个下雨天或者闭馆前一小时去包场",
-                            "正好我也想看，周五傍晚人少点，要不一起去顺便吃顿饭"
+                            "工作日傍晚人会少一点，你想看哪个展",
+                            "挑个工作日下班顺路去逛逛，基本不用排队",
+                            "你要是这周想去可以叫我，正好避开周末人流"
                         ]
                         Button {
                             sandboxInput = demoReplies[demoSelectedTone]

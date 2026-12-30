@@ -2602,6 +2602,79 @@ final class CueKeySimulatorTests: XCTestCase {
             kb.debugSetResultWithAutoMemory(resp, detectedContactName: "林溪", facts: judge.extractedFacts)
             assertNoClippingOrOverlap(in: kb, requireFullVerticalFit: false, context: "auto_memory_noreply_\(suffix)")
             captureKeyboardPNG(kb, name: "keyboard_15_auto_memory_noreply_\(suffix)")
+
+            // Verify Auto-Memory 1-line capsule ("建档记住") is visible ABOVE the fold on SE 375pt (y < contentScrollView.bounds.height)!
+            var foundMemoryAboveFold = false
+            let scrollVisibleH = kb.debugContentScrollView.bounds.height
+            func walkMem(_ v: UIView) {
+                if let btn = v as? UIButton,
+                   (btn.configuration?.attributedTitle.map { String($0.characters) } ?? btn.currentTitle ?? "").contains("建档记住") {
+                    let frameInScroll = btn.convert(btn.bounds, to: kb.debugContentScrollView)
+                    if frameInScroll.maxY <= scrollVisibleH + 2 {
+                        foundMemoryAboveFold = true
+                    }
+                }
+                for sub in v.subviews { walkMem(sub) }
+            }
+            walkMem(kb.view)
+            XCTAssertTrue(foundMemoryAboveFold, "Auto-Memory '建档记住' pill MUST be visible above the fold on SE 375pt in \(suffix)")
         }
+
+        // 3. Verify Draft Pulse updates LIVE in-place during textDidChange (no renderPanel reload needed!)
+        let liveProxy = MockTextDocumentProxy()
+        liveProxy.returnKeyType = .send
+        let (_, kbLive, _) = makeHostedKeyboard(width: 375, screenHeight: 667, style: .light, hasFullAccess: true, needsSwitchKey: true, proxy: liveProxy)
+        liveProxy.insertText("电话发你 138-1234-5678")
+        kbLive.textDidChange(nil)
+        kbLive.view.layoutIfNeeded()
+        var foundLivePii = false
+        func walkPii(_ v: UIView) {
+            if let lbl = v as? UILabel, lbl.text == "含敏感号码" { foundLivePii = true }
+            for sub in v.subviews { walkPii(sub) }
+        }
+        walkPii(kbLive.view)
+        XCTAssertTrue(foundLivePii, "Draft Pulse must update live in-place during textDidChange for hyphenated PII!")
+
+        // 4. Scenario 14 (Japanese Chat OCR) & Scenario 15 (Gradient Photo Wallpaper + Avatarless iMessage 1v1)
+        let jaSize = CGSize(width: 375, height: 667)
+        let jaFmt = UIGraphicsImageRendererFormat()
+        jaFmt.scale = 2.0
+        jaFmt.opaque = true
+        let jaPng = UIGraphicsImageRenderer(size: jaSize, format: jaFmt).image { ctx in
+            UIColor(red: 0.93, green: 0.93, blue: 0.93, alpha: 1).setFill()
+            ctx.cgContext.fill(CGRect(origin: .zero, size: jaSize))
+            NSString(string: "佐藤").draw(at: CGPoint(x: 170, y: 40), withAttributes: [.font: UIFont.systemFont(ofSize: 17, weight: .semibold)])
+            UIColor.white.setFill()
+            UIBezierPath(roundedRect: CGRect(x: 60, y: 140, width: 240, height: 48), cornerRadius: 10).fill()
+            UIColor(red: 0.72, green: 0.35, blue: 0.35, alpha: 1).setFill()
+            UIBezierPath(roundedRect: CGRect(x: 12, y: 140, width: 38, height: 38), cornerRadius: 6).fill()
+            NSString(string: "今週の木曜日にコーヒーどう？").draw(at: CGPoint(x: 72, y: 152), withAttributes: [.font: UIFont.systemFont(ofSize: 15), .foregroundColor: UIColor.black])
+            UIColor(red: 0x95 / 255.0, green: 0xEC / 255.0, blue: 0x69 / 255.0, alpha: 1).setFill()
+            UIBezierPath(roundedRect: CGRect(x: 130, y: 215, width: 180, height: 44), cornerRadius: 10).fill()
+            UIColor(red: 0.25, green: 0.45, blue: 0.72, alpha: 1).setFill()
+            UIBezierPath(roundedRect: CGRect(x: 325, y: 215, width: 38, height: 38), cornerRadius: 6).fill()
+            NSString(string: "いいよ、何時がいい？").draw(at: CGPoint(x: 142, y: 227), withAttributes: [.font: UIFont.systemFont(ofSize: 15), .foregroundColor: UIColor.black])
+        }.pngData() ?? Data()
+        let jaParsed = try! VisionChatOcrEngine.recognizeAndParse(imageData: jaPng, grayscale: false)
+        XCTAssertTrue(jaParsed.messages.contains { $0.speaker == .other && ($0.text.contains("コーヒー") || $0.text.contains("木曜")) }, "Japanese OTHER bubble must OCR cleanly; got \(jaParsed.formattedTranscript)")
+        XCTAssertTrue(jaParsed.messages.contains { $0.speaker == .selfSpeaker && ($0.text.contains("いいよ") || $0.text.contains("何時")) }, "Japanese SELF bubble must OCR cleanly; got \(jaParsed.formattedTranscript)")
+
+        // Scenario 15: Textured gradient photo wallpaper + avatarless iMessage 1v1 (right iMessage blue vs left light gray)
+        let wpPng = UIGraphicsImageRenderer(size: jaSize, format: jaFmt).image { ctx in
+            let colors = [UIColor(red: 0.85, green: 0.88, blue: 0.94, alpha: 1).cgColor, UIColor(red: 0.94, green: 0.86, blue: 0.84, alpha: 1).cgColor] as CFArray
+            if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1]) {
+                ctx.cgContext.drawLinearGradient(grad, start: .zero, end: CGPoint(x: 375, y: 667), options: [])
+            }
+            NSString(string: "Alex").draw(at: CGPoint(x: 170, y: 40), withAttributes: [.font: UIFont.systemFont(ofSize: 17, weight: .semibold)])
+            UIColor(white: 0.93, alpha: 1).setFill()
+            UIBezierPath(roundedRect: CGRect(x: 16, y: 140, width: 225, height: 44), cornerRadius: 16).fill()
+            NSString(string: "Are we still on for tonight?").draw(at: CGPoint(x: 28, y: 152), withAttributes: [.font: UIFont.systemFont(ofSize: 15), .foregroundColor: UIColor.black])
+            UIColor(red: 0.0, green: 0.48, blue: 1.0, alpha: 1).setFill()
+            UIBezierPath(roundedRect: CGRect(x: 145, y: 210, width: 214, height: 44), cornerRadius: 16).fill()
+            NSString(string: "Yes, see you around 7!").draw(at: CGPoint(x: 158, y: 222), withAttributes: [.font: UIFont.systemFont(ofSize: 15), .foregroundColor: UIColor.white])
+        }.pngData() ?? Data()
+        let wpParsed = try! VisionChatOcrEngine.recognizeAndParse(imageData: wpPng, grayscale: false)
+        XCTAssertTrue(wpParsed.messages.contains { $0.speaker == .other && $0.text.contains("tonight") }, "Wallpaper avatarless OTHER iMessage must remain [对方]; got \(wpParsed.formattedTranscript)")
+        XCTAssertTrue(wpParsed.messages.contains { $0.speaker == .selfSpeaker && $0.text.contains("around 7") }, "Wallpaper avatarless SELF iMessage blue bubble must remain [我]; got \(wpParsed.formattedTranscript)")
     }
 }
