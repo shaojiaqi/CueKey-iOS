@@ -1241,6 +1241,80 @@ final class CueKeyCoreTests: XCTestCase {
         XCTAssertEqual(CrossLingualResolver.normalizeLanguageCode("日语"), "JA")
         XCTAssertTrue(CrossLingualResolver.shouldDisplayOriginalGist(detectedOtherLanguage: "JA", originalGistInUiLang: "对方问周末要不要喝咖啡", uiLanguage: .zhCN))
     }
+
+    func testRound3DraftPulseSanitizerPrefixAndDynamicForeignLanguage() {
+        // 1. DraftPulseAnalyzer: PII, chasing, workplace over-promise, late-night essay, calm draft
+        let pii = DraftPulseAnalyzer.analyze(draft: "我手机号是 13812345678 联系我")
+        XCTAssertEqual(pii?.severity, .privacyAlert)
+
+        let chasing = DraftPulseAnalyzer.analyze(draft: "你明天到底几点有空啊，怎么一直不回我消息")
+        XCTAssertEqual(chasing?.severity, .cautionAmber)
+        XCTAssertEqual(chasing?.shortTitle, "语气偏冲 · 可软化")
+
+        let overPromise = DraftPulseAnalyzer.analyze(draft: "放心吧这个需求明天一定能上线，出事我负责")
+        XCTAssertEqual(overPromise?.severity, .cautionAmber)
+        XCTAssertEqual(overPromise?.shortTitle, "含绝对承诺 · 留余地")
+
+        var lateComponents = DateComponents(year: 2026, month: 6, day: 15, hour: 1, minute: 30)
+        lateComponents.timeZone = TimeZone(secondsFromGMT: 8 * 3600)
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
+        let lateNight = cal.date(from: lateComponents)!
+        let essay = DraftPulseAnalyzer.analyze(
+            draft: "其实我今天一直觉得很委屈，也不知道该怎么跟你说才好，总感觉你最近对我态度变淡了很多，我一直在等你的消息。",
+            now: lateNight,
+            calendar: cal
+        )
+        XCTAssertEqual(essay?.severity, .cautionAmber)
+        XCTAssertEqual(essay?.shortTitle, "深夜长文 · 宜克制")
+
+        let calm = DraftPulseAnalyzer.analyze(draft: "周四晚上我正好有空，一起去看看展")
+        XCTAssertEqual(calm?.severity, .calmInfo)
+
+        XCTAssertNil(DraftPulseAnalyzer.analyze(draft: "好的"))
+
+        // 2. CandidateSanitizer leading blacklist stripping + smart Dating question cap
+        let prefixRaw = [
+            ReplyCandidate(text: "行啊，周四晚上顺路去看看", fitScore: 92, angle: "自然接球"),
+            ReplyCandidate(text: "确实，那家展听说人不少", fitScore: 88, angle: "顺势聊"),
+            ReplyCandidate(text: "好呀，几点方便？", fitScore: 85, angle: "轻快确认"),
+            ReplyCandidate(text: "你下班早吗？", fitScore: 80, angle: "追问")
+        ]
+        let cleaned = CandidateSanitizer.applyGuardrails(
+            prefixRaw,
+            contextText: "[对方] 这周想去看展，但怕人太多",
+            selfProfile: SelfProfile(),
+            scenarioPackId: BuiltInScenarioPacks.idDating
+        )
+        XCTAssertFalse(cleaned.contains { $0.text.hasPrefix("行啊，") || $0.text.hasPrefix("确实，") })
+        let trailingQs = cleaned.filter { $0.text.hasSuffix("？") || $0.text.hasSuffix("?") }
+        XCTAssertLessThanOrEqual(trailingQs.count, 1)
+        // Ensure no mangled question ending with bare "吗"
+        XCTAssertFalse(cleaned.contains { $0.text.hasSuffix("吗") })
+
+        // 3. CrossLingualResolver dynamic JA/KO follow + mother-tongue backTranslation
+        let jaPrompt = PromptBuilder.buildDraftSystemPrompt(
+            selfProfile: SelfProfile(),
+            scenarioPack: BuiltInScenarioPacks.friends,
+            replyLanguage: .auto,
+            uiLanguage: .zhCN,
+            requireBackTranslation: true,
+            dynamicForeignLanguageOverride: CrossLingualResolver.dynamicForeignLanguageName(for: "JA")
+        )
+        XCTAssertTrue(jaPrompt.contains("日语") || jaPrompt.contains("Japanese"), "Auto mode with JA context must instruct Japanese reply")
+        XCTAssertTrue(jaPrompt.contains("backTranslation"), "Auto mode with JA context must require mother-tongue backTranslation")
+        XCTAssertTrue(
+            CrossLingualResolver.needsBackTranslation(
+                targetReplyLanguage: .auto,
+                uiLanguage: .zhCN,
+                detectedOtherLanguage: "JA",
+                configuredReplyLanguage: .auto
+            )
+        )
+
+        // 4. AiConfig default fallbackTextModel enabled out-of-the-box
+        XCTAssertEqual(AiConfig().fallbackTextModel, AiConfig.defaultFallbackTextModel)
+    }
 }
 
 private final class MockLlmGateway: LlmGateway, @unchecked Sendable {

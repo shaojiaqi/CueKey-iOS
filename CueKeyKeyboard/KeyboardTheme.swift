@@ -10,6 +10,7 @@ struct KeyboardTheme {
     let background: UIColor
     let surface: UIColor
     let cardBackground: UIColor
+    let nestedSurface: UIColor
     let secondaryKeyBackground: UIColor
     let segmentTrackBackground: UIColor
     let segmentThumbBackground: UIColor
@@ -76,6 +77,10 @@ struct KeyboardTheme {
             ? UIColor(red: 0.176, green: 0.176, blue: 0.190, alpha: 1)
             : UIColor.white
 
+        let nestedSurfaceColor: UIColor = isDark
+            ? UIColor(red: 0.258, green: 0.258, blue: 0.282, alpha: 1)
+            : UIColor(red: 0.922, green: 0.932, blue: 0.952, alpha: 1)
+
         let secondaryKeyColor: UIColor = isDark
             ? UIColor(red: 0.220, green: 0.220, blue: 0.236, alpha: 1)
             : UIColor(red: 0.985, green: 0.988, blue: 0.994, alpha: 1)
@@ -97,6 +102,7 @@ struct KeyboardTheme {
             background: baseBackground,
             surface: surfaceColor,
             cardBackground: cardColor,
+            nestedSurface: nestedSurfaceColor,
             secondaryKeyBackground: secondaryKeyColor,
             segmentTrackBackground: segmentTrackColor,
             segmentThumbBackground: segmentThumbColor,

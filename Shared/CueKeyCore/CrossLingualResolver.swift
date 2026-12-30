@@ -72,8 +72,14 @@ public enum CrossLingualResolver {
 
     public static func needsBackTranslation(
         targetReplyLanguage: ReplyLanguage,
-        uiLanguage: AppLanguage
+        uiLanguage: AppLanguage,
+        detectedOtherLanguage: String? = nil,
+        configuredReplyLanguage: ReplyLanguage = .auto
     ) -> Bool {
+        if configuredReplyLanguage == .auto,
+           let foreignName = dynamicForeignLanguageName(for: detectedOtherLanguage), !foreignName.isEmpty {
+            return true
+        }
         switch uiLanguage {
         case .zhCN:
             return targetReplyLanguage == .en || targetReplyLanguage == .zhHK || targetReplyLanguage == .zhSH
@@ -81,6 +87,19 @@ public enum CrossLingualResolver {
             return targetReplyLanguage == .en || targetReplyLanguage == .zhSH
         case .en:
             return targetReplyLanguage == .zh || targetReplyLanguage == .zhHK || targetReplyLanguage == .zhSH
+        }
+    }
+
+    /// Returns a human-readable target language instruction for extended non-CJK/EN foreign languages
+    /// (`JA`, `KO`, `FR`, `ES`, `DE`) when `replyLanguage == .auto`, preventing silent fallback to Mandarin.
+    public static func dynamicForeignLanguageName(for detectedOtherLanguage: String?) -> String? {
+        switch normalizeLanguageCode(detectedOtherLanguage) {
+        case "JA": return "自然地道的日常日语（日本語）"
+        case "KO": return "自然地道的日常韩语（한국어）"
+        case "FR": return "自然地道的日常法语（Français）"
+        case "ES": return "自然地道的日常西班牙语（Español）"
+        case "DE": return "自然地道的日常德语（Deutsch）"
+        default: return nil
         }
     }
 

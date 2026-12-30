@@ -760,7 +760,7 @@ public struct AiConfig: Codable, Equatable, Sendable {
     public init(
         baseUrl: String = AiConfig.defaultSiliconFlowBaseUrl,
         textModel: String = AiConfig.defaultTextModel,
-        fallbackTextModel: String = "",
+        fallbackTextModel: String = AiConfig.defaultFallbackTextModel,
         visionModel: String = AiConfig.defaultVisionModel,
         asrModel: String = AiConfig.defaultAsrModel,
         voiceEngineType: VoiceEngineType = .cloudASR,

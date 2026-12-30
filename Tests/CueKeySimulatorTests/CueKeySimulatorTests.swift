@@ -518,7 +518,10 @@ final class CueKeySimulatorTests: XCTestCase {
 
     private func renderSyntheticChatScreenshot(formatUTI: CFString) -> Data {
         let size = CGSize(width: 750, height: 1334)
-        let renderer = UIGraphicsImageRenderer(size: size)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
         let image = renderer.image { ctx in
             UIColor(white: 0.94, alpha: 1.0).setFill()
             ctx.fill(CGRect(origin: .zero, size: size))
@@ -2544,5 +2547,61 @@ final class CueKeySimulatorTests: XCTestCase {
         kbVoice.debugSetVoiceProcessing(mode: .polish)
         assertNoClippingOrOverlap(in: kbVoice, requireFullVerticalFit: true, context: "promax440_voice_processing")
         captureKeyboardPNG(kbVoice, name: "promax440_08_voice_processing_light")
+    }
+
+    func testRound3FlagshipDraftPulseAutoMemoryAndNoReplyVisuals() {
+        // 1. Woah Feature #1: On-device Pre-Send Draft Pulse ("发前分寸脉搏") in SE 375pt Light & Dark
+        for style in [UIUserInterfaceStyle.light, UIUserInterfaceStyle.dark] {
+            let suffix = style == .dark ? "dark" : "light"
+            let proxy = MockTextDocumentProxy()
+            proxy.returnKeyType = .send
+            proxy.insertText("你明天到底几点有空啊，怎么一直不回我消息")
+            let (_, kb, _) = makeHostedKeyboard(width: 375, screenHeight: 667, style: style, hasFullAccess: true, needsSwitchKey: true, proxy: proxy)
+            assertNoClippingOrOverlap(in: kb, requireFullVerticalFit: true, context: "draft_pulse_\(suffix)")
+            captureKeyboardPNG(kb, name: "keyboard_14_draft_pulse_\(suffix)")
+
+            var foundPulse = false
+            func walk(_ v: UIView) {
+                if let lbl = v as? UILabel, lbl.text?.contains("语气偏冲") == true { foundPulse = true }
+                for sub in v.subviews { walk(sub) }
+            }
+            walk(kb.view)
+            XCTAssertTrue(foundPulse, "Expected Draft Pulse amber tile to surface '语气偏冲' in \(suffix)")
+        }
+
+        // 2. Woah Feature #2: Zero-Friction Auto-Memory + Restrained "建议留白 · 收起键盘" Pill
+        let store = CueKeySharedStore()
+        store.saveActivePersonaId(PersonaProfile.genericId)
+        for style in [UIUserInterfaceStyle.light, UIUserInterfaceStyle.dark] {
+            let suffix = style == .dark ? "dark" : "light"
+            let proxy = MockTextDocumentProxy()
+            proxy.returnKeyType = .send
+            let (_, kb, _) = makeHostedKeyboard(width: 375, screenHeight: 667, style: style, hasFullAccess: true, needsSwitchKey: true, proxy: proxy)
+            let judge = JudgeResult(
+                intent: "随口客套",
+                confidence: 0.92,
+                subtext: "对方在自然收尾，这轮不用强行找话题",
+                risk: 1,
+                riskReason: "过度追问反而显得紧绷",
+                pacing: "留白降温",
+                recommendedTones: ["自然接话"],
+                optionalNoReplyHint: NoReplyAdvisor.noReplyHintText,
+                extractedFacts: ["对海鲜过敏", "周五下班去打羽毛球"]
+            )
+            let resp = PipelineResponse(
+                mode: .screenshotReply,
+                contextSummary: "[对方] 好的呀，那你早点休息",
+                judge: judge,
+                activeTone: "自然接话",
+                candidates: [
+                    ReplyCandidate(text: "好嘞，你也早点睡", fitScore: 93, angle: "轻快收尾"),
+                    ReplyCandidate(text: "嗯嗯晚安，明天见", fitScore: 90, angle: "温和结束")
+                ],
+                scenarioPackId: BuiltInScenarioPacks.idFriends
+            )
+            kb.debugSetResultWithAutoMemory(resp, detectedContactName: "林溪", facts: judge.extractedFacts)
+            assertNoClippingOrOverlap(in: kb, requireFullVerticalFit: false, context: "auto_memory_noreply_\(suffix)")
+            captureKeyboardPNG(kb, name: "keyboard_15_auto_memory_noreply_\(suffix)")
+        }
     }
 }

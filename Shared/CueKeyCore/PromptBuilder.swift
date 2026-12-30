@@ -181,9 +181,13 @@ public enum PromptBuilder {
         splitIntoTwo: Bool = false,
         uiLanguage: AppLanguage = .zhCN,
         requireBackTranslation: Bool = false,
-        selfLastState: SelfLastContextState = .normal
+        selfLastState: SelfLastContextState = .normal,
+        dynamicForeignLanguageOverride: String? = nil
     ) -> String {
         let isAiPromptPack = scenarioPack.id == BuiltInScenarioPacks.idAiPrompt
+        let effectiveLanguageRule = dynamicForeignLanguageOverride.map {
+            "严格且仅使用\($0)输出候选回复正文 text，自然地道、符合当地日常聊天口语习惯。"
+        } ?? replyLanguage.promptInstruction
         let scenarioLengthRule: String
         switch scenarioPack.id {
         case BuiltInScenarioPacks.idFriends:
@@ -204,7 +208,7 @@ public enum PromptBuilder {
         var rules: [String]
         if isAiPromptPack {
             rules = [
-                "1. 【最高优先级 · 目标输出语言硬约束】\(replyLanguage.promptInstruction)",
+                "1. 【最高优先级 · 目标输出语言硬约束】\(effectiveLanguageRule)",
                 "2. 你生成的是「可直接发给 ChatGPT/Claude/DeepSeek 等 AI 的高质量提示词」，不是替目标 AI 回答原问题。",
                 "3. 按选定策略档位组织清晰结构（如「背景 + 目标 + 约束 + 输出格式」），精炼紧凑、适合手机发送。",
                 "4. 禁止冗余寒暄、禁止擅自改变用户的核心任务意图。",
@@ -212,7 +216,7 @@ public enum PromptBuilder {
             ]
         } else {
             rules = [
-                "1. 【最高优先级 · 目标输出语言硬约束】\(replyLanguage.promptInstruction)",
+                "1. 【最高优先级 · 目标输出语言硬约束】\(effectiveLanguageRule)",
                 "2. 【先锁死主语、人称与立场（含群聊多发言人隔离）】起草前先判定“谁对谁说、谁是被 @ 的当事人”：若对方在消息里 @ 了某个名字（如 @Jiaqi），默认被 @ 的就是「我」本人，必须站在被点名当事人的第一人称立场接招（如回怼/提条件/轻自嘲），严禁把别人 @我 的任务反推给对方，绝不站到旁观席说「我也等结果」；若上下文是群聊（含 `[对方·A]`、`[对方·B]`），必须严格隔离各位群成员的发言归属，严禁把成员 A 发的吐槽或 `[图片]` 内容算到仅回复短句围观的成员 B 头上，先分清主诉者与围观者再自然接话。",
                 "3. 【严禁复述对方原话（零 Parroting）】禁止把对方刚发过的原词原句再念一遍（例如对方说“明天复刻后天开源”，回复里绝不再出现「复刻」「开源」的复读拼句），直接给第一反应、立场或动作。",
                 "4. 【强制单拍输出，严禁三/四段式闭环】一条消息只干一件事（只接梗 / 只反问 / 只给结论），绝不写小作文，禁止「应承 + 复述 + 表态 + 尾句抖机灵」拼盘；必要时拆成 2 条极短句，不焊成长句。",

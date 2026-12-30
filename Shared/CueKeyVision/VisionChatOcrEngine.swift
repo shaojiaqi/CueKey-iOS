@@ -17,17 +17,19 @@ public enum VisionChatOcrEngine {
     public static func recognizeAndParse(
         imageData: Data,
         maxWidth: Int = defaultMaxWidth,
-        grayscale: Bool = false
+        grayscale: Bool = false,
+        selfDisplayName: String? = nil
     ) throws -> ParsedChatScreenshot {
         let lines = try recognizeLines(imageData: imageData, maxWidth: maxWidth, grayscale: grayscale)
-        return ChatScreenshotLayoutParser.parse(lines)
+        return ChatScreenshotLayoutParser.parse(lines, selfDisplayName: selfDisplayName)
     }
 
     public static func recognizeAndParse(
         cgImage: CGImage,
         maxWidth: Int = defaultMaxWidth,
         grayscale: Bool = false,
-        alreadyPrepared: Bool = false
+        alreadyPrepared: Bool = false,
+        selfDisplayName: String? = nil
     ) throws -> ParsedChatScreenshot {
         let lines = try recognizeLines(
             cgImage: cgImage,
@@ -35,7 +37,7 @@ public enum VisionChatOcrEngine {
             grayscale: grayscale,
             alreadyPrepared: alreadyPrepared
         )
-        return ChatScreenshotLayoutParser.parse(lines)
+        return ChatScreenshotLayoutParser.parse(lines, selfDisplayName: selfDisplayName)
     }
 
     public static func recognizeLines(

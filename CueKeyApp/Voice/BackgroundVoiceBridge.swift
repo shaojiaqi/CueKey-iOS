@@ -304,7 +304,7 @@ public final class BackgroundVoiceBridge: ObservableObject {
                 Task { @MainActor [weak self] in
                     guard let self, self.isChannelActive, let reasonVal,
                           let reason = AVAudioSession.RouteChangeReason(rawValue: reasonVal),
-                          (reason == .oldDeviceUnavailable || reason == .newDeviceAvailable || reason == .categoryChange) else {
+                          (reason == .oldDeviceUnavailable || reason == .newDeviceAvailable) else {
                         return
                     }
                     // Audio hardware format may change (e.g. AirPods HFP 16kHz <-> built-in 48kHz).

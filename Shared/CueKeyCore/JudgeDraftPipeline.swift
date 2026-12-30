@@ -99,8 +99,13 @@ public final class JudgeDraftPipeline: @unchecked Sendable {
         )
         let requireBackTranslation = CrossLingualResolver.needsBackTranslation(
             targetReplyLanguage: effectiveTargetLanguage,
-            uiLanguage: uiLanguage
+            uiLanguage: uiLanguage,
+            detectedOtherLanguage: judgeResult.detectedOtherLanguage,
+            configuredReplyLanguage: configuredLanguage
         )
+        let dynamicForeignLang = (configuredLanguage == .auto)
+            ? CrossLingualResolver.dynamicForeignLanguageName(for: judgeResult.detectedOtherLanguage)
+            : nil
         let selectedTone = resolveSelectedTone(
             preferredToneName: preferredToneName,
             recommendedTones: judgeResult.recommendedTones,
@@ -114,7 +119,8 @@ public final class JudgeDraftPipeline: @unchecked Sendable {
             splitIntoTwo: false,
             uiLanguage: uiLanguage,
             requireBackTranslation: requireBackTranslation,
-            selfLastState: selfLastState
+            selfLastState: selfLastState,
+            dynamicForeignLanguageOverride: dynamicForeignLang
         )
         let draftUser = PromptBuilder.buildDraftUserPrompt(
             mode: mode,
@@ -244,12 +250,18 @@ public final class JudgeDraftPipeline: @unchecked Sendable {
             jsonMode: true
         )
 
-        let candidates = CandidateSanitizer.parseAndClean(
+        let rawCandidates = CandidateSanitizer.parseAndClean(
             rawContent: rawDraft,
-            maxCount: 3,
+            maxCount: 4,
             expectSplitTwo: splitIntoTwo,
             scenarioPackId: scenarioPack.id
         )
+        let candidates = Array(CandidateSanitizer.applyGuardrails(
+            rawCandidates,
+            contextText: refineContext,
+            selfProfile: selfProfile,
+            scenarioPackId: scenarioPack.id
+        ).prefix(3))
         guard !candidates.isEmpty else {
             throw ApiCallError(httpCode: nil, isRetryable: false, friendlyMessage: "微调未生成有效候选，请重试。")
         }

@@ -7,15 +7,16 @@ struct ModelsVoiceTabView: View {
     @State private var testingConnection = false
     @State private var connectionResult: ConnectionTestResult?
     @State private var savedBanner = false
+    @State private var showAdvancedModels = false
+    @State private var pastedKeyHint: String?
 
     var body: some View {
         NavigationStack {
             ScrollViewReader { proxy in
                 Form {
                     providerPresetSection
-                    primaryModelSection
-                    jevTrackBSection
                     voiceEngineSection
+                    advancedModelsSection
                 }
                 .onAppear {
                     #if DEBUG
@@ -51,16 +52,34 @@ struct ModelsVoiceTabView: View {
             Button {
                 appState.applySiliconFlowPreset()
             } label: {
-                Label("一键填入硅基流动推荐配置（DeepSeek-V4.1-Flash + SenseVoice）", systemImage: "bolt.fill")
+                Label("一键填入硅基流动推荐配置", systemImage: "bolt.fill")
             }
 
-            TextField("Base URL", text: $appState.config.baseUrl)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
+            HStack(spacing: 8) {
+                SecureField("API Key（sk-... 仅存本机 Keychain）", text: $appState.primaryApiKey)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                if appState.primaryApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Button("粘贴") {
+                        let pasted = (UIPasteboard.general.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !pasted.isEmpty {
+                            appState.primaryApiKey = pasted
+                            appState.saveSecrets()
+                            pastedKeyHint = pasted.hasPrefix("sk-") ? "已粘贴并加密保存" : "已粘贴密钥，建议点下方测试连通性"
+                        } else {
+                            pastedKeyHint = "剪贴板为空，请先复制 API Key"
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .font(.caption)
+                }
+            }
 
-            SecureField("API Key（仅加密存入 iOS Keychain）", text: $appState.primaryApiKey)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
+            if let pastedKeyHint {
+                Text(pastedKeyHint)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
 
             HStack {
                 Button {
@@ -75,12 +94,16 @@ struct ModelsVoiceTabView: View {
                         )
                         connectionResult = res
                         testingConnection = false
+                        if res.success {
+                            appState.saveConfig()
+                            appState.saveSecrets()
+                        }
                     }
                 } label: {
                     if testingConnection {
                         ProgressView()
                     } else {
-                        Label("测试模型连通性", systemImage: "network")
+                        Label("测试连通性并自动保存", systemImage: "network")
                     }
                 }
                 .disabled(testingConnection || appState.primaryApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -94,46 +117,48 @@ struct ModelsVoiceTabView: View {
                 }
             }
         } header: {
-            Text("服务商与密钥（Keychain 安全存储）")
+            Text("快速接入 AI 模型（Keychain 加密）")
         } footer: {
-            Text("API Key 绝不明文写入 UserDefaults 或备份文件，仅在发起 HTTPS 请求时写入 Authorization Header。")
+            Text("默认主模型 DeepSeek + 高速备用自动容灾。API Key 仅存本机 Keychain，绝不写入备份或日志。")
         }
     }
 
-    private var primaryModelSection: some View {
-        Section("主力 / 备用 / 视觉兜底模型") {
-            TextField("主文本模型", text: $appState.config.textModel)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-
-            TextField("备用文本模型（429/5xx 自动降级）", text: $appState.config.fallbackTextModel)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-
-            TextField("云端视觉兜底模型（VL）", text: $appState.config.visionModel)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-
-            Toggle("关闭推理思考链（enable_thinking = false，加速出词）", isOn: $appState.config.disableThinking)
-        }
-    }
-
-    private var jevTrackBSection: some View {
+    private var advancedModelsSection: some View {
         Section {
-            Toggle("启用 Track B · Jev /v1/systemone 研判", isOn: $appState.config.enableJevTrackB)
-            if appState.config.enableJevTrackB {
-                TextField("Jev Base URL", text: $appState.config.jevBaseUrl)
+            DisclosureGroup("高级模型参数与双轨研判", isExpanded: $showAdvancedModels) {
+                TextField("Base URL", text: $appState.config.baseUrl)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                TextField("Jev Model", text: $appState.config.jevModel)
+
+                TextField("主文本模型", text: $appState.config.textModel)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                SecureField("Jev API Key（存入 Keychain）", text: $appState.jevApiKey)
+
+                TextField("备用文本模型（429/5xx 自动降级）", text: $appState.config.fallbackTextModel)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
+
+                TextField("云端视觉兜底模型（VL）", text: $appState.config.visionModel)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+
+                Toggle("关闭推理思考链（enable_thinking = false，加速出词）", isOn: $appState.config.disableThinking)
+
+                Toggle("启用 Track B · Jev /v1/systemone 研判", isOn: $appState.config.enableJevTrackB)
+                if appState.config.enableJevTrackB {
+                    TextField("Jev Base URL", text: $appState.config.jevBaseUrl)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    TextField("Jev Model", text: $appState.config.jevModel)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    SecureField("Jev API Key（存入 Keychain）", text: $appState.jevApiKey)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                }
             }
         } header: {
-            Text("双轨研判（可选 Track B）")
+            Text("进阶配置（可选）")
         }
     }
 

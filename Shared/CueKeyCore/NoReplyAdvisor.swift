@@ -133,3 +133,98 @@ public enum NoReplyAdvisor {
         return s.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
+
+// MARK: - On-Device Zero-Latency Pre-Send Draft Pulse ("发前分寸脉搏")
+
+public enum DraftPulseSeverity: String, Equatable, Sendable {
+    case calmInfo
+    case cautionAmber
+    case privacyAlert
+}
+
+public struct DraftPulseSignal: Equatable, Sendable {
+    public let severity: DraftPulseSeverity
+    public let shortTitle: String
+    public let subtitle: String
+
+    public init(severity: DraftPulseSeverity, shortTitle: String, subtitle: String) {
+        self.severity = severity
+        self.shortTitle = shortTitle
+        self.subtitle = subtitle
+    }
+}
+
+/// 100% on-device (<0.1ms, zero network, zero tokens) pre-send draft guardrail that quietly spots
+/// high-regret patterns in the host text box before the user taps Send:
+/// 1. Sensitive PII leakage (phone / ID card / bank card)
+/// 2. Aggressive interrogation or chasing ("怎么一直不回", "到底几点", "??")
+/// 3. Over-promising workplace commitments ("一定能上线", "出事我负责")
+/// 4. Late-night emotional essays (23:00–05:00, >= 42 chars)
+public enum DraftPulseAnalyzer {
+    private static let chasingCues = [
+        "到底", "怎么一直", "怎么不回", "已读不回", "几个意思", "为什么不", "能不能给个准话", "你到底"
+    ]
+    private static let overPromiseCues = [
+        "一定能上线", "肯定没问题", "绝对没问题", "保证没问题", "出事我负责", "出问题我负责", "包在我身上", "百分之百"
+    ]
+    private static let lateNightEmotionCues = [
+        "难受", "失望", "委屈", "崩溃", "算了", "解释", "其实我", "我觉得你", "为什么"
+    ]
+
+    public static func analyze(
+        draft: String,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> DraftPulseSignal? {
+        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 6 else { return nil }
+
+        // 1. Sensitive PII check (11-digit China mobile / 18-digit ID / 16-19 digit card)
+        if trimmed.range(of: "(?<!\\d)(?:1[3-9]\\d{9}|\\d{17}[0-9Xx]|\\d{16,19})(?!\\d)", options: .regularExpression) != nil {
+            return DraftPulseSignal(
+                severity: .privacyAlert,
+                shortTitle: "含敏感号码",
+                subtitle: "确认隐私后再发 · 点此体检"
+            )
+        }
+
+        // 2. Aggressive chasing / interrogation tone
+        let questionCount = trimmed.filter { $0 == "?" || $0 == "？" }.count
+        let exclamationCount = trimmed.filter { $0 == "!" || $0 == "！" }.count
+        if chasingCues.contains(where: { trimmed.contains($0) }) || questionCount >= 2 || exclamationCount >= 2 {
+            return DraftPulseSignal(
+                severity: .cautionAmber,
+                shortTitle: "语气偏冲 · 可软化",
+                subtitle: "点此一键调柔，保留本意"
+            )
+        }
+
+        // 3. Workplace over-commitment / liability risk
+        if overPromiseCues.contains(where: { trimmed.contains($0) }) {
+            return DraftPulseSignal(
+                severity: .cautionAmber,
+                shortTitle: "含绝对承诺 · 留余地",
+                subtitle: "点此转为稳妥留痕表达"
+            )
+        }
+
+        // 4. Late-night emotional essay (23:00–04:59, >= 42 chars with emotional cues)
+        let hour = calendar.component(.hour, from: now)
+        let isLateNight = (hour >= 23 || hour < 5)
+        if isLateNight && trimmed.count >= 42 && lateNightEmotionCues.contains(where: { trimmed.contains($0) }) {
+            return DraftPulseSignal(
+                severity: .cautionAmber,
+                shortTitle: "深夜长文 · 宜克制",
+                subtitle: "点此精简语气，避免冲动"
+            )
+        }
+
+        // 5. Calm preview when user already has a draft ready to polish
+        let preview = String(trimmed.prefix(9))
+        return DraftPulseSignal(
+            severity: .calmInfo,
+            shortTitle: "体检 / 润色草稿",
+            subtitle: "「\(preview)…」点此优化"
+        )
+    }
+}

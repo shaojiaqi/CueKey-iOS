@@ -177,7 +177,7 @@ struct ProfilesTabView: View {
                     Button {
                         if let json = try? ScenarioPackCodec.exportToJson(pack) {
                             UIPasteboard.general.string = json
-                            feedbackMessage = "已复制「\(pack.name)」JSON 到剪贴板（与 Android 场景包互通）。"
+                            feedbackMessage = "已复制「\(pack.name)」场景包 JSON 到剪贴板。"
                         }
                     } label: {
                         Image(systemName: "square.and.arrow.up")
@@ -199,7 +199,7 @@ struct ProfilesTabView: View {
     private var addPersonaSheet: some View {
         NavigationStack {
             Form {
-                TextField("昵称/备注（与微信顶栏一致可自动匹配）", text: $newPersonaName)
+                TextField("昵称/备注（与聊天顶栏一致可自动匹配）", text: $newPersonaName)
                 TextField("关系阶段（如：好感期、甲方PM）", text: $newPersonaStage)
                 TextField("偏好与雷区", text: $newPersonaTaboos)
                 TextField("我的定位", text: $newPersonaPositioning)
@@ -243,7 +243,7 @@ struct ProfilesTabView: View {
     private var importScenarioPackSheet: some View {
         NavigationStack {
             VStack(spacing: 12) {
-                Text("粘贴 ScenarioPack JSON（与 Android 社区包格式完全兼容）：")
+                Text("粘贴 ScenarioPack JSON（标准 CueKey 场景包格式）：")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 TextEditor(text: $packImportJson)

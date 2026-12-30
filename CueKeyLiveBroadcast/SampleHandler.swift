@@ -60,7 +60,12 @@ public final class SampleHandler: RPBroadcastSampleHandler {
     }
 
     public override func broadcastResumed() {
-        updateHeartbeat(isBroadcasting: true)
+        stateLock.lock()
+        let activeGen = broadcastGeneration
+        let stopped = isBroadcastStopped
+        stateLock.unlock()
+        guard !stopped else { return }
+        updateHeartbeat(isBroadcasting: true, expectedGeneration: activeGen)
     }
 
     public override func broadcastFinished() {
@@ -117,11 +122,13 @@ public final class SampleHandler: RPBroadcastSampleHandler {
             autoreleasepool {
                 let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
                 do {
+                    let selfDisplayName = self.sharedStore.loadSelfProfile().displayName
                     let parsed = try VisionChatOcrEngine.recognizeAndParse(
                         cgImage: frameImage,
                         maxWidth: self.broadcastMaxWidth,
                         grayscale: false,
-                        alreadyPrepared: true
+                        alreadyPrepared: true,
+                        selfDisplayName: selfDisplayName
                     )
 
                     let gatePassed = parsed.hasLiveChatContent
@@ -156,20 +163,22 @@ public final class SampleHandler: RPBroadcastSampleHandler {
 
                     self.sharedStore.saveLiveScreenSnapshot(next, notify: true)
                     let capturedCount = next.recentOtherMessages.count
-                    self.sharedStore.updateIpcDiagnostics { diag in
-                        diag.lastLiveOcrEpochMs = nowMs
-                        diag.lastLiveOcrLineCount = parsed.rawLineCount
-                        diag.lastLiveGatePassed = gatePassed
-                        diag.lastLiveStatus = capturedCount > 0
+                    self.sharedStore.saveLiveDiagnostics(
+                        epochMs: nowMs,
+                        lineCount: parsed.rawLineCount,
+                        gatePassed: gatePassed,
+                        status: capturedCount > 0
                             ? "监听中(已捕获\(capturedCount)条)"
                             : "监听中(识别\(parsed.rawLineCount)行·等待聊天气泡)"
-                    }
+                    )
                 } catch {
-                    self.updateHeartbeat(isBroadcasting: true)
-                    self.sharedStore.updateIpcDiagnostics { diag in
-                        diag.lastLiveOcrEpochMs = nowMs
-                        diag.lastLiveStatus = "OCR异常: \(error.localizedDescription)"
-                    }
+                    self.updateHeartbeat(isBroadcasting: true, expectedGeneration: activeGen)
+                    self.sharedStore.saveLiveDiagnostics(
+                        epochMs: nowMs,
+                        lineCount: 0,
+                        gatePassed: false,
+                        status: "OCR异常: \(error.localizedDescription)"
+                    )
                 }
             }
         }
@@ -203,11 +212,15 @@ public final class SampleHandler: RPBroadcastSampleHandler {
         }
     }
 
-    private func updateHeartbeat(isBroadcasting: Bool) {
+    private func updateHeartbeat(isBroadcasting: Bool, expectedGeneration: UInt64) {
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
         ocrQueue.async { [weak self] in
             guard let self else { return }
             self.stateLock.lock()
+            guard self.broadcastGeneration == expectedGeneration, !self.isBroadcastStopped else {
+                self.stateLock.unlock()
+                return
+            }
             var next = self.currentSnapshot
             next.isBroadcasting = isBroadcasting
             next.heartbeatAtEpochMs = isBroadcasting ? nowMs : 0

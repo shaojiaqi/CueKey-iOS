@@ -75,6 +75,7 @@ public final class VoiceRelayManager: ObservableObject {
     private var timer: Timer?
     private var interruptionObserver: NSObjectProtocol?
     private var routeChangeObserver: NSObjectProtocol?
+    private var mediaResetObserver: NSObjectProtocol?
     private var activeRecognitionTask: SFSpeechRecognitionTask?
 
     public init() {}
@@ -82,6 +83,7 @@ public final class VoiceRelayManager: ObservableObject {
     deinit {
         if let interruptionObserver { NotificationCenter.default.removeObserver(interruptionObserver) }
         if let routeChangeObserver { NotificationCenter.default.removeObserver(routeChangeObserver) }
+        if let mediaResetObserver { NotificationCenter.default.removeObserver(mediaResetObserver) }
         activeRecognitionTask?.cancel()
     }
 
@@ -291,6 +293,21 @@ public final class VoiceRelayManager: ObservableObject {
                 }
             }
         }
+        if mediaResetObserver == nil {
+            mediaResetObserver = NotificationCenter.default.addObserver(
+                forName: AVAudioSession.mediaServicesWereResetNotification,
+                object: AVAudioSession.sharedInstance(),
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.teardownAudioHardwareAndDeactivateSession()
+                    if case .recording = self.stage {
+                        self.stage = .failed("系统音频服务已重置，请重新点击录音。")
+                    }
+                }
+            }
+        }
     }
 
     /// Strict iOS audio teardown sequence to guarantee the orange mic bar disappears immediately:
@@ -307,6 +324,10 @@ public final class VoiceRelayManager: ObservableObject {
         if let routeChangeObserver {
             NotificationCenter.default.removeObserver(routeChangeObserver)
             self.routeChangeObserver = nil
+        }
+        if let mediaResetObserver {
+            NotificationCenter.default.removeObserver(mediaResetObserver)
+            self.mediaResetObserver = nil
         }
 
         if let engine = audioEngine {

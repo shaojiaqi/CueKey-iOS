@@ -685,6 +685,28 @@ public final class CueKeySharedStore: @unchecked Sendable {
         return base
     }
 
+    /// Direct zero-read producer-isolated live diagnostic write (avoids reading 4 files every 2s during ReplayKit).
+    public func saveLiveDiagnostics(epochMs: Int64, lineCount: Int, gatePassed: Bool, status: String) {
+        if let atomicStore {
+            atomicStore.write(
+                LiveDiagPayload(
+                    lastLiveOcrEpochMs: epochMs,
+                    lastLiveOcrLineCount: lineCount,
+                    lastLiveGatePassed: gatePassed,
+                    lastLiveStatus: status
+                ),
+                fileName: AtomicFiles.diagLive
+            )
+        } else {
+            updateIpcDiagnostics { diag in
+                diag.lastLiveOcrEpochMs = epochMs
+                diag.lastLiveOcrLineCount = lineCount
+                diag.lastLiveGatePassed = gatePassed
+                diag.lastLiveStatus = status
+            }
+        }
+    }
+
     public func updateIpcDiagnostics(_ mutate: (inout CueKeyIpcDiagnostics) -> Void) {
         let before = loadIpcDiagnostics()
         var diag = before
