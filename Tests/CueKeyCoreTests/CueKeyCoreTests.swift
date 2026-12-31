@@ -1465,7 +1465,61 @@ final class CueKeyCoreTests: XCTestCase {
             )
             XCTAssertEqual(expiredPres.badge, .expiredAlert)
             XCTAssertFalse(expiredPres.isHighlighted)
+
+            // CUEKEY-5 blind-audit regression checks: trilingual toast/loading strings & ReplyLanguage badges
+            XCTAssertTrue(s.formatProfileCreatedToast(name: "林溪").contains("林溪"))
+            XCTAssertTrue(s.formatLoadingRefining(label: s.drawerCustomRefineBtn).contains(s.drawerCustomRefineBtn))
+            for replyLang in ReplyLanguage.allCases {
+                let badge = replyLang.shortBadge(for: lang)
+                XCTAssertFalse(badge.isEmpty)
+                XCTAssertLessThanOrEqual(badge.count, 4, "\(lang)/\(replyLang) shortBadge too wide: \(badge)")
+            }
         }
+
+        // English singular vs plural live captured count & non-mixed ReplyLanguage badges
+        let enStrings = CueKeyStrings.forLanguage(.en)
+        let enSingleLive = KeyboardDashboardPolicy.resolveReadScreenPresentation(
+            liveAlive: true,
+            liveCapturedCount: 1,
+            shotValidation: .missing,
+            language: .en,
+            strings: enStrings,
+            now: now
+        )
+        XCTAssertEqual(enSingleLive.subtitle, "Live · 1 msg captured")
+        XCTAssertEqual(ReplyLanguage.auto.shortBadge(for: .en), "Auto")
+        XCTAssertEqual(ReplyLanguage.auto.shortBadge(for: .zhHK), "自動")
+        XCTAssertEqual(ReplyLanguage.zhHK.shortBadge(for: .zhHK), "粵")
+
+        // State-machine guards verified by blind audit (CUEKEY-5):
+        // 1) Collapsing tools drawer clears expanded per-card refine state
+        XCTAssertTrue(KeyboardDashboardPolicy.shouldClearExpandedRefine(drawerExpanded: false))
+        XCTAssertFalse(KeyboardDashboardPolicy.shouldClearExpandedRefine(drawerExpanded: true))
+
+        // 2) Voice mode toggle blocked while recording or processing
+        XCTAssertTrue(KeyboardDashboardPolicy.canToggleVoiceMode(isRecording: false, isProcessing: false))
+        XCTAssertFalse(KeyboardDashboardPolicy.canToggleVoiceMode(isRecording: true, isProcessing: false))
+        XCTAssertFalse(KeyboardDashboardPolicy.canToggleVoiceMode(isRecording: false, isProcessing: true))
+
+        // 3) Compact 375pt live Draft Pulse dense-mode transitions re-render cleanly unless holding voice
+        XCTAssertTrue(KeyboardDashboardPolicy.shouldReRenderOnDraftPulseVisibilityChange(
+            isCompactScreen: true,
+            wasDenseCompact: false,
+            nowDenseCompact: true,
+            isHoldingVoiceButton: false
+        ))
+        XCTAssertFalse(KeyboardDashboardPolicy.shouldReRenderOnDraftPulseVisibilityChange(
+            isCompactScreen: true,
+            wasDenseCompact: false,
+            nowDenseCompact: true,
+            isHoldingVoiceButton: true
+        ))
+        XCTAssertFalse(KeyboardDashboardPolicy.shouldReRenderOnDraftPulseVisibilityChange(
+            isCompactScreen: false,
+            wasDenseCompact: false,
+            nowDenseCompact: false,
+            isHoldingVoiceButton: false
+        ))
     }
 }
 

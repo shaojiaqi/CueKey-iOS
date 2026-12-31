@@ -195,6 +195,24 @@ public enum KeyboardDashboardPolicy {
         signal != nil
     }
 
+    public static func shouldClearExpandedRefine(drawerExpanded: Bool) -> Bool {
+        !drawerExpanded
+    }
+
+    public static func canToggleVoiceMode(isRecording: Bool, isProcessing: Bool) -> Bool {
+        !isRecording && !isProcessing
+    }
+
+    public static func shouldReRenderOnDraftPulseVisibilityChange(
+        isCompactScreen: Bool,
+        wasDenseCompact: Bool,
+        nowDenseCompact: Bool,
+        isHoldingVoiceButton: Bool
+    ) -> Bool {
+        guard isCompactScreen, !isHoldingVoiceButton else { return false }
+        return wasDenseCompact != nowDenseCompact
+    }
+
     public static func resolveReadScreenPresentation(
         liveAlive: Bool,
         liveCapturedCount: Int,
@@ -211,7 +229,11 @@ public enum KeyboardDashboardPolicy {
             case .zhHK:
                 sub = liveCapturedCount > 0 ? "直播中 · 已擷取 \(liveCapturedCount) 條" : "直播中 · 等待對話氣泡"
             case .en:
-                sub = liveCapturedCount > 0 ? "Live · \(liveCapturedCount) msgs captured" : "Live · Waiting for chat"
+                if liveCapturedCount == 1 {
+                    sub = "Live · 1 msg captured"
+                } else {
+                    sub = liveCapturedCount > 0 ? "Live · \(liveCapturedCount) msgs captured" : "Live · Waiting for chat"
+                }
             }
             return ReadScreenKeyPresentation(subtitle: sub, badge: .ready, isHighlighted: true)
         }

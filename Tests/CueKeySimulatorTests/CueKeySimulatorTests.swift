@@ -2742,12 +2742,38 @@ final class CueKeySimulatorTests: XCTestCase {
             assertNoClippingOrOverlap(in: kb, requireFullVerticalFit: false, context: "cuekey2_result_drawer_expanded_\(suffix)")
             captureKeyboardPNG(kb, name: "cuekey2_04_result_drawer_expanded_\(suffix)")
 
+            // 4b. Expanding per-card refine in Result and collapsing Secondary Drawer MUST clear expandedRefineIndex
+            kb.debugExpandRefine(at: 0)
+            XCTAssertEqual(kb.debugExpandedRefineIndex, 0)
+            kb.debugTapToolsDrawerToggle()
+            XCTAssertFalse(kb.debugIsToolsDrawerExpanded)
+            XCTAssertNil(kb.debugExpandedRefineIndex, "Collapsing secondary drawer must clear per-card refine expansion")
+            kb.debugTapToolsDrawerToggle()
+            XCTAssertTrue(kb.debugIsToolsDrawerExpanded)
+
             // 5. Document switch MUST auto-collapse expanded drawer & clear stale result
             proxy.documentIdentifier = UUID()
             kb.textDidChange(nil)
             kb.view.layoutIfNeeded()
             XCTAssertTrue(kb.debugIsPanelIdle)
             XCTAssertFalse(kb.debugIsToolsDrawerExpanded, "Conversation switch must auto-collapse secondary drawer")
+
+            // 5b. Live Draft Pulse appearance & disappearance on 375pt SE MUST NOT clip vertically!
+            proxy.insertText("电话发你 138-1234-5678")
+            kb.textDidChange(nil)
+            kb.view.layoutIfNeeded()
+            XCTAssertTrue(kb.debugIsDraftPulseBannerVisible)
+            assertNoClippingOrOverlap(in: kb, requireFullVerticalFit: true, context: "cuekey2_live_draft_pulse_appear_\(suffix)")
+            kb.debugTapClearInput()
+            kb.textDidChange(nil)
+            kb.view.layoutIfNeeded()
+            XCTAssertFalse(kb.debugIsDraftPulseBannerVisible)
+            assertNoClippingOrOverlap(in: kb, requireFullVerticalFit: true, context: "cuekey2_live_draft_pulse_clear_\(suffix)")
+
+            // 5c. Voice mode toggle in drawer MUST be blocked while voice channel is processing
+            kb.debugSetVoiceProcessing(mode: .polish)
+            kb.debugToggleVoiceModeInDrawer()
+            XCTAssertEqual(kb.debugSelectedVoiceMode, .polish, "Voice mode must not mutate while processing")
         }
 
         // 6. Trilingual 375pt visual & overlap check (zh-HK & en, expanded drawer)

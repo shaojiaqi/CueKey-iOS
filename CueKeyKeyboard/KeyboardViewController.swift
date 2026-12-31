@@ -1515,6 +1515,7 @@ public final class KeyboardViewController: UIInputViewController {
         case .error(let msg):
             // Reset to idle and show actionable floating Toast so primary keys are NEVER clipped!
             panelState = .idle
+            updateKeyboardHeightConstraint()
             updateTopBarAppearance()
             renderReplyIdle()
             let (actionTitle, actionHandler) = resolveToastAction(forError: msg)
@@ -1867,8 +1868,18 @@ public final class KeyboardViewController: UIInputViewController {
         }
 
         if updateHeight && wasHidden != tile.isHidden {
-            updateKeyboardHeightConstraint()
-            view.setNeedsLayout()
+            let nowDense = isCompactScreen && isIdleBannerStackDense()
+            if KeyboardDashboardPolicy.shouldReRenderOnDraftPulseVisibilityChange(
+                isCompactScreen: isCompactScreen,
+                wasDenseCompact: currentDraftTileDense,
+                nowDenseCompact: nowDense,
+                isHoldingVoiceButton: isHoldingVoiceButton
+            ) {
+                renderPanel()
+            } else {
+                updateKeyboardHeightConstraint()
+                view.setNeedsLayout()
+            }
         }
     }
 
@@ -2094,7 +2105,7 @@ public final class KeyboardViewController: UIInputViewController {
         scenarioBtn.titleLabel?.lineBreakMode = .byTruncatingTail
         scenarioBtn.accessibilityIdentifier = "cuekey_drawer_scenario_persona"
 
-        let langTitle = "\(strings.targetLangPrefix)·\(config.replyLanguage.shortBadge)"
+        let langTitle = "\(strings.targetLangPrefix)·\(config.replyLanguage.shortBadge(for: config.appLanguage))"
         let langBtn = makeUniformChipButton(
             symbol: CueKeySymbols.globeLang,
             title: langTitle,
@@ -2114,6 +2125,7 @@ public final class KeyboardViewController: UIInputViewController {
 
         // Row 2: Voice Direct/Polish + OCR/VL Toggle + Ask AI / Reply Mode
         let isVoiceDirect = (selectedVoiceMode == .direct)
+        let voiceBusy = isVoiceChannelBusy
         let voiceModeBtn = makeUniformChipButton(
             symbol: CueKeySymbols.mic,
             title: isVoiceDirect ? strings.drawerVoiceDirect : strings.drawerVoicePolish,
@@ -2121,6 +2133,8 @@ public final class KeyboardViewController: UIInputViewController {
             nested: !isVoiceDirect,
             action: #selector(handleToggleVoiceModeFromDrawer)
         )
+        voiceModeBtn.isEnabled = !voiceBusy
+        voiceModeBtn.alpha = voiceBusy ? 0.5 : 1.0
         voiceModeBtn.accessibilityIdentifier = "cuekey_drawer_voice_mode"
 
         let isCloudVL = (config.screenshotEngineMode == .alwaysCloudVL)
@@ -2276,6 +2290,8 @@ public final class KeyboardViewController: UIInputViewController {
         fallbackLabel.font = .systemFont(ofSize: 12, weight: .semibold)
         fallbackLabel.textColor = .white
         fallbackLabel.text = strings.actionReadClipboard
+        fallbackLabel.numberOfLines = 1
+        fallbackLabel.lineBreakMode = .byTruncatingTail
         let fallbackStack = UIStackView(arrangedSubviews: [fallbackIcon, fallbackLabel])
         fallbackStack.axis = .horizontal
         fallbackStack.alignment = .center
@@ -2299,6 +2315,8 @@ public final class KeyboardViewController: UIInputViewController {
         NSLayoutConstraint.activate([
             fallbackStack.centerXAnchor.constraint(equalTo: wrapper.centerXAnchor),
             fallbackStack.centerYAnchor.constraint(equalTo: wrapper.centerYAnchor),
+            fallbackStack.leadingAnchor.constraint(greaterThanOrEqualTo: wrapper.leadingAnchor, constant: 6),
+            fallbackStack.trailingAnchor.constraint(lessThanOrEqualTo: wrapper.trailingAnchor, constant: -6),
             pasteControl.topAnchor.constraint(equalTo: wrapper.topAnchor),
             pasteControl.bottomAnchor.constraint(equalTo: wrapper.bottomAnchor),
             pasteControl.leadingAnchor.constraint(equalTo: wrapper.leadingAnchor),
@@ -3094,7 +3112,7 @@ public final class KeyboardViewController: UIInputViewController {
         }
 
         // Collapsible refine drawer (uniform 30pt height, smooth edge fade)
-        if expandedRefineIndex == index && !activePack.quickRefines.isEmpty {
+        if isToolsDrawerExpanded && expandedRefineIndex == index && !activePack.quickRefines.isEmpty {
             let refineScroll = EdgeFadeScrollView()
             refineScroll.showsHorizontalScrollIndicator = false
             let refineStack = UIStackView()
@@ -3441,13 +3459,24 @@ public final class KeyboardViewController: UIInputViewController {
         }
     }
 
+    private var isVoiceChannelBusy: Bool {
+        let voiceState = latestVoiceState
+        let isRecording = isHoldingVoiceButton || (voiceState?.status == .recording && (voiceState?.isFresh(maxAgeSeconds: 15) == true))
+        let isProcessing = !isHoldingVoiceButton && voiceState?.status == .processing && (voiceState?.isFresh(maxAgeSeconds: 45) == true)
+        return !KeyboardDashboardPolicy.canToggleVoiceMode(isRecording: isRecording, isProcessing: isProcessing)
+    }
+
     @objc private func handleToggleToolsDrawer() {
+        guard !isHoldingVoiceButton else { return }
         lightHaptic.impactOccurred()
         if isPickerVisible {
             isPickerVisible = false
             isToolsDrawerExpanded = false
         } else {
             isToolsDrawerExpanded.toggle()
+        }
+        if KeyboardDashboardPolicy.shouldClearExpandedRefine(drawerExpanded: isToolsDrawerExpanded) {
+            expandedRefineIndex = nil
         }
         UIView.transition(
             with: contentStack,
@@ -3459,6 +3488,7 @@ public final class KeyboardViewController: UIInputViewController {
     }
 
     @objc private func handleToggleVoiceModeFromDrawer() {
+        guard !isVoiceChannelBusy else { return }
         lightHaptic.impactOccurred()
         selectedVoiceMode = (selectedVoiceMode == .direct) ? .polish : .direct
         renderPanel()
@@ -3532,7 +3562,7 @@ public final class KeyboardViewController: UIInputViewController {
         isPickerVisible = false
         applyThemeAndStrings()
         renderPanel()
-        showToast("已新建对象档案「\(rawContact)」", isError: false, isSuccess: true)
+        showToast(strings.formatProfileCreatedToast(name: rawContact), isError: false, isSuccess: true)
     }
 
     @objc private func handleOpenProfiles() {
@@ -4056,7 +4086,7 @@ public final class KeyboardViewController: UIInputViewController {
             return
         }
 
-        panelState = .loading(status: "正在按「\(refineLabel)」微调…", stagedJudge: resp.judge)
+        panelState = .loading(status: strings.formatLoadingRefining(label: refineLabel), stagedJudge: resp.judge)
         renderPanel()
 
         let requestDocId = activeDocumentId
@@ -4543,6 +4573,7 @@ public final class KeyboardViewController: UIInputViewController {
     var debugContextPickerButton: UIButton { contextPickerButton }
     var debugToolsDrawerToggleButton: UIButton { toolsDrawerToggleButton }
     var debugIsToolsDrawerExpanded: Bool { isToolsDrawerExpanded }
+    var debugExpandedRefineIndex: Int? { expandedRefineIndex }
     var debugScreenshotEngineMode: ScreenshotEngineMode { config.screenshotEngineMode }
     var debugSelectedVoiceMode: VoiceRelayMode { selectedVoiceMode }
     var debugIsDraftPulseBannerVisible: Bool {
@@ -4634,6 +4665,14 @@ public final class KeyboardViewController: UIInputViewController {
 
     func debugToggleVlEngineInDrawer() {
         handleToggleVlEngineFromDrawer()
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
+    }
+
+    func debugExpandRefine(at index: Int) {
+        let dummy = UIButton()
+        dummy.tag = index
+        handleToggleRefineRow(dummy)
         view.setNeedsLayout()
         view.layoutIfNeeded()
     }

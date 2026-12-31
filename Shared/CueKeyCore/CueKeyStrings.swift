@@ -103,8 +103,10 @@ public enum CueKeyStrings {
         public let drawerEngineVl: String
         public let drawerManageProfiles: String
         public let drawerQuickCreateProfileFormat: String
+        public let drawerProfileCreatedToastFormat: String
         public let drawerCustomRefineBtn: String
         public let drawerCustomRefineEmptyHint: String
+        public let loadingRefiningFormat: String
         public let drawerVlEnabledToast: String
         public let drawerOcrEnabledToast: String
         public let drawerVoiceDirectToast: String
@@ -119,6 +121,14 @@ public enum CueKeyStrings {
 
         public func formatQuickCreateProfile(name: String) -> String {
             String(format: drawerQuickCreateProfileFormat, name)
+        }
+
+        public func formatProfileCreatedToast(name: String) -> String {
+            String(format: drawerProfileCreatedToastFormat, name)
+        }
+
+        public func formatLoadingRefining(label: String) -> String {
+            String(format: loadingRefiningFormat, label)
         }
     }
 
@@ -209,8 +219,10 @@ public enum CueKeyStrings {
                 drawerEngineVl: "读屏·VL",
                 drawerManageProfiles: "新建 / 管理档案",
                 drawerQuickCreateProfileFormat: "建档「%@」",
+                drawerProfileCreatedToastFormat: "已新建对象档案「%@」",
                 drawerCustomRefineBtn: "提要求改",
                 drawerCustomRefineEmptyHint: "先在输入框写微调要求（如更委婉），再点「提要求改」",
+                loadingRefiningFormat: "正在按「%@」微调…",
                 drawerVlEnabledToast: "已切至云端 VL 读屏引擎",
                 drawerOcrEnabledToast: "已切至离线 OCR 优先引擎",
                 drawerVoiceDirectToast: "语音已切至直出模式",
@@ -304,8 +316,10 @@ public enum CueKeyStrings {
                 drawerEngineVl: "讀屏·VL",
                 drawerManageProfiles: "新建 / 管理檔案",
                 drawerQuickCreateProfileFormat: "建檔「%@」",
+                drawerProfileCreatedToastFormat: "已新建對象檔案「%@」",
                 drawerCustomRefineBtn: "提要求改",
                 drawerCustomRefineEmptyHint: "先喺輸入框寫微調要求（如更委婉），再點「提要求改」",
+                loadingRefiningFormat: "正在按「%@」微調…",
                 drawerVlEnabledToast: "已切換至雲端 VL 讀屏引擎",
                 drawerOcrEnabledToast: "已切換至離線 OCR 優先引擎",
                 drawerVoiceDirectToast: "語音已切換至直出模式",
@@ -399,8 +413,10 @@ public enum CueKeyStrings {
                 drawerEngineVl: "Cloud VL",
                 drawerManageProfiles: "New / Manage Profiles",
                 drawerQuickCreateProfileFormat: "Save \"%@\"",
+                drawerProfileCreatedToastFormat: "Saved profile \"%@\"",
                 drawerCustomRefineBtn: "Custom Edit",
                 drawerCustomRefineEmptyHint: "Type edit instructions in the box first, then tap Custom Edit",
+                loadingRefiningFormat: "Refining (%@)…",
                 drawerVlEnabledToast: "Switched to Cloud VL engine",
                 drawerOcrEnabledToast: "Switched to Offline OCR engine",
                 drawerVoiceDirectToast: "Voice switched to Direct",
