@@ -24,15 +24,34 @@ public enum CueKeyConstants {
         return defaultBroadcastBundleId
     }
 
-    public static func resolvedKeychainAccessGroup() -> String? {
-        guard let raw = Bundle.main.object(forInfoDictionaryKey: "CueKeyKeychainAccessGroup") as? String else {
-            return nil
-        }
+    /// Validates an explicit Apple Keychain Access Group string (`<10-char TeamID>.<suffix>`).
+    /// Rejects unexpanded Xcode variables (`$(...)`), empty prefixes (`.chat.jiaqi.cuekey.shared`
+    /// when `DEVELOPMENT_TEAM` is empty), and bare suffixes missing a Team ID prefix
+    /// (`chat.jiaqi.cuekey.shared` when `$(AppIdentifierPrefix)` expands to `""` in Info.plist),
+    /// preventing `errSecMissingEntitlement (-34018)` failures on Keychain IPC.
+    public static func normalizeKeychainAccessGroup(_ raw: String?) -> String? {
+        guard let raw else { return nil }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty || trimmed.contains("$(") {
             return nil
         }
+        guard let dotIndex = trimmed.firstIndex(of: ".") else {
+            return nil
+        }
+        let prefix = trimmed[..<dotIndex]
+        let suffix = trimmed[trimmed.index(after: dotIndex)...]
+        guard prefix.count == 10,
+              prefix.allSatisfy({ $0.isASCII && ($0.isUppercase || $0.isNumber) }),
+              !suffix.isEmpty,
+              !suffix.hasPrefix(".") else {
+            return nil
+        }
         return trimmed
+    }
+
+    public static func resolvedKeychainAccessGroup() -> String? {
+        let raw = Bundle.main.object(forInfoDictionaryKey: "CueKeyKeychainAccessGroup") as? String
+        return normalizeKeychainAccessGroup(raw)
     }
 }
 
@@ -283,84 +302,134 @@ public final class CueKeySharedStore: @unchecked Sendable {
 
     public static let sharedStateKeychainService = "chat.jiaqi.cuekey.sharedstate"
 
-    private let defaults: UserDefaults
-    private let hasAppGroupAccess: Bool
+    private let stateLock = NSLock()
+    private let dynamicSuiteName: String?
+    private let containerURLProvider: (@Sendable (String) -> URL?)?
+    private var defaultsStorage: UserDefaults
+    private var hasAppGroupAccessStorage: Bool
+    private var atomicStoreStorage: CueKeyAtomicFileStore?
     private let keychainFallback: KeychainSecretStore?
-    private let atomicStore: CueKeyAtomicFileStore?
+    /// Cross-process mirror (Shared Keychain in production; injectable in tests) used to guarantee
+    /// screenshot/live/diagnostic delivery even if App Group container access differs across targets
+    /// or fails transiently on a keyboard extension.
+    private let ipcMirror: SharedKeyValueMirror?
     private var encoder: JSONEncoder { JSONEncoder() }
     private var decoder: JSONDecoder { JSONDecoder() }
 
-    public init(suiteName: String = CueKeyConstants.appGroupId()) {
-        let containerURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: suiteName)
-        let groupAvailable = containerURL != nil
-        self.hasAppGroupAccess = groupAvailable
+    public init(
+        suiteName: String = CueKeyConstants.appGroupId(),
+        containerURLProvider: (@Sendable (String) -> URL?)? = nil,
+        sharedMirror: SharedKeyValueMirror? = nil
+    ) {
+        let provider: @Sendable (String) -> URL? = containerURLProvider ?? {
+            FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0)
+        }
+        self.dynamicSuiteName = suiteName
+        self.containerURLProvider = provider
+        let containerURL = provider(suiteName)
+        let mirror: SharedKeyValueMirror = sharedMirror ?? KeychainSecretStore(service: Self.sharedStateKeychainService)
+        self.ipcMirror = mirror
         if let containerURL, let suiteDefaults = UserDefaults(suiteName: suiteName) {
-            self.defaults = suiteDefaults
+            self.defaultsStorage = suiteDefaults
+            self.hasAppGroupAccessStorage = true
             self.keychainFallback = nil
-            self.atomicStore = CueKeyAtomicFileStore(
+            self.atomicStoreStorage = CueKeyAtomicFileStore(
                 baseDirectory: containerURL.appendingPathComponent("CueKeyIPC", isDirectory: true)
             )
         } else {
-            self.defaults = .standard
-            self.keychainFallback = KeychainSecretStore(service: Self.sharedStateKeychainService)
-            self.atomicStore = nil
+            self.defaultsStorage = .standard
+            self.hasAppGroupAccessStorage = false
+            self.keychainFallback = mirror as? KeychainSecretStore
+            self.atomicStoreStorage = nil
         }
     }
 
     public init(
         userDefaults: UserDefaults,
         keychainFallback: KeychainSecretStore? = nil,
-        ipcDirectory: URL? = nil
+        ipcDirectory: URL? = nil,
+        sharedMirror: SharedKeyValueMirror? = nil
     ) {
-        self.defaults = userDefaults
-        self.hasAppGroupAccess = (keychainFallback == nil)
+        self.dynamicSuiteName = nil
+        self.containerURLProvider = nil
+        self.defaultsStorage = userDefaults
+        self.hasAppGroupAccessStorage = (keychainFallback == nil)
         self.keychainFallback = keychainFallback
-        self.atomicStore = ipcDirectory.map { CueKeyAtomicFileStore(baseDirectory: $0) }
+        self.ipcMirror = sharedMirror ?? keychainFallback
+        self.atomicStoreStorage = ipcDirectory.map { CueKeyAtomicFileStore(baseDirectory: $0) }
+    }
+
+    private func resolveBackends() -> (defaults: UserDefaults, atomicStore: CueKeyAtomicFileStore?, hasAppGroupAccess: Bool) {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        if atomicStoreStorage == nil,
+           let suiteName = dynamicSuiteName,
+           let provider = containerURLProvider,
+           let containerURL = provider(suiteName) {
+            atomicStoreStorage = CueKeyAtomicFileStore(
+                baseDirectory: containerURL.appendingPathComponent("CueKeyIPC", isDirectory: true)
+            )
+            if let suiteDefaults = UserDefaults(suiteName: suiteName) {
+                defaultsStorage = suiteDefaults
+            }
+            hasAppGroupAccessStorage = true
+        }
+        return (defaultsStorage, atomicStoreStorage, hasAppGroupAccessStorage)
     }
 
     public var isUsingKeychainFallback: Bool {
-        !hasAppGroupAccess && keychainFallback != nil
+        let backends = resolveBackends()
+        return !backends.hasAppGroupAccess && (keychainFallback != nil || ipcMirror != nil)
     }
 
     public var isAppGroupAvailable: Bool {
-        hasAppGroupAccess && atomicStore != nil
+        let backends = resolveBackends()
+        return backends.hasAppGroupAccess && backends.atomicStore != nil
     }
 
     public var ipcDirectoryPath: String? {
-        atomicStore?.baseDirectory.path
+        resolveBackends().atomicStore?.baseDirectory.path
     }
 
     private func writeData(_ data: Data, forKey key: String) {
-        defaults.set(data, forKey: key)
-        if let fallback = keychainFallback {
-            fallback.saveData(data, account: key)
+        let backends = resolveBackends()
+        backends.defaults.set(data, forKey: key)
+        if !backends.hasAppGroupAccess || keychainFallback != nil {
+            ipcMirror?.saveData(data, account: key)
         }
     }
 
     private func readData(forKey key: String) -> Data? {
-        if let fallback = keychainFallback, let kcData = fallback.readData(account: key) {
-            return kcData
+        let backends = resolveBackends()
+        if (!backends.hasAppGroupAccess || keychainFallback != nil),
+           let mirrored = ipcMirror?.readData(account: key) {
+            return mirrored
         }
-        return defaults.data(forKey: key)
+        return backends.defaults.data(forKey: key)
     }
 
     private func writeString(_ value: String, forKey key: String) {
-        defaults.set(value, forKey: key)
-        if let fallback = keychainFallback {
-            fallback.saveSecret(value, account: key)
+        let backends = resolveBackends()
+        backends.defaults.set(value, forKey: key)
+        if (!backends.hasAppGroupAccess || keychainFallback != nil), let data = value.data(using: .utf8) {
+            ipcMirror?.saveData(data, account: key)
         }
     }
 
     private func readString(forKey key: String) -> String? {
-        if let fallback = keychainFallback, let kcStr = fallback.readSecret(account: key) {
-            return kcStr
+        let backends = resolveBackends()
+        if (!backends.hasAppGroupAccess || keychainFallback != nil),
+           let data = ipcMirror?.readData(account: key),
+           let str = String(data: data, encoding: .utf8) {
+            return str
         }
-        return defaults.string(forKey: key)
+        return backends.defaults.string(forKey: key)
     }
 
     private func removeValue(forKey key: String) {
-        defaults.removeObject(forKey: key)
-        keychainFallback?.deleteSecret(account: key)
+        let backends = resolveBackends()
+        backends.defaults.removeObject(forKey: key)
+        ipcMirror?.deleteSecret(account: key)
     }
 
     // MARK: Config & Profiles
@@ -479,13 +548,16 @@ public final class CueKeySharedStore: @unchecked Sendable {
         saveActiveScenarioPackId(bundle.activeScenarioPackId)
     }
 
-    // MARK: Shortcuts Screenshot Cache (Atomic File + Darwin Notify)
+    // MARK: Shortcuts Screenshot Cache (Triple-Channel: Atomic File + App Group Defaults + Shared Keychain + Darwin Notify)
 
     public func saveScreenshotCache(_ cache: SharedScreenshotCache, notify: Bool = true) {
-        if let atomicStore {
-            atomicStore.write(cache, fileName: AtomicFiles.screenshotCache)
-        } else if let data = try? encoder.encode(cache) {
-            writeData(data, forKey: Keys.screenshotCache)
+        let backends = resolveBackends()
+        if let atomicStore = backends.atomicStore {
+            _ = atomicStore.write(cache, fileName: AtomicFiles.screenshotCache)
+        }
+        if let data = try? encoder.encode(cache) {
+            backends.defaults.set(data, forKey: Keys.screenshotCache)
+            ipcMirror?.saveData(data, account: Keys.screenshotCache)
         }
         if notify {
             CueKeyDarwinNotifier.shared.post(.screenshotUpdated)
@@ -493,46 +565,76 @@ public final class CueKeySharedStore: @unchecked Sendable {
     }
 
     public func loadScreenshotCache() -> SharedScreenshotCache? {
-        if let atomicStore, let loaded = atomicStore.read(SharedScreenshotCache.self, fileName: AtomicFiles.screenshotCache) {
-            return loaded
+        let backends = resolveBackends()
+        var candidates: [SharedScreenshotCache] = []
+        if let atomicStore = backends.atomicStore,
+           let loaded = atomicStore.read(SharedScreenshotCache.self, fileName: AtomicFiles.screenshotCache) {
+            candidates.append(loaded)
         }
-        guard let data = readData(forKey: Keys.screenshotCache) else { return nil }
-        return try? decoder.decode(SharedScreenshotCache.self, from: data)
+        if let data = backends.defaults.data(forKey: Keys.screenshotCache),
+           let decoded = try? decoder.decode(SharedScreenshotCache.self, from: data) {
+            candidates.append(decoded)
+        }
+        if let mirroredData = ipcMirror?.readData(account: Keys.screenshotCache),
+           let decoded = try? decoder.decode(SharedScreenshotCache.self, from: mirroredData) {
+            candidates.append(decoded)
+        }
+        return candidates.max(by: { $0.capturedAtEpochMs < $1.capturedAtEpochMs })
     }
 
     public func clearScreenshotCache() {
-        atomicStore?.remove(fileName: AtomicFiles.screenshotCache)
-        removeValue(forKey: Keys.screenshotCache)
+        let backends = resolveBackends()
+        backends.atomicStore?.remove(fileName: AtomicFiles.screenshotCache)
+        backends.defaults.removeObject(forKey: Keys.screenshotCache)
+        ipcMirror?.deleteSecret(account: Keys.screenshotCache)
     }
 
     public func saveScreenshotConsumption(_ record: ScreenshotConsumptionRecord) {
-        if let atomicStore {
-            atomicStore.write(record, fileName: AtomicFiles.screenshotConsumption)
-        } else if let data = try? encoder.encode(record) {
-            writeData(data, forKey: Keys.screenshotConsumption)
+        let backends = resolveBackends()
+        if let atomicStore = backends.atomicStore {
+            _ = atomicStore.write(record, fileName: AtomicFiles.screenshotConsumption)
+        }
+        if let data = try? encoder.encode(record) {
+            backends.defaults.set(data, forKey: Keys.screenshotConsumption)
+            ipcMirror?.saveData(data, account: Keys.screenshotConsumption)
         }
     }
 
     public func loadScreenshotConsumption() -> ScreenshotConsumptionRecord? {
-        if let atomicStore, let loaded = atomicStore.read(ScreenshotConsumptionRecord.self, fileName: AtomicFiles.screenshotConsumption) {
-            return loaded
+        let backends = resolveBackends()
+        var candidates: [ScreenshotConsumptionRecord] = []
+        if let atomicStore = backends.atomicStore,
+           let loaded = atomicStore.read(ScreenshotConsumptionRecord.self, fileName: AtomicFiles.screenshotConsumption) {
+            candidates.append(loaded)
         }
-        guard let data = readData(forKey: Keys.screenshotConsumption) else { return nil }
-        return try? decoder.decode(ScreenshotConsumptionRecord.self, from: data)
+        if let data = backends.defaults.data(forKey: Keys.screenshotConsumption),
+           let decoded = try? decoder.decode(ScreenshotConsumptionRecord.self, from: data) {
+            candidates.append(decoded)
+        }
+        if let mirroredData = ipcMirror?.readData(account: Keys.screenshotConsumption),
+           let decoded = try? decoder.decode(ScreenshotConsumptionRecord.self, from: mirroredData) {
+            candidates.append(decoded)
+        }
+        return candidates.max(by: { $0.consumedAtEpochMs < $1.consumedAtEpochMs })
     }
 
     public func clearScreenshotConsumption() {
-        atomicStore?.remove(fileName: AtomicFiles.screenshotConsumption)
-        removeValue(forKey: Keys.screenshotConsumption)
+        let backends = resolveBackends()
+        backends.atomicStore?.remove(fileName: AtomicFiles.screenshotConsumption)
+        backends.defaults.removeObject(forKey: Keys.screenshotConsumption)
+        ipcMirror?.deleteSecret(account: Keys.screenshotConsumption)
     }
 
-    // MARK: ReplayKit Live Screen Snapshot (Atomic File + Darwin Notify)
+    // MARK: ReplayKit Live Screen Snapshot (Triple-Channel: Atomic File + App Group Defaults + Shared Keychain + Darwin Notify)
 
     public func saveLiveScreenSnapshot(_ snapshot: LiveScreenSnapshot, notify: Bool = true) {
-        if let atomicStore {
-            atomicStore.write(snapshot, fileName: AtomicFiles.liveScreenSnapshot)
-        } else if let data = try? encoder.encode(snapshot) {
-            writeData(data, forKey: Keys.liveScreenSnapshot)
+        let backends = resolveBackends()
+        if let atomicStore = backends.atomicStore {
+            _ = atomicStore.write(snapshot, fileName: AtomicFiles.liveScreenSnapshot)
+        }
+        if let data = try? encoder.encode(snapshot) {
+            backends.defaults.set(data, forKey: Keys.liveScreenSnapshot)
+            ipcMirror?.saveData(data, account: Keys.liveScreenSnapshot)
         }
         if notify {
             CueKeyDarwinNotifier.shared.post(.liveSnapshotUpdated)
@@ -540,19 +642,39 @@ public final class CueKeySharedStore: @unchecked Sendable {
     }
 
     public func loadLiveScreenSnapshot() -> LiveScreenSnapshot? {
-        if let atomicStore, let loaded = atomicStore.read(LiveScreenSnapshot.self, fileName: AtomicFiles.liveScreenSnapshot) {
-            return loaded
+        let backends = resolveBackends()
+        var candidates: [LiveScreenSnapshot] = []
+        if let atomicStore = backends.atomicStore,
+           let loaded = atomicStore.read(LiveScreenSnapshot.self, fileName: AtomicFiles.liveScreenSnapshot) {
+            candidates.append(loaded)
         }
-        guard let data = readData(forKey: Keys.liveScreenSnapshot) else { return nil }
-        return try? decoder.decode(LiveScreenSnapshot.self, from: data)
+        if let data = backends.defaults.data(forKey: Keys.liveScreenSnapshot),
+           let decoded = try? decoder.decode(LiveScreenSnapshot.self, from: data) {
+            candidates.append(decoded)
+        }
+        if let mirroredData = ipcMirror?.readData(account: Keys.liveScreenSnapshot),
+           let decoded = try? decoder.decode(LiveScreenSnapshot.self, from: mirroredData) {
+            candidates.append(decoded)
+        }
+        return candidates.max(by: { lhs, rhs in
+            let lhsTs = max(lhs.heartbeatAtEpochMs, lhs.updatedAtEpochMs)
+            let rhsTs = max(rhs.heartbeatAtEpochMs, rhs.updatedAtEpochMs)
+            if lhsTs != rhsTs {
+                return lhsTs < rhsTs
+            }
+            // If timestamps tie and one explicitly stopped broadcasting, prefer the stopped state.
+            return lhs.isBroadcasting && !rhs.isBroadcasting
+        })
     }
 
     // MARK: Voice Relay Handoff (Atomic File + Darwin Notify)
 
     public func saveVoiceRelayPayload(_ payload: VoiceRelayPayload, notify: Bool = true) {
-        if let atomicStore {
-            atomicStore.write(payload, fileName: AtomicFiles.voiceRelayPayload)
-        } else if let data = try? encoder.encode(payload) {
+        let backends = resolveBackends()
+        if let atomicStore = backends.atomicStore {
+            _ = atomicStore.write(payload, fileName: AtomicFiles.voiceRelayPayload)
+        }
+        if let data = try? encoder.encode(payload) {
             writeData(data, forKey: Keys.voiceRelayPayload)
         }
         if notify {
@@ -561,7 +683,9 @@ public final class CueKeySharedStore: @unchecked Sendable {
     }
 
     public func loadVoiceRelayPayload() -> VoiceRelayPayload? {
-        if let atomicStore, let loaded = atomicStore.read(VoiceRelayPayload.self, fileName: AtomicFiles.voiceRelayPayload) {
+        let backends = resolveBackends()
+        if let atomicStore = backends.atomicStore,
+           let loaded = atomicStore.read(VoiceRelayPayload.self, fileName: AtomicFiles.voiceRelayPayload) {
             return loaded
         }
         guard let data = readData(forKey: Keys.voiceRelayPayload) else { return nil }
@@ -577,15 +701,18 @@ public final class CueKeySharedStore: @unchecked Sendable {
     // MARK: No-Jump Background Voice IPC (Atomic Files + Darwin Notify)
 
     public func saveVoiceCommand(_ command: BackgroundVoiceCommand) {
-        if let atomicStore {
-            atomicStore.write(command, fileName: AtomicFiles.voiceCommand)
+        let backends = resolveBackends()
+        if let atomicStore = backends.atomicStore {
+            _ = atomicStore.write(command, fileName: AtomicFiles.voiceCommand)
         } else if let data = try? encoder.encode(command) {
             writeData(data, forKey: Keys.voiceCommand)
         }
     }
 
     public func loadVoiceCommand() -> BackgroundVoiceCommand? {
-        if let atomicStore, let loaded = atomicStore.read(BackgroundVoiceCommand.self, fileName: AtomicFiles.voiceCommand) {
+        let backends = resolveBackends()
+        if let atomicStore = backends.atomicStore,
+           let loaded = atomicStore.read(BackgroundVoiceCommand.self, fileName: AtomicFiles.voiceCommand) {
             return loaded
         }
         guard let data = readData(forKey: Keys.voiceCommand) else { return nil }
@@ -593,8 +720,9 @@ public final class CueKeySharedStore: @unchecked Sendable {
     }
 
     public func saveBackgroundVoiceState(_ state: BackgroundVoiceState, notify: Bool = true) {
-        if let atomicStore {
-            atomicStore.write(state, fileName: AtomicFiles.backgroundVoiceState)
+        let backends = resolveBackends()
+        if let atomicStore = backends.atomicStore {
+            _ = atomicStore.write(state, fileName: AtomicFiles.backgroundVoiceState)
         } else if let data = try? encoder.encode(state) {
             writeData(data, forKey: Keys.backgroundVoiceState)
         }
@@ -604,7 +732,9 @@ public final class CueKeySharedStore: @unchecked Sendable {
     }
 
     public func loadBackgroundVoiceState() -> BackgroundVoiceState? {
-        if let atomicStore, let loaded = atomicStore.read(BackgroundVoiceState.self, fileName: AtomicFiles.backgroundVoiceState) {
+        let backends = resolveBackends()
+        if let atomicStore = backends.atomicStore,
+           let loaded = atomicStore.read(BackgroundVoiceState.self, fileName: AtomicFiles.backgroundVoiceState) {
             return loaded
         }
         guard let data = readData(forKey: Keys.backgroundVoiceState) else { return nil }
@@ -618,15 +748,18 @@ public final class CueKeySharedStore: @unchecked Sendable {
     }
 
     public func saveBackgroundVoiceHeartbeat(_ heartbeat: BackgroundVoiceHeartbeat) {
-        if let atomicStore {
-            atomicStore.write(heartbeat, fileName: AtomicFiles.backgroundVoiceHeartbeat)
+        let backends = resolveBackends()
+        if let atomicStore = backends.atomicStore {
+            _ = atomicStore.write(heartbeat, fileName: AtomicFiles.backgroundVoiceHeartbeat)
         } else if let data = try? encoder.encode(heartbeat) {
             writeData(data, forKey: Keys.backgroundVoiceHeartbeat)
         }
     }
 
     public func loadBackgroundVoiceHeartbeat() -> BackgroundVoiceHeartbeat? {
-        if let atomicStore, let loaded = atomicStore.read(BackgroundVoiceHeartbeat.self, fileName: AtomicFiles.backgroundVoiceHeartbeat) {
+        let backends = resolveBackends()
+        if let atomicStore = backends.atomicStore,
+           let loaded = atomicStore.read(BackgroundVoiceHeartbeat.self, fileName: AtomicFiles.backgroundVoiceHeartbeat) {
             return loaded
         }
         guard let data = readData(forKey: Keys.backgroundVoiceHeartbeat) else { return nil }
@@ -634,45 +767,69 @@ public final class CueKeySharedStore: @unchecked Sendable {
     }
 
     public func saveKeyboardHiddenAtEpochMs(_ epochMs: Int64?) {
+        let backends = resolveBackends()
         if let epochMs {
-            if let atomicStore {
-                atomicStore.write(epochMs, fileName: AtomicFiles.keyboardHiddenAt)
+            if let atomicStore = backends.atomicStore {
+                _ = atomicStore.write(epochMs, fileName: AtomicFiles.keyboardHiddenAt)
             } else {
                 writeString(String(epochMs), forKey: Keys.keyboardHiddenAtEpochMs)
             }
         } else {
-            atomicStore?.remove(fileName: AtomicFiles.keyboardHiddenAt)
+            backends.atomicStore?.remove(fileName: AtomicFiles.keyboardHiddenAt)
             removeValue(forKey: Keys.keyboardHiddenAtEpochMs)
         }
     }
 
     public func loadKeyboardHiddenAtEpochMs() -> Int64? {
-        if let atomicStore {
+        let backends = resolveBackends()
+        if let atomicStore = backends.atomicStore {
             return atomicStore.read(Int64.self, fileName: AtomicFiles.keyboardHiddenAt)
         }
         guard let str = readString(forKey: Keys.keyboardHiddenAtEpochMs) else { return nil }
         return Int64(str)
     }
 
-    // MARK: Cross-Process Diagnostics (Producer-Isolated Atomic Files — Zero Cross-Process RMW Races)
+    // MARK: Cross-Process Diagnostics (Producer-Isolated Atomic Files + Mirror Reconciliation)
 
     public func loadIpcDiagnostics() -> CueKeyIpcDiagnostics {
-        var base: CueKeyIpcDiagnostics
-        if let atomicStore, let loaded = atomicStore.read(CueKeyIpcDiagnostics.self, fileName: AtomicFiles.ipcDiagnostics) {
-            base = loaded
-        } else if let data = readData(forKey: Keys.ipcDiagnostics),
-                  let decoded = try? decoder.decode(CueKeyIpcDiagnostics.self, from: data) {
-            base = decoded
-        } else {
-            base = CueKeyIpcDiagnostics()
+        let backends = resolveBackends()
+        var base = CueKeyIpcDiagnostics()
+
+        func merge(_ incoming: CueKeyIpcDiagnostics) {
+            if incoming.lastShortcutRunEpochMs >= base.lastShortcutRunEpochMs && incoming.lastShortcutRunEpochMs > 0 {
+                base.lastShortcutRunEpochMs = incoming.lastShortcutRunEpochMs
+                base.lastShortcutStatus = incoming.lastShortcutStatus
+            }
+            if incoming.lastLiveOcrEpochMs >= base.lastLiveOcrEpochMs && incoming.lastLiveOcrEpochMs > 0 {
+                base.lastLiveOcrEpochMs = incoming.lastLiveOcrEpochMs
+                base.lastLiveOcrLineCount = incoming.lastLiveOcrLineCount
+                base.lastLiveGatePassed = incoming.lastLiveGatePassed
+                base.lastLiveStatus = incoming.lastLiveStatus
+            }
+            if let err = incoming.lastVoiceError, !err.isEmpty {
+                base.lastVoiceError = err
+            }
         }
 
-        if let atomicStore {
-            if let sc = atomicStore.read(ShortcutDiagPayload.self, fileName: AtomicFiles.diagShortcut) {
+        if let data = backends.defaults.data(forKey: Keys.ipcDiagnostics),
+           let decoded = try? decoder.decode(CueKeyIpcDiagnostics.self, from: data) {
+            merge(decoded)
+        }
+        if let mirrored = ipcMirror?.readData(account: Keys.ipcDiagnostics),
+           let decoded = try? decoder.decode(CueKeyIpcDiagnostics.self, from: mirrored) {
+            merge(decoded)
+        }
+        if let atomicStore = backends.atomicStore {
+            if let loaded = atomicStore.read(CueKeyIpcDiagnostics.self, fileName: AtomicFiles.ipcDiagnostics) {
+                merge(loaded)
+            }
+            if let sc = atomicStore.read(ShortcutDiagPayload.self, fileName: AtomicFiles.diagShortcut),
+               sc.lastShortcutRunEpochMs >= base.lastShortcutRunEpochMs {
                 base.lastShortcutRunEpochMs = sc.lastShortcutRunEpochMs
                 base.lastShortcutStatus = sc.lastShortcutStatus
             }
-            if let lv = atomicStore.read(LiveDiagPayload.self, fileName: AtomicFiles.diagLive) {
+            if let lv = atomicStore.read(LiveDiagPayload.self, fileName: AtomicFiles.diagLive),
+               lv.lastLiveOcrEpochMs >= base.lastLiveOcrEpochMs {
                 base.lastLiveOcrEpochMs = lv.lastLiveOcrEpochMs
                 base.lastLiveOcrLineCount = lv.lastLiveOcrLineCount
                 base.lastLiveGatePassed = lv.lastLiveGatePassed
@@ -687,8 +844,9 @@ public final class CueKeySharedStore: @unchecked Sendable {
 
     /// Direct zero-read producer-isolated live diagnostic write (avoids reading 4 files every 2s during ReplayKit).
     public func saveLiveDiagnostics(epochMs: Int64, lineCount: Int, gatePassed: Bool, status: String) {
-        if let atomicStore {
-            atomicStore.write(
+        let backends = resolveBackends()
+        if let atomicStore = backends.atomicStore {
+            _ = atomicStore.write(
                 LiveDiagPayload(
                     lastLiveOcrEpochMs: epochMs,
                     lastLiveOcrLineCount: lineCount,
@@ -708,12 +866,13 @@ public final class CueKeySharedStore: @unchecked Sendable {
     }
 
     public func updateIpcDiagnostics(_ mutate: (inout CueKeyIpcDiagnostics) -> Void) {
+        let backends = resolveBackends()
         let before = loadIpcDiagnostics()
         var diag = before
         mutate(&diag)
-        if let atomicStore {
+        if let atomicStore = backends.atomicStore {
             if diag.lastShortcutRunEpochMs != before.lastShortcutRunEpochMs || diag.lastShortcutStatus != before.lastShortcutStatus {
-                atomicStore.write(
+                _ = atomicStore.write(
                     ShortcutDiagPayload(lastShortcutRunEpochMs: diag.lastShortcutRunEpochMs, lastShortcutStatus: diag.lastShortcutStatus),
                     fileName: AtomicFiles.diagShortcut
                 )
@@ -722,7 +881,7 @@ public final class CueKeySharedStore: @unchecked Sendable {
                 diag.lastLiveOcrLineCount != before.lastLiveOcrLineCount ||
                 diag.lastLiveGatePassed != before.lastLiveGatePassed ||
                 diag.lastLiveStatus != before.lastLiveStatus {
-                atomicStore.write(
+                _ = atomicStore.write(
                     LiveDiagPayload(
                         lastLiveOcrEpochMs: diag.lastLiveOcrEpochMs,
                         lastLiveOcrLineCount: diag.lastLiveOcrLineCount,
@@ -733,10 +892,12 @@ public final class CueKeySharedStore: @unchecked Sendable {
                 )
             }
             if diag.lastVoiceError != before.lastVoiceError {
-                atomicStore.write(VoiceDiagPayload(lastVoiceError: diag.lastVoiceError), fileName: AtomicFiles.diagVoice)
+                _ = atomicStore.write(VoiceDiagPayload(lastVoiceError: diag.lastVoiceError), fileName: AtomicFiles.diagVoice)
             }
-        } else if let data = try? encoder.encode(diag) {
-            writeData(data, forKey: Keys.ipcDiagnostics)
+        }
+        if let data = try? encoder.encode(diag) {
+            backends.defaults.set(data, forKey: Keys.ipcDiagnostics)
+            ipcMirror?.saveData(data, account: Keys.ipcDiagnostics)
         }
     }
 
@@ -751,13 +912,13 @@ public final class CueKeySharedStore: @unchecked Sendable {
         if let str = readString(forKey: Keys.keyboardHasFullAccess) {
             return str == "1"
         }
-        return defaults.bool(forKey: Keys.keyboardHasFullAccess)
+        return resolveBackends().defaults.bool(forKey: Keys.keyboardHasFullAccess)
     }
 
     public func lastRecordedKeyboardSeenEpochMs() -> Int64 {
         if let str = readString(forKey: Keys.keyboardLastSeenEpochMs), let val = Int64(str) {
             return val
         }
-        return Int64(defaults.double(forKey: Keys.keyboardLastSeenEpochMs))
+        return Int64(resolveBackends().defaults.double(forKey: Keys.keyboardLastSeenEpochMs))
     }
 }

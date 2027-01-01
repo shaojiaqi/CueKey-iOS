@@ -1,9 +1,17 @@
 import Foundation
 import Security
 
+/// Abstraction for lightweight cross-process key/value mirroring (backed by `KeychainSecretStore` in production
+/// and injectable in-memory doubles in unit tests).
+public protocol SharedKeyValueMirror: Sendable {
+    func readData(account: String) -> Data?
+    @discardableResult func saveData(_ data: Data, account: String) -> Bool
+    @discardableResult func deleteSecret(account: String) -> Bool
+}
+
 /// Encrypted Keychain storage for API keys shared across Main App & Keyboard Extension via Keychain Access Group.
 /// Security invariant: API keys are NEVER written to UserDefaults, plist, or backup JSON.
-public final class KeychainSecretStore: @unchecked Sendable {
+public final class KeychainSecretStore: SharedKeyValueMirror, @unchecked Sendable {
     public static let defaultService = "chat.jiaqi.cuekey.secrets"
     public static let apiKeyAccount = "primary_api_key"
     public static let jevApiKeyAccount = "jev_track_b_api_key"

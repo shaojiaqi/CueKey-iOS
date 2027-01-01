@@ -205,7 +205,7 @@ struct HomeTabView: View {
                         HStack {
                             Text("捷径: \(ageSec)秒前(\(cache.totalCharCount)字) · \(cache.detectedContactName ?? "聊天截图")")
                                 .font(.caption.bold())
-                                .foregroundStyle(cache.isFresh() ? .green : .secondary)
+                                .foregroundStyle(cache.isFresh(maxAgeSeconds: ScreenshotCacheGuard.activeMaxAgeSeconds) ? .green : .secondary)
                             Spacer()
                             Button(revealRecentCacheTranscript ? "隐藏内容" : "查看摘要") {
                                 revealRecentCacheTranscript.toggle()

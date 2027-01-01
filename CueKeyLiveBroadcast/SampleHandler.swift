@@ -203,6 +203,7 @@ public final class SampleHandler: RPBroadcastSampleHandler {
     }
 
     private func persistStoppedState(clearCapturedMessages: Bool) {
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
         stateLock.lock()
         broadcastGeneration &+= 1
         if clearCapturedMessages {
@@ -211,6 +212,7 @@ public final class SampleHandler: RPBroadcastSampleHandler {
         var next = currentSnapshot
         next.isBroadcasting = false
         next.heartbeatAtEpochMs = 0
+        next.updatedAtEpochMs = nowMs
         if clearCapturedMessages {
             next.recentOtherMessages = []
             next.formattedTranscript = ""
@@ -220,7 +222,7 @@ public final class SampleHandler: RPBroadcastSampleHandler {
         stateLock.unlock()
         sharedStore.saveLiveScreenSnapshot(next, notify: true)
         sharedStore.saveLiveDiagnostics(
-            epochMs: Int64(Date().timeIntervalSince1970 * 1000),
+            epochMs: nowMs,
             lineCount: 0,
             gatePassed: false,
             status: "已停止直播"

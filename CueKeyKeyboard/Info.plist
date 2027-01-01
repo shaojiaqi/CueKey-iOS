@@ -23,7 +23,7 @@
 	<key>CueKeyAppGroupId</key>
 	<string>$(CUEKEY_APP_GROUP)</string>
 	<key>CueKeyKeychainAccessGroup</key>
-	<string>$(AppIdentifierPrefix)$(CUEKEY_KEYCHAIN_GROUP_SUFFIX)</string>
+	<string>$(DEVELOPMENT_TEAM).$(CUEKEY_KEYCHAIN_GROUP_SUFFIX)</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>NSExtension</key>

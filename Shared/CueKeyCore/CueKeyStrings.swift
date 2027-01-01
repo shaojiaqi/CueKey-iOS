@@ -115,6 +115,14 @@ public enum CueKeyStrings {
         public let actionIcebreakerShort: String
         public let btnRefineShort: String
 
+        // CUEKEY-7: Full Access & 3-Key Layout Cache Guidance (trilingual)
+        public let fullAccessBannerCompactText: String
+        public let noFullAccessReadScreenError: String
+        public let noFullAccessActionTitle: String
+        public let noScreenshotOrLiveCacheError: String
+        public let primaryReadScreenNoFullAccessSub: String
+        public let primaryReadScreenNoFullAccessBadge: String
+
         public func formatVoiceReadySubtitle(timeoutSeconds: Int) -> String {
             String(format: voiceReadyIdleFormat, timeoutSeconds)
         }
@@ -229,7 +237,13 @@ public enum CueKeyStrings {
                 drawerVoicePolishToast: "语音已切至第一人称润色模式",
                 actionDraftCheckShort: "体检草稿",
                 actionIcebreakerShort: "破冰续聊",
-                btnRefineShort: "微调"
+                btnRefineShort: "微调",
+                fullAccessBannerCompactText: "未开「允许完全访问」，无法读捷径缓存与联网",
+                noFullAccessReadScreenError: "请先在 系统设置 → 键盘 → CueKey 开启「允许完全访问」，否则无法读取捷径缓存与联网。",
+                noFullAccessActionTitle: "去开启",
+                noScreenshotOrLiveCacheError: "暂未读取到截图或直播屏缓存，请先轻点背面截屏、开启直播，或点右上角「工具」里的读剪贴板。",
+                primaryReadScreenNoFullAccessSub: "请先在系统设置开启「允许完全访问」",
+                primaryReadScreenNoFullAccessBadge: "需授权"
             )
         case .zhHK:
             return Pack(
@@ -326,7 +340,13 @@ public enum CueKeyStrings {
                 drawerVoicePolishToast: "語音已切換至第一人稱潤飾模式",
                 actionDraftCheckShort: "體檢草稿",
                 actionIcebreakerShort: "破冰續聊",
-                btnRefineShort: "微調"
+                btnRefineShort: "微調",
+                fullAccessBannerCompactText: "未開「允許完全取用」，無法讀捷徑快取與聯網",
+                noFullAccessReadScreenError: "請先喺 系統設定 → 鍵盤 → CueKey 開啟「允許完全取用」，否則無法讀取捷徑快取與聯網。",
+                noFullAccessActionTitle: "去開啟",
+                noScreenshotOrLiveCacheError: "暫未讀取到截圖或直播畫面快取，請先輕點背面截圖、開啟直播，或點右上角「工具」裡的讀剪貼簿。",
+                primaryReadScreenNoFullAccessSub: "請先喺系統設定開啟「允許完全取用」",
+                primaryReadScreenNoFullAccessBadge: "需授權"
             )
         case .en:
             return Pack(
@@ -423,7 +443,13 @@ public enum CueKeyStrings {
                 drawerVoicePolishToast: "Voice switched to Polish",
                 actionDraftCheckShort: "Check Draft",
                 actionIcebreakerShort: "Icebreaker",
-                btnRefineShort: "Refine"
+                btnRefineShort: "Refine",
+                fullAccessBannerCompactText: "Allow Full Access OFF — enable for Shortcuts & AI",
+                noFullAccessReadScreenError: "Enable Allow Full Access in Settings → Keyboards → CueKey to read Shortcut cache and use AI.",
+                noFullAccessActionTitle: "Settings",
+                noScreenshotOrLiveCacheError: "No screenshot or live screen cache found. Capture via Back Tap, start Live Broadcast, or tap Clipboard in top-right Tools.",
+                primaryReadScreenNoFullAccessSub: "Enable Allow Full Access in Settings first",
+                primaryReadScreenNoFullAccessBadge: "Off"
             )
         }
     }

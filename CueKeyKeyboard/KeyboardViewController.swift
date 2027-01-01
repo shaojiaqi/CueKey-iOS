@@ -1545,6 +1545,9 @@ public final class KeyboardViewController: UIInputViewController {
 
     private func resolveToastAction(forError msg: String) -> (String?, (() -> Void)?) {
         let lower = msg.lowercased()
+        if lower.contains("允许完全访问") || lower.contains("允許完全取用") || lower.contains("allow full access") {
+            return (strings.noFullAccessActionTitle, { [weak self] in self?.handleOpenSettings() })
+        }
         if lower.contains("api key") || lower.contains("401") || lower.contains("密钥") || lower.contains("未配置") {
             return ("去配置", { [weak self] in self?.handleOpenSettings() })
         }
@@ -1595,7 +1598,8 @@ public final class KeyboardViewController: UIInputViewController {
             liveCapturedCount: liveCapturedCount,
             shotValidation: shotValidation,
             language: config.appLanguage,
-            strings: strings
+            strings: strings,
+            hasFullAccess: hasFullAccess
         )
         contentStack.addArrangedSubview(makePrimaryReadScreenKey(presentation: readPresentation, dense: denseCompact))
 
@@ -1736,13 +1740,13 @@ public final class KeyboardViewController: UIInputViewController {
         let label = UILabel()
         label.font = .systemFont(ofSize: 11.5, weight: .medium)
         label.textColor = theme.cautionText
-        label.text = "未开「允许完全访问」，开启后解锁 AI 研判"
+        label.text = strings.fullAccessBannerCompactText
         label.numberOfLines = 1
         label.lineBreakMode = .byTruncatingTail
 
         let openBtn = makeUniformChipButton(
             symbol: CueKeySymbols.settings,
-            title: "去开启",
+            title: strings.noFullAccessActionTitle,
             highlighted: false,
             action: #selector(handleOpenSettings)
         )
@@ -1901,7 +1905,7 @@ public final class KeyboardViewController: UIInputViewController {
         dense: Bool
     ) -> UIView {
         let tile = TactileControl()
-        let isAlert = (presentation.badge == .crossChatAlert || presentation.badge == .expiredAlert)
+        let isAlert = (presentation.badge == .crossChatAlert || presentation.badge == .expiredAlert || presentation.badge == .noFullAccessAlert)
         let tint: UIColor = isAlert ? theme.riskMid : theme.accent
         let normalBg: UIColor
         if isAlert {
@@ -1986,7 +1990,11 @@ public final class KeyboardViewController: UIInputViewController {
             let badgeLabel = UILabel()
             badgeLabel.font = .systemFont(ofSize: 11, weight: .semibold)
             badgeLabel.textColor = tint
-            badgeLabel.text = isAlert ? strings.primaryReadScreenAlertBadge : strings.primaryReadScreenReadyBadge
+            if presentation.badge == .noFullAccessAlert {
+                badgeLabel.text = strings.primaryReadScreenNoFullAccessBadge
+            } else {
+                badgeLabel.text = isAlert ? strings.primaryReadScreenAlertBadge : strings.primaryReadScreenReadyBadge
+            }
             badgeLabel.translatesAutoresizingMaskIntoConstraints = false
             badgeContainer.addSubview(badgeLabel)
             NSLayoutConstraint.activate([
@@ -3531,6 +3539,15 @@ public final class KeyboardViewController: UIInputViewController {
 
     @objc private func handlePrimaryCandidateSlotTap() {
         lightHaptic.impactOccurred()
+        guard hasFullAccess else {
+            showToast(
+                strings.noFullAccessReadScreenError,
+                isError: true,
+                actionTitle: strings.noFullAccessActionTitle,
+                actionHandler: { [weak self] in self?.handleOpenSettings() }
+            )
+            return
+        }
         let currentDocStr = currentDocumentIdString
         let validation = ScreenshotCacheGuard.validate(
             cache: sharedStore.loadScreenshotCache(),
@@ -3639,8 +3656,18 @@ public final class KeyboardViewController: UIInputViewController {
 
     @objc private func handleReadShortcutOrLive() {
         lightHaptic.impactOccurred()
-        // Always read fresh atomic JSON directly from App Group disk
+        guard hasFullAccess else {
+            showToast(
+                strings.noFullAccessReadScreenError,
+                isError: true,
+                actionTitle: strings.noFullAccessActionTitle,
+                actionHandler: { [weak self] in self?.handleOpenSettings() }
+            )
+            return
+        }
+        // Always read freshest snapshot across App Group atomic file, UserDefaults & shared Keychain mirror
         let liveSnapshot = sharedStore.loadLiveScreenSnapshot()
+        cachedLiveSnapshot = liveSnapshot
         if let snapshot = liveSnapshot, snapshot.isHeartbeatAlive() {
             if let latest = snapshot.latestOtherMessage, !latest.isEmpty {
                 applyContactAutoBinding(detectedName: snapshot.detectedContactName)
@@ -3656,10 +3683,14 @@ public final class KeyboardViewController: UIInputViewController {
         }
 
         let currentDocStr = currentDocumentIdString
+        let loadedCache = sharedStore.loadScreenshotCache()
+        let loadedConsumption = sharedStore.loadScreenshotConsumption()
+        cachedScreenshotCache = loadedCache
+        cachedScreenshotConsumption = loadedConsumption
         let validation = ScreenshotCacheGuard.validate(
-            cache: sharedStore.loadScreenshotCache(),
+            cache: loadedCache,
             currentDocumentId: currentDocStr,
-            lastConsumption: sharedStore.loadScreenshotConsumption(),
+            lastConsumption: loadedConsumption,
             maxAgeSeconds: ScreenshotCacheGuard.activeMaxAgeSeconds
         )
 
@@ -3697,7 +3728,7 @@ public final class KeyboardViewController: UIInputViewController {
             if diag.lastShortcutRunEpochMs > 0 && diag.lastShortcutStatus.hasPrefix("失败") {
                 showToast("快捷指令\(diag.lastShortcutStatus)", isError: true)
             } else {
-                showToast("暂未读取到截图或直播屏缓存，请先轻点背面截屏、开启直播或点右侧剪贴板。", isError: true)
+                showToast(strings.noScreenshotOrLiveCacheError, isError: true)
             }
         }
     }
@@ -4235,6 +4266,15 @@ public final class KeyboardViewController: UIInputViewController {
 
     @objc private func handleAskFromScreenshot() {
         lightHaptic.impactOccurred()
+        guard hasFullAccess else {
+            showToast(
+                strings.noFullAccessReadScreenError,
+                isError: true,
+                actionTitle: strings.noFullAccessActionTitle,
+                actionHandler: { [weak self] in self?.handleOpenSettings() }
+            )
+            return
+        }
         let currentDocStr = currentDocumentIdString
         let validation = ScreenshotCacheGuard.validate(
             cache: sharedStore.loadScreenshotCache(),
@@ -4259,7 +4299,7 @@ public final class KeyboardViewController: UIInputViewController {
         case .expired:
             showToast("上次截图已超过 1 分钟，请先轻点背面重新截屏当前对话", isError: true)
         case .missing:
-            panelState = .error("暂未找到最新快捷指令截图，请先触发背面轻点截屏。")
+            panelState = .error(strings.noScreenshotOrLiveCacheError)
             renderPanel()
         }
     }
@@ -4271,6 +4311,11 @@ public final class KeyboardViewController: UIInputViewController {
 
     private func runAskAiTurn(question: String, sourceTag: String) {
         guard !isSecureFieldActive else { return }
+        guard hasFullAccess else {
+            panelState = .error(strings.noFullAccessReadScreenError)
+            renderPanel()
+            return
+        }
         let apiKey = secretStore.readPrimaryApiKey()
         guard !apiKey.isEmpty else {
             panelState = .error(strings.noApiKeyWarning)
@@ -4454,6 +4499,11 @@ public final class KeyboardViewController: UIInputViewController {
         avoidReplies: [String] = []
     ) {
         guard !isSecureFieldActive else { return }
+        guard hasFullAccess else {
+            panelState = .error(strings.noFullAccessReadScreenError)
+            renderPanel()
+            return
+        }
         let apiKey = secretStore.readPrimaryApiKey()
         guard !apiKey.isEmpty else {
             panelState = .error(strings.noApiKeyWarning)

@@ -151,7 +151,7 @@ public final class CueKeyAtomicFileStore: @unchecked Sendable {
     public init(baseDirectory: URL, fileManager: FileManager = .default) {
         self.baseDirectory = baseDirectory
         self.fileManager = fileManager
-        try? fileManager.createDirectory(at: baseDirectory, withIntermediateDirectories: true)
+        ensureAccessibleDirectory()
     }
 
     public static func appGroupIPCStore(appGroupId: String = CueKeyConstants.appGroupId()) -> CueKeyAtomicFileStore? {
@@ -166,6 +166,18 @@ public final class CueKeyAtomicFileStore: @unchecked Sendable {
         baseDirectory.appendingPathComponent(name, isDirectory: false)
     }
 
+    private func ensureAccessibleDirectory() {
+        #if os(iOS)
+        let attributes: [FileAttributeKey: Any] = [
+            .protectionKey: FileProtectionType.completeUntilFirstUserAuthentication
+        ]
+        try? fileManager.createDirectory(at: baseDirectory, withIntermediateDirectories: true, attributes: attributes)
+        try? fileManager.setAttributes(attributes, ofItemAtPath: baseDirectory.path)
+        #else
+        try? fileManager.createDirectory(at: baseDirectory, withIntermediateDirectories: true)
+        #endif
+    }
+
     @discardableResult
     public func write<T: Encodable>(_ value: T, fileName: String) -> Bool {
         let localEncoder = JSONEncoder()
@@ -173,8 +185,22 @@ public final class CueKeyAtomicFileStore: @unchecked Sendable {
         let url = fileURL(for: fileName)
         return ioQueue.sync(flags: .barrier) {
             do {
+                #if os(iOS)
+                let dirAttributes: [FileAttributeKey: Any] = [
+                    .protectionKey: FileProtectionType.completeUntilFirstUserAuthentication
+                ]
+                try fileManager.createDirectory(at: baseDirectory, withIntermediateDirectories: true, attributes: dirAttributes)
+                try? fileManager.setAttributes(dirAttributes, ofItemAtPath: baseDirectory.path)
+                do {
+                    try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                } catch {
+                    try data.write(to: url, options: [.atomic])
+                }
+                try? fileManager.setAttributes(dirAttributes, ofItemAtPath: url.path)
+                #else
                 try fileManager.createDirectory(at: baseDirectory, withIntermediateDirectories: true)
                 try data.write(to: url, options: [.atomic])
+                #endif
                 return true
             } catch {
                 return false
