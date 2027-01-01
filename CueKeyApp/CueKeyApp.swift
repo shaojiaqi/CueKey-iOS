@@ -39,6 +39,9 @@ struct CueKeyApp: App {
             }
             .environmentObject(appState)
             .preferredColorScheme(appState.preferredColorScheme)
+            .onChange(of: appState.selectedTab) { _, _ in
+                CueKeyKeyboardDismisser.dismiss()
+            }
             .onOpenURL { url in
                 appState.handleIncomingURL(url)
             }

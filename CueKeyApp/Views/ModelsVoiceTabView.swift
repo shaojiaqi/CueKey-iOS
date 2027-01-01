@@ -1,14 +1,40 @@
 import SwiftUI
+import UIKit
 import CueKeyCore
 
 struct ModelsVoiceTabView: View {
     @EnvironmentObject private var appState: AppStateStore
 
+    private enum Field: Hashable {
+        case primaryApiKey
+        case voiceHotwords
+        case baseUrl
+        case textModel
+        case fallbackTextModel
+        case visionModel
+        case asrModel
+        case jevBaseUrl
+        case jevModel
+        case jevApiKey
+    }
+
+    @FocusState private var focusedField: Field?
     @State private var testingConnection = false
     @State private var connectionResult: ConnectionTestResult?
     @State private var savedBanner = false
     @State private var showAdvancedModels = false
     @State private var pastedKeyHint: String?
+    @State private var showPrimaryApiKey = false
+    @State private var showJevApiKey = false
+    @State private var isEditingPrimaryApiKey = false
+    @State private var isEditingJevApiKey = false
+
+    private func dismissKeyboard() {
+        focusedField = nil
+        isEditingPrimaryApiKey = false
+        isEditingJevApiKey = false
+        CueKeyKeyboardDismisser.dismiss()
+    }
 
     var body: some View {
         NavigationStack {
@@ -18,6 +44,7 @@ struct ModelsVoiceTabView: View {
                     voiceEngineSection
                     advancedModelsSection
                 }
+                .scrollDismissesKeyboard(.interactively)
                 .onAppear {
                     #if DEBUG
                     if ProcessInfo.processInfo.arguments.contains("-cuekey-qa-scroll-voice") {
@@ -32,15 +59,41 @@ struct ModelsVoiceTabView: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存") {
+                        dismissKeyboard()
                         appState.saveConfig()
                         appState.saveSecrets()
                         savedBanner = true
                     }
                     .accessibilityIdentifier("cuekey_models_save_btn")
                 }
+                ToolbarItemGroup(placement: .keyboard) {
+                    if focusedField != nil {
+                        Spacer()
+                        Button(CueKeyFormatter.keyboardDoneTitle(for: appState.config.appLanguage)) {
+                            dismissKeyboard()
+                        }
+                        .fontWeight(.semibold)
+                        .accessibilityIdentifier("cuekey_models_keyboard_done_btn")
+                    }
+                }
+            }
+            .onChange(of: focusedField) { oldValue, newValue in
+                if oldValue == .primaryApiKey && newValue != .primaryApiKey {
+                    isEditingPrimaryApiKey = false
+                }
+                if oldValue == .jevApiKey && newValue != .jevApiKey {
+                    isEditingJevApiKey = false
+                }
+            }
+            .onChange(of: savedBanner) { _, isPresented in
+                if !isPresented {
+                    dismissKeyboard()
+                }
             }
             .alert("已保存", isPresented: $savedBanner) {
-                Button("好的", role: .cancel) {}
+                Button("好的", role: .cancel) {
+                    dismissKeyboard()
+                }
             } message: {
                 Text("模型配置已同步至 App Group，API Key 已加密存入 Keychain。")
             }
@@ -48,18 +101,84 @@ struct ModelsVoiceTabView: View {
     }
 
     private var providerPresetSection: some View {
-        Section {
+        let trimmedPrimaryKey = appState.primaryApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasPrimaryKey = !trimmedPrimaryKey.isEmpty
+        let showMaskedPrimaryKey = CueKeyFormatter.shouldShowMaskedApiKeyOverlay(
+            rawKey: appState.primaryApiKey,
+            isRevealed: showPrimaryApiKey,
+            isFocused: isEditingPrimaryApiKey || focusedField == .primaryApiKey
+        )
+
+        return Section {
             Button {
+                dismissKeyboard()
                 appState.applySiliconFlowPreset()
             } label: {
                 Label("一键填入硅基流动推荐配置", systemImage: "bolt.fill")
             }
 
             HStack(spacing: 8) {
-                SecureField("API Key（sk-...）", text: $appState.primaryApiKey)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                if appState.primaryApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Image(systemName: "key.fill")
+                    .font(.subheadline)
+                    .foregroundStyle(hasPrimaryKey ? Color.accentColor : Color.secondary)
+                    .accessibilityHidden(true)
+
+                Group {
+                    if showPrimaryApiKey {
+                        TextField(
+                            "API Key（sk-...）",
+                            text: $appState.primaryApiKey,
+                            prompt: Text("API Key（sk-...）").foregroundStyle(.secondary)
+                        )
+                        .focused($focusedField, equals: .primaryApiKey)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .font(.body.monospaced())
+                        .foregroundStyle(.primary)
+                        .submitLabel(.done)
+                        .onSubmit { dismissKeyboard() }
+                        .accessibilityIdentifier("cuekey_primary_api_key_plain_field")
+                    } else if showMaskedPrimaryKey {
+                        Button {
+                            isEditingPrimaryApiKey = true
+                            DispatchQueue.main.async {
+                                if isEditingPrimaryApiKey {
+                                    focusedField = .primaryApiKey
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Text(CueKeyFormatter.maskedApiKeyDisplay(appState.primaryApiKey))
+                                    .font(.body.monospaced())
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                Spacer(minLength: 0)
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("API Key 已填写，点按编辑")
+                        .accessibilityIdentifier("cuekey_primary_api_key_masked_display")
+                    } else {
+                        SecureField(
+                            "API Key（sk-...）",
+                            text: $appState.primaryApiKey,
+                            prompt: Text("API Key（sk-...）").foregroundStyle(.secondary)
+                        )
+                        .focused($focusedField, equals: .primaryApiKey)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .foregroundStyle(.primary)
+                        .submitLabel(.done)
+                        .onSubmit { dismissKeyboard() }
+                        .accessibilityIdentifier("cuekey_primary_api_key_secure_field")
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+
+                if !hasPrimaryKey {
                     Button("粘贴") {
                         let pasted = (UIPasteboard.general.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                         if !pasted.isEmpty {
@@ -69,15 +188,58 @@ struct ModelsVoiceTabView: View {
                         } else {
                             pastedKeyHint = "剪贴板为空，请先复制 API Key"
                         }
+                        dismissKeyboard()
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                     .fixedSize()
+                } else {
+                    Button {
+                        let wasFocused = (focusedField == .primaryApiKey)
+                        showPrimaryApiKey.toggle()
+                        if wasFocused {
+                            isEditingPrimaryApiKey = true
+                            DispatchQueue.main.async {
+                                if isEditingPrimaryApiKey {
+                                    focusedField = .primaryApiKey
+                                }
+                            }
+                        } else {
+                            isEditingPrimaryApiKey = false
+                        }
+                    } label: {
+                        Image(systemName: showPrimaryApiKey ? "eye.slash" : "eye")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .frame(width: 28, height: 32)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel(showPrimaryApiKey ? "隐藏 API Key" : "显示 API Key")
+                    .accessibilityIdentifier("cuekey_primary_api_key_toggle_visibility")
+
+                    Button {
+                        appState.primaryApiKey = ""
+                        appState.saveSecrets()
+                        pastedKeyHint = nil
+                        showPrimaryApiKey = false
+                        dismissKeyboard()
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .frame(width: 28, height: 32)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("清空 API Key")
+                    .accessibilityIdentifier("cuekey_primary_api_key_clear")
                 }
             }
+            .frame(minHeight: 36)
             .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
 
-            if appState.primaryApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if !hasPrimaryKey {
                 Link(destination: URL(string: "https://cloud.siliconflow.cn/account/ak")!) {
                     Label("30 秒免费领取硅基流动 API Key", systemImage: "arrow.up.right.square")
                         .font(.caption)
@@ -92,6 +254,7 @@ struct ModelsVoiceTabView: View {
 
             HStack {
                 Button {
+                    dismissKeyboard()
                     appState.saveConfig()
                     appState.saveSecrets()
                     testingConnection = true
@@ -115,7 +278,7 @@ struct ModelsVoiceTabView: View {
                         Label("测试连通性并自动保存", systemImage: "network")
                     }
                 }
-                .disabled(testingConnection || appState.primaryApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(testingConnection || !hasPrimaryKey)
 
                 if let res = connectionResult {
                     Spacer()
@@ -133,41 +296,159 @@ struct ModelsVoiceTabView: View {
     }
 
     private var advancedModelsSection: some View {
-        Section {
+        let hasJevKey = !appState.jevApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let showMaskedJevKey = CueKeyFormatter.shouldShowMaskedApiKeyOverlay(
+            rawKey: appState.jevApiKey,
+            isRevealed: showJevApiKey,
+            isFocused: isEditingJevApiKey || focusedField == .jevApiKey
+        )
+
+        return Section {
             DisclosureGroup("高级模型参数与双轨研判", isExpanded: $showAdvancedModels) {
                 TextField("Base URL", text: $appState.config.baseUrl)
+                    .focused($focusedField, equals: .baseUrl)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
+                    .submitLabel(.done)
+                    .onSubmit { dismissKeyboard() }
 
                 TextField("主文本模型", text: $appState.config.textModel)
+                    .focused($focusedField, equals: .textModel)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
+                    .submitLabel(.done)
+                    .onSubmit { dismissKeyboard() }
 
                 TextField("备用文本模型（429/5xx 自动降级）", text: $appState.config.fallbackTextModel)
+                    .focused($focusedField, equals: .fallbackTextModel)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
+                    .submitLabel(.done)
+                    .onSubmit { dismissKeyboard() }
 
                 TextField("云端视觉兜底模型（VL）", text: $appState.config.visionModel)
+                    .focused($focusedField, equals: .visionModel)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
+                    .submitLabel(.done)
+                    .onSubmit { dismissKeyboard() }
 
                 TextField("云端 ASR 模型", text: $appState.config.asrModel)
+                    .focused($focusedField, equals: .asrModel)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
+                    .submitLabel(.done)
+                    .onSubmit { dismissKeyboard() }
 
                 Toggle("关闭推理思考链（enable_thinking = false，加速出词）", isOn: $appState.config.disableThinking)
 
                 Toggle("启用 Track B · Jev /v1/systemone 研判", isOn: $appState.config.enableJevTrackB)
                 if appState.config.enableJevTrackB {
                     TextField("Jev Base URL", text: $appState.config.jevBaseUrl)
+                        .focused($focusedField, equals: .jevBaseUrl)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                        .submitLabel(.done)
+                        .onSubmit { dismissKeyboard() }
                     TextField("Jev Model", text: $appState.config.jevModel)
+                        .focused($focusedField, equals: .jevModel)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                    SecureField("Jev API Key（存入 Keychain）", text: $appState.jevApiKey)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
+                        .submitLabel(.done)
+                        .onSubmit { dismissKeyboard() }
+                    HStack(spacing: 8) {
+                        Group {
+                            if showJevApiKey {
+                                TextField(
+                                    "Jev API Key（存入 Keychain）",
+                                    text: $appState.jevApiKey,
+                                    prompt: Text("Jev API Key（存入 Keychain）").foregroundStyle(.secondary)
+                                )
+                                .focused($focusedField, equals: .jevApiKey)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .font(.body.monospaced())
+                                .foregroundStyle(.primary)
+                                .submitLabel(.done)
+                                .onSubmit { dismissKeyboard() }
+                            } else if showMaskedJevKey {
+                                Button {
+                                    isEditingJevApiKey = true
+                                    DispatchQueue.main.async {
+                                        if isEditingJevApiKey {
+                                            focusedField = .jevApiKey
+                                        }
+                                    }
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        Text(CueKeyFormatter.maskedApiKeyDisplay(appState.jevApiKey))
+                                            .font(.body.monospaced())
+                                            .foregroundStyle(.primary)
+                                            .lineLimit(1)
+                                            .truncationMode(.middle)
+                                        Spacer(minLength: 0)
+                                    }
+                                    .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.borderless)
+                            } else {
+                                SecureField(
+                                    "Jev API Key（存入 Keychain）",
+                                    text: $appState.jevApiKey,
+                                    prompt: Text("Jev API Key（存入 Keychain）").foregroundStyle(.secondary)
+                                )
+                                .focused($focusedField, equals: .jevApiKey)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .foregroundStyle(.primary)
+                                .submitLabel(.done)
+                                .onSubmit { dismissKeyboard() }
+                            }
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+
+                        if hasJevKey {
+                            Button {
+                                let wasFocused = (focusedField == .jevApiKey)
+                                showJevApiKey.toggle()
+                                if wasFocused {
+                                    isEditingJevApiKey = true
+                                    DispatchQueue.main.async {
+                                        if isEditingJevApiKey {
+                                            focusedField = .jevApiKey
+                                        }
+                                    }
+                                } else {
+                                    isEditingJevApiKey = false
+                                }
+                            } label: {
+                                Image(systemName: showJevApiKey ? "eye.slash" : "eye")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 28, height: 32)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel(showJevApiKey ? "隐藏 Jev API Key" : "显示 Jev API Key")
+
+                            Button {
+                                appState.jevApiKey = ""
+                                appState.saveSecrets()
+                                showJevApiKey = false
+                                dismissKeyboard()
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 28, height: 32)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel("清空 Jev API Key")
+                        }
+                    }
+                    .frame(minHeight: 36)
                 }
             }
         } header: {
@@ -211,12 +492,14 @@ struct ModelsVoiceTabView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 TextEditor(text: $appState.config.voiceHotwordsAndReplacements)
+                    .focused($focusedField, equals: .voiceHotwords)
                     .frame(minHeight: 54)
                     .accessibilityIdentifier("cuekey_voice_hotwords_editor")
             }
 
             HStack(spacing: 12) {
                 Button {
+                    dismissKeyboard()
                     appState.saveConfig()
                     appState.saveSecrets()
                     appState.activeVoiceRelayMode = .direct
@@ -234,6 +517,7 @@ struct ModelsVoiceTabView: View {
                 .accessibilityIdentifier("cuekey_voice_test_direct_btn")
 
                 Button {
+                    dismissKeyboard()
                     appState.saveConfig()
                     appState.saveSecrets()
                     appState.activeVoiceRelayMode = .polish

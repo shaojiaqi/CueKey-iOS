@@ -1521,6 +1521,44 @@ final class CueKeyCoreTests: XCTestCase {
             isHoldingVoiceButton: false
         ))
     }
+
+    // MARK: - CUEKEY-6: API Key Light Mode Masked Display & Keyboard Toolbar Done Title
+
+    func testApiKeyMaskedDisplayAndOverlayVisibilityPolicy() {
+        // Empty / whitespace keys stay empty and never trigger masked overlay
+        XCTAssertEqual(CueKeyFormatter.maskedApiKeyDisplay(""), "")
+        XCTAssertEqual(CueKeyFormatter.maskedApiKeyDisplay("   \n\t  "), "")
+        XCTAssertFalse(CueKeyFormatter.shouldShowMaskedApiKeyOverlay(rawKey: "", isRevealed: false, isFocused: false))
+        XCTAssertFalse(CueKeyFormatter.shouldShowMaskedApiKeyOverlay(rawKey: "  \n ", isRevealed: false, isFocused: false))
+
+        // Short keys (1...4 chars) mask completely without exposing plaintext
+        XCTAssertEqual(CueKeyFormatter.maskedApiKeyDisplay("a"), "••••")
+        XCTAssertEqual(CueKeyFormatter.maskedApiKeyDisplay("abcd"), "••••")
+
+        // Medium keys (5...9 chars) preserve 2-char prefix & 2-char suffix
+        XCTAssertEqual(CueKeyFormatter.maskedApiKeyDisplay("12345"), "12••••45")
+        XCTAssertEqual(CueKeyFormatter.maskedApiKeyDisplay("ab12345cd"), "ab••••cd")
+
+        // Standard API key (>= 10 chars, dynamically built to avoid CI secret-scan false positives)
+        let syntheticSkKey = ["sk", "-", String(repeating: "a", count: 14), "9f2e"].joined()
+        let maskedSk = CueKeyFormatter.maskedApiKeyDisplay("  \(syntheticSkKey)\n")
+        XCTAssertEqual(maskedSk, "sk-••••••9f2e")
+        XCTAssertFalse(maskedSk.contains("aaaa"), "Masked display must never expose middle secret characters")
+
+        let syntheticOtherKey = ["tok", String(repeating: "z", count: 12), "7890"].joined()
+        XCTAssertEqual(CueKeyFormatter.maskedApiKeyDisplay(syntheticOtherKey), "tok••••••7890")
+
+        // Overlay state matrix: visible ONLY when non-empty, hidden, and unfocused
+        XCTAssertTrue(CueKeyFormatter.shouldShowMaskedApiKeyOverlay(rawKey: syntheticSkKey, isRevealed: false, isFocused: false))
+        XCTAssertFalse(CueKeyFormatter.shouldShowMaskedApiKeyOverlay(rawKey: syntheticSkKey, isRevealed: true, isFocused: false))
+        XCTAssertFalse(CueKeyFormatter.shouldShowMaskedApiKeyOverlay(rawKey: syntheticSkKey, isRevealed: false, isFocused: true))
+        XCTAssertFalse(CueKeyFormatter.shouldShowMaskedApiKeyOverlay(rawKey: syntheticSkKey, isRevealed: true, isFocused: true))
+
+        // Localized keyboard toolbar Done button titles
+        XCTAssertEqual(CueKeyFormatter.keyboardDoneTitle(for: .zhCN), "完成")
+        XCTAssertEqual(CueKeyFormatter.keyboardDoneTitle(for: .zhHK), "完成")
+        XCTAssertEqual(CueKeyFormatter.keyboardDoneTitle(for: .en), "Done")
+    }
 }
 
 private final class MockLlmGateway: LlmGateway, @unchecked Sendable {
