@@ -817,7 +817,7 @@ public final class KeyboardViewController: UIInputViewController {
             // Keep Ask AI height rock-steady with Idle on compact screens (zero tab-switch height jump!)
             // and comfortably tall on large Pro Max screens.
             let askBase: CGFloat = isCompactScreen
-                ? max(snugIdleHeight, 304)
+                ? snugIdleHeight
                 : min(max(screenHeight * percent, 340), 400)
             targetHeight = min(askBase + quickSymbolExtra + (hasNoFullAccessBanner && !isCompactScreen ? 42 : 0), 478)
         } else {
@@ -1429,6 +1429,15 @@ public final class KeyboardViewController: UIInputViewController {
         currentDraftIconView = nil
         currentDraftTitleLabel = nil
         currentDraftSubLabel = nil
+        currentVoicePanelView = nil
+        currentVoiceActionButton = nil
+        currentVoiceIconView = nil
+        currentVoiceSpinner = nil
+        currentVoicePrimaryLabel = nil
+        currentVoiceStatusDot = nil
+        currentVoiceSubLabel = nil
+        currentVoiceWaveformView = nil
+        currentVoiceMicOffButton = nil
         streamingAskAiLabel = nil
         contentStack.arrangedSubviews.forEach { v in
             contentStack.removeArrangedSubview(v)
@@ -4793,11 +4802,13 @@ public final class KeyboardViewController: UIInputViewController {
         isHoldingVoiceButton = false
         isVoiceInCancelZone = false
         voicePressStartDate = nil
-        latestVoiceState = BackgroundVoiceState(
+        let resetVoiceState = BackgroundVoiceState(
             status: online ? .ready : .idle,
             mode: selectedVoiceMode,
             consumed: true
         )
+        sharedStore.saveBackgroundVoiceState(resetVoiceState, notify: false)
+        latestVoiceState = resetVoiceState
         debugSetIdle(hideToast: true)
     }
 

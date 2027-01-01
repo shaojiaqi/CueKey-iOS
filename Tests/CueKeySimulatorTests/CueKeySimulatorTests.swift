@@ -388,6 +388,10 @@ final class CueKeySimulatorTests: XCTestCase {
     }
 
     func testKeyboardHoldToTalk5VisualStatesAndGestureDecisionsAt375pt() {
+        let store = CueKeySharedStore()
+        defer {
+            store.saveBackgroundVoiceState(BackgroundVoiceState(status: .idle, mode: .polish, consumed: true), notify: false)
+        }
         for style in [UIUserInterfaceStyle.light, UIUserInterfaceStyle.dark] {
             let suffix = (style == .dark) ? "dark" : "light"
             let proxy = MockTextDocumentProxy()
@@ -2682,11 +2686,13 @@ final class CueKeySimulatorTests: XCTestCase {
 
     func testCueKey2ThreeKeyDashboardAndCollapsibleDrawerAt375pt() {
         let store = CueKeySharedStore()
+        store.saveBackgroundVoiceState(BackgroundVoiceState(status: .idle, mode: .polish, consumed: true), notify: false)
         defer {
             var resetCfg = store.loadConfig()
             resetCfg.appLanguage = .zhCN
             resetCfg.screenshotEngineMode = .offlineOcrFirst
             store.saveConfig(resetCfg)
+            store.saveBackgroundVoiceState(BackgroundVoiceState(status: .idle, mode: .polish, consumed: true), notify: false)
         }
 
         for style in [UIUserInterfaceStyle.light, UIUserInterfaceStyle.dark] {
@@ -2774,6 +2780,7 @@ final class CueKeySimulatorTests: XCTestCase {
             kb.debugSetVoiceProcessing(mode: .polish)
             kb.debugToggleVoiceModeInDrawer()
             XCTAssertEqual(kb.debugSelectedVoiceMode, .polish, "Voice mode must not mutate while processing")
+            store.saveBackgroundVoiceState(BackgroundVoiceState(status: .idle, mode: .polish, consumed: true), notify: false)
         }
 
         // 6. Trilingual 375pt visual & overlap check (zh-HK & en, expanded drawer)
