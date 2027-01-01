@@ -22,6 +22,7 @@ struct AppearanceSystemTabView: View {
                 diagnosticsSection
                 aboutAndSupportSection
             }
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle(appState.strings.tabSystem)
             .fileExporter(
                 isPresented: $showingExporter,
