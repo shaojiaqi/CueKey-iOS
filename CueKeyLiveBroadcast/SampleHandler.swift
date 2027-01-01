@@ -241,6 +241,9 @@ public final class SampleHandler: RPBroadcastSampleHandler {
             var next = self.currentSnapshot
             next.isBroadcasting = isBroadcasting
             next.heartbeatAtEpochMs = isBroadcasting ? nowMs : 0
+            if !isBroadcasting {
+                next.updatedAtEpochMs = nowMs
+            }
             self.currentSnapshot = next
             self.stateLock.unlock()
             self.sharedStore.saveLiveScreenSnapshot(next, notify: true)

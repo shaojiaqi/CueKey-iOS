@@ -13,6 +13,12 @@ public enum CueKeyKeyboardDismisser {
             from: nil,
             for: nil
         )
+        for scene in UIApplication.shared.connectedScenes {
+            guard let windowScene = scene as? UIWindowScene else { continue }
+            for window in windowScene.windows {
+                window.endEditing(true)
+            }
+        }
     }
 }
 

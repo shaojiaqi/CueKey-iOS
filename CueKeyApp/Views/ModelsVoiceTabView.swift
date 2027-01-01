@@ -28,12 +28,32 @@ struct ModelsVoiceTabView: View {
     @State private var showJevApiKey = false
     @State private var isEditingPrimaryApiKey = false
     @State private var isEditingJevApiKey = false
+    @State private var pendingFocusField: Field?
 
     private func dismissKeyboard() {
+        pendingFocusField = nil
         focusedField = nil
         isEditingPrimaryApiKey = false
         isEditingJevApiKey = false
         CueKeyKeyboardDismisser.dismiss()
+    }
+
+    private func requestApiKeyFocus(_ field: Field) {
+        pendingFocusField = field
+        if field == .primaryApiKey {
+            isEditingPrimaryApiKey = true
+        } else if field == .jevApiKey {
+            isEditingJevApiKey = true
+        }
+        DispatchQueue.main.async {
+            guard pendingFocusField == field else { return }
+            focusedField = field
+            DispatchQueue.main.async {
+                if pendingFocusField == field {
+                    pendingFocusField = nil
+                }
+            }
+        }
     }
 
     var body: some View {
@@ -77,18 +97,29 @@ struct ModelsVoiceTabView: View {
                     }
                 }
             }
-            .onChange(of: focusedField) { oldValue, newValue in
-                if oldValue == .primaryApiKey && newValue != .primaryApiKey {
+            .onChange(of: focusedField) { _, newValue in
+                if newValue == pendingFocusField {
+                    pendingFocusField = nil
+                }
+                if newValue != .primaryApiKey && pendingFocusField != .primaryApiKey {
                     isEditingPrimaryApiKey = false
                 }
-                if oldValue == .jevApiKey && newValue != .jevApiKey {
+                if newValue != .jevApiKey && pendingFocusField != .jevApiKey {
                     isEditingJevApiKey = false
                 }
             }
             .onChange(of: savedBanner) { _, isPresented in
                 if !isPresented {
                     dismissKeyboard()
+                    DispatchQueue.main.async {
+                        if focusedField == nil && pendingFocusField == nil {
+                            CueKeyKeyboardDismisser.dismiss()
+                        }
+                    }
                 }
+            }
+            .onDisappear {
+                dismissKeyboard()
             }
             .alert("已保存", isPresented: $savedBanner) {
                 Button("好的", role: .cancel) {
@@ -140,12 +171,7 @@ struct ModelsVoiceTabView: View {
                         .accessibilityIdentifier("cuekey_primary_api_key_plain_field")
                     } else if showMaskedPrimaryKey {
                         Button {
-                            isEditingPrimaryApiKey = true
-                            DispatchQueue.main.async {
-                                if isEditingPrimaryApiKey {
-                                    focusedField = .primaryApiKey
-                                }
-                            }
+                            requestApiKeyFocus(.primaryApiKey)
                         } label: {
                             HStack(spacing: 6) {
                                 Text(CueKeyFormatter.maskedApiKeyDisplay(appState.primaryApiKey))
@@ -195,15 +221,14 @@ struct ModelsVoiceTabView: View {
                     .fixedSize()
                 } else {
                     Button {
-                        let wasFocused = (focusedField == .primaryApiKey)
+                        let wasFocused = (focusedField == .primaryApiKey || pendingFocusField == .primaryApiKey)
+                        if wasFocused {
+                            pendingFocusField = .primaryApiKey
+                            isEditingPrimaryApiKey = true
+                        }
                         showPrimaryApiKey.toggle()
                         if wasFocused {
-                            isEditingPrimaryApiKey = true
-                            DispatchQueue.main.async {
-                                if isEditingPrimaryApiKey {
-                                    focusedField = .primaryApiKey
-                                }
-                            }
+                            requestApiKeyFocus(.primaryApiKey)
                         } else {
                             isEditingPrimaryApiKey = false
                         }
@@ -373,12 +398,7 @@ struct ModelsVoiceTabView: View {
                                 .onSubmit { dismissKeyboard() }
                             } else if showMaskedJevKey {
                                 Button {
-                                    isEditingJevApiKey = true
-                                    DispatchQueue.main.async {
-                                        if isEditingJevApiKey {
-                                            focusedField = .jevApiKey
-                                        }
-                                    }
+                                    requestApiKeyFocus(.jevApiKey)
                                 } label: {
                                     HStack(spacing: 6) {
                                         Text(CueKeyFormatter.maskedApiKeyDisplay(appState.jevApiKey))
@@ -410,15 +430,14 @@ struct ModelsVoiceTabView: View {
 
                         if hasJevKey {
                             Button {
-                                let wasFocused = (focusedField == .jevApiKey)
+                                let wasFocused = (focusedField == .jevApiKey || pendingFocusField == .jevApiKey)
+                                if wasFocused {
+                                    pendingFocusField = .jevApiKey
+                                    isEditingJevApiKey = true
+                                }
                                 showJevApiKey.toggle()
                                 if wasFocused {
-                                    isEditingJevApiKey = true
-                                    DispatchQueue.main.async {
-                                        if isEditingJevApiKey {
-                                            focusedField = .jevApiKey
-                                        }
-                                    }
+                                    requestApiKeyFocus(.jevApiKey)
                                 } else {
                                     isEditingJevApiKey = false
                                 }

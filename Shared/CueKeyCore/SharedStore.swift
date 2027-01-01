@@ -257,6 +257,7 @@ public final class CueKeySharedStore: @unchecked Sendable {
         static let scenarioPacks = "cuekey.v1.scenarioPacks"
         static let activeScenarioPackId = "cuekey.v1.activeScenarioPackId"
         static let screenshotCache = "cuekey.v1.screenshotCache"
+        static let screenshotCacheClearedAt = "cuekey.v1.screenshotCacheClearedAt"
         static let screenshotConsumption = "cuekey.v1.screenshotConsumption"
         static let liveScreenSnapshot = "cuekey.v1.liveScreenSnapshot"
         static let voiceRelayPayload = "cuekey.v1.voiceRelayPayload"
@@ -271,6 +272,7 @@ public final class CueKeySharedStore: @unchecked Sendable {
 
     private enum AtomicFiles {
         static let screenshotCache = "screenshot_cache.json"
+        static let screenshotCacheClearedAt = "screenshot_cleared_at.json"
         static let screenshotConsumption = "screenshot_consumption.json"
         static let liveScreenSnapshot = "live_snapshot.json"
         static let voiceRelayPayload = "voice_relay.json"
@@ -301,6 +303,9 @@ public final class CueKeySharedStore: @unchecked Sendable {
     }
 
     public static let sharedStateKeychainService = "chat.jiaqi.cuekey.sharedstate"
+    /// Upper byte bound for Keychain IPC mirror items so oversized OCR captures never bloat
+    /// `securityd` SQLite storage, trigger `errSecParam`, or spike `.appex` extension memory.
+    public static let maxKeychainMirrorBytes = 12_288
 
     private let stateLock = NSLock()
     private let dynamicSuiteName: String?
@@ -550,14 +555,119 @@ public final class CueKeySharedStore: @unchecked Sendable {
 
     // MARK: Shortcuts Screenshot Cache (Triple-Channel: Atomic File + App Group Defaults + Shared Keychain + Darwin Notify)
 
+    private func boundedMirrorData(for cache: SharedScreenshotCache) -> Data? {
+        guard let fullData = try? encoder.encode(cache) else { return nil }
+        if fullData.count <= Self.maxKeychainMirrorBytes {
+            return fullData
+        }
+        let cappedTimestamps = Array(cache.timestamps.suffix(12))
+        var maxChars = min(cache.transcript.count, 3_000)
+        while maxChars >= 64 {
+            let trimmed = SharedScreenshotCache(
+                transcript: String(cache.transcript.suffix(maxChars)),
+                detectedContactName: cache.detectedContactName.map { String($0.prefix(64)) },
+                timestamps: cappedTimestamps,
+                totalCharCount: cache.totalCharCount,
+                looksLikeImageHeavy: cache.looksLikeImageHeavy,
+                isGroupChat: cache.isGroupChat,
+                capturedAtEpochMs: cache.capturedAtEpochMs,
+                sourceLabel: cache.sourceLabel
+            )
+            if let encoded = try? encoder.encode(trimmed), encoded.count <= Self.maxKeychainMirrorBytes {
+                return encoded
+            }
+            if maxChars == 64 { break }
+            maxChars = max(64, maxChars * 2 / 3)
+        }
+        let minimal = SharedScreenshotCache(
+            transcript: String(cache.transcript.suffix(64)),
+            detectedContactName: cache.detectedContactName.map { String($0.prefix(32)) },
+            timestamps: [],
+            totalCharCount: cache.totalCharCount,
+            looksLikeImageHeavy: cache.looksLikeImageHeavy,
+            isGroupChat: cache.isGroupChat,
+            capturedAtEpochMs: cache.capturedAtEpochMs,
+            sourceLabel: cache.sourceLabel
+        )
+        return try? encoder.encode(minimal)
+    }
+
+    private func boundedMirrorData(for snapshot: LiveScreenSnapshot) -> Data? {
+        guard let fullData = try? encoder.encode(snapshot) else { return nil }
+        if fullData.count <= Self.maxKeychainMirrorBytes {
+            return fullData
+        }
+        let cappedMessages = snapshot.recentOtherMessages.suffix(6).map { String($0.suffix(300)) }
+        var maxChars = min(snapshot.formattedTranscript.count, 2_400)
+        while maxChars >= 64 {
+            let trimmed = LiveScreenSnapshot(
+                isBroadcasting: snapshot.isBroadcasting,
+                heartbeatAtEpochMs: snapshot.heartbeatAtEpochMs,
+                updatedAtEpochMs: snapshot.updatedAtEpochMs,
+                detectedContactName: snapshot.detectedContactName.map { String($0.prefix(64)) },
+                formattedTranscript: String(snapshot.formattedTranscript.suffix(maxChars)),
+                recentOtherMessages: cappedMessages,
+                isGroupChat: snapshot.isGroupChat
+            )
+            if let encoded = try? encoder.encode(trimmed), encoded.count <= Self.maxKeychainMirrorBytes {
+                return encoded
+            }
+            if maxChars == 64 { break }
+            maxChars = max(64, maxChars * 2 / 3)
+        }
+        let minimal = LiveScreenSnapshot(
+            isBroadcasting: snapshot.isBroadcasting,
+            heartbeatAtEpochMs: snapshot.heartbeatAtEpochMs,
+            updatedAtEpochMs: snapshot.updatedAtEpochMs,
+            detectedContactName: snapshot.detectedContactName.map { String($0.prefix(32)) },
+            formattedTranscript: String(snapshot.formattedTranscript.suffix(64)),
+            recentOtherMessages: Array(cappedMessages.suffix(3)),
+            isGroupChat: snapshot.isGroupChat
+        )
+        return try? encoder.encode(minimal)
+    }
+
+    private func loadScreenshotCacheClearedAtEpochMs(
+        backends: (defaults: UserDefaults, atomicStore: CueKeyAtomicFileStore?, hasAppGroupAccess: Bool)
+    ) -> Int64 {
+        var maxClearedAt: Int64 = 0
+        if let atomicStore = backends.atomicStore,
+           let val = atomicStore.read(Int64.self, fileName: AtomicFiles.screenshotCacheClearedAt) {
+            maxClearedAt = max(maxClearedAt, val)
+        }
+        if let str = backends.defaults.string(forKey: Keys.screenshotCacheClearedAt),
+           let val = Int64(str) {
+            maxClearedAt = max(maxClearedAt, val)
+        }
+        if let data = ipcMirror?.readData(account: Keys.screenshotCacheClearedAt),
+           let str = String(data: data, encoding: .utf8),
+           let val = Int64(str) {
+            maxClearedAt = max(maxClearedAt, val)
+        }
+        return maxClearedAt
+    }
+
+    private func clearScreenshotCacheTombstone(
+        backends: (defaults: UserDefaults, atomicStore: CueKeyAtomicFileStore?, hasAppGroupAccess: Bool)
+    ) {
+        backends.atomicStore?.remove(fileName: AtomicFiles.screenshotCacheClearedAt)
+        backends.defaults.removeObject(forKey: Keys.screenshotCacheClearedAt)
+        ipcMirror?.deleteSecret(account: Keys.screenshotCacheClearedAt)
+    }
+
     public func saveScreenshotCache(_ cache: SharedScreenshotCache, notify: Bool = true) {
         let backends = resolveBackends()
+        if loadScreenshotCacheClearedAtEpochMs(backends: backends) >= cache.capturedAtEpochMs {
+            clearScreenshotCacheTombstone(backends: backends)
+        }
         if let atomicStore = backends.atomicStore {
             _ = atomicStore.write(cache, fileName: AtomicFiles.screenshotCache)
         }
         if let data = try? encoder.encode(cache) {
             backends.defaults.set(data, forKey: Keys.screenshotCache)
-            ipcMirror?.saveData(data, account: Keys.screenshotCache)
+            if let mirrorData = boundedMirrorData(for: cache) {
+                ipcMirror?.saveData(mirrorData, account: Keys.screenshotCache)
+            }
         }
         if notify {
             CueKeyDarwinNotifier.shared.post(.screenshotUpdated)
@@ -566,6 +676,7 @@ public final class CueKeySharedStore: @unchecked Sendable {
 
     public func loadScreenshotCache() -> SharedScreenshotCache? {
         let backends = resolveBackends()
+        let maxClearedAt = loadScreenshotCacheClearedAtEpochMs(backends: backends)
         var candidates: [SharedScreenshotCache] = []
         if let atomicStore = backends.atomicStore,
            let loaded = atomicStore.read(SharedScreenshotCache.self, fileName: AtomicFiles.screenshotCache) {
@@ -579,14 +690,38 @@ public final class CueKeySharedStore: @unchecked Sendable {
            let decoded = try? decoder.decode(SharedScreenshotCache.self, from: mirroredData) {
             candidates.append(decoded)
         }
-        return candidates.max(by: { $0.capturedAtEpochMs < $1.capturedAtEpochMs })
+        guard let best = candidates.max(by: { lhs, rhs in
+            if lhs.capturedAtEpochMs != rhs.capturedAtEpochMs {
+                return lhs.capturedAtEpochMs < rhs.capturedAtEpochMs
+            }
+            return lhs.transcript.count < rhs.transcript.count
+        }) else {
+            return nil
+        }
+        if maxClearedAt > 0 && best.capturedAtEpochMs <= maxClearedAt {
+            return nil
+        }
+        return best
     }
 
     public func clearScreenshotCache() {
         let backends = resolveBackends()
+        let existingMaxCapturedAt = loadScreenshotCache()?.capturedAtEpochMs ?? 0
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let tombstone = max(existingMaxCapturedAt, nowMs)
+
         backends.atomicStore?.remove(fileName: AtomicFiles.screenshotCache)
         backends.defaults.removeObject(forKey: Keys.screenshotCache)
         ipcMirror?.deleteSecret(account: Keys.screenshotCache)
+
+        if let atomicStore = backends.atomicStore {
+            _ = atomicStore.write(tombstone, fileName: AtomicFiles.screenshotCacheClearedAt)
+        }
+        let tombstoneStr = String(tombstone)
+        backends.defaults.set(tombstoneStr, forKey: Keys.screenshotCacheClearedAt)
+        if let data = tombstoneStr.data(using: .utf8) {
+            ipcMirror?.saveData(data, account: Keys.screenshotCacheClearedAt)
+        }
     }
 
     public func saveScreenshotConsumption(_ record: ScreenshotConsumptionRecord) {
@@ -629,12 +764,18 @@ public final class CueKeySharedStore: @unchecked Sendable {
 
     public func saveLiveScreenSnapshot(_ snapshot: LiveScreenSnapshot, notify: Bool = true) {
         let backends = resolveBackends()
-        if let atomicStore = backends.atomicStore {
-            _ = atomicStore.write(snapshot, fileName: AtomicFiles.liveScreenSnapshot)
+        var normalized = snapshot
+        if !normalized.isBroadcasting && normalized.heartbeatAtEpochMs == 0 && normalized.updatedAtEpochMs == 0 {
+            normalized.updatedAtEpochMs = Int64(Date().timeIntervalSince1970 * 1000)
         }
-        if let data = try? encoder.encode(snapshot) {
+        if let atomicStore = backends.atomicStore {
+            _ = atomicStore.write(normalized, fileName: AtomicFiles.liveScreenSnapshot)
+        }
+        if let data = try? encoder.encode(normalized) {
             backends.defaults.set(data, forKey: Keys.liveScreenSnapshot)
-            ipcMirror?.saveData(data, account: Keys.liveScreenSnapshot)
+            if let mirrorData = boundedMirrorData(for: normalized) {
+                ipcMirror?.saveData(mirrorData, account: Keys.liveScreenSnapshot)
+            }
         }
         if notify {
             CueKeyDarwinNotifier.shared.post(.liveSnapshotUpdated)
@@ -663,7 +804,10 @@ public final class CueKeySharedStore: @unchecked Sendable {
                 return lhsTs < rhsTs
             }
             // If timestamps tie and one explicitly stopped broadcasting, prefer the stopped state.
-            return lhs.isBroadcasting && !rhs.isBroadcasting
+            if lhs.isBroadcasting != rhs.isBroadcasting {
+                return lhs.isBroadcasting && !rhs.isBroadcasting
+            }
+            return lhs.formattedTranscript.count < rhs.formattedTranscript.count
         })
     }
 

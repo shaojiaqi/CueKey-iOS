@@ -48,6 +48,10 @@ struct HomeTabView: View {
             .onAppear {
                 appState.refreshDiagnostics()
             }
+            .onDisappear {
+                isSandboxFocused = false
+                CueKeyKeyboardDismisser.dismiss()
+            }
             .onChange(of: scenePhase) { _, newPhase in
                 if newPhase == .active {
                     appState.refreshDiagnostics()

@@ -61,6 +61,9 @@ struct ProfilesTabView: View {
                     }
                 }
             }
+            .onDisappear {
+                dismissKeyboard()
+            }
             .sheet(isPresented: $showingAddPersona) {
                 addPersonaSheet
             }
