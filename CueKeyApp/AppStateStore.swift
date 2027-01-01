@@ -3,6 +3,25 @@ import SwiftUI
 import UIKit
 import CueKeyCore
 
+/// UIKit fallback helper to guarantee system keyboard dismissal from any SwiftUI Form, Alert, or Sheet.
+@MainActor
+public enum CueKeyKeyboardDismisser {
+    public static func dismiss() {
+        UIApplication.shared.sendAction(
+            #selector(UIResponder.resignFirstResponder),
+            to: nil,
+            from: nil,
+            for: nil
+        )
+        for scene in UIApplication.shared.connectedScenes {
+            guard let windowScene = scene as? UIWindowScene else { continue }
+            for window in windowScene.windows {
+                window.endEditing(true)
+            }
+        }
+    }
+}
+
 @MainActor
 public final class AppStateStore: ObservableObject {
     public let sharedStore: CueKeySharedStore

@@ -281,7 +281,7 @@ final class CueKeySimulatorTests: XCTestCase {
 
             // --- State 2: Floating Toast (Error Red-on-White & Success Dark-on-White) ---
             let contentFrameBeforeToast = kb.debugContentStackView.frame
-            kb.debugTriggerToast("暂未读取到截图或直播屏缓存，请先轻点背面截屏或点击右侧剪贴板。", isError: true)
+            kb.debugTriggerToast("暂未读取到截图或直播屏缓存，请先轻点背面截屏、开启直播，或点右上角「工具」里的读剪贴板。", isError: true)
             XCTAssertFalse(kb.debugToastContainerView.isHidden)
             XCTAssertEqual(kb.debugToastContainerView.alpha, 1.0, accuracy: 0.01)
             let errorBgAlpha = kb.debugToastContainerView.backgroundColor?.cgColor.alpha ?? 0
@@ -2801,5 +2801,39 @@ final class CueKeySimulatorTests: XCTestCase {
             assertNoClippingOrOverlap(in: kb, requireFullVerticalFit: true, context: "cuekey2_drawer_\(lang.rawValue)")
             captureKeyboardPNG(kb, name: "cuekey2_05_drawer_\(lang.rawValue.lowercased())")
         }
+    }
+
+    // MARK: - CUEKEY-7: No Full Access Read-Screen Guidance & 3-Key Layout Missing-Cache Copy
+
+    func testCueKey7NoFullAccessReadScreenShowsClearGuidanceInsteadOfMissingCache() {
+        let store = CueKeySharedStore()
+        defer { store.clearScreenshotCache() }
+        store.clearScreenshotCache()
+
+        let proxy = MockTextDocumentProxy()
+        let (_, kb, _) = makeHostedKeyboard(
+            width: 375,
+            screenHeight: 667,
+            style: .light,
+            hasFullAccess: false,
+            needsSwitchKey: true,
+            proxy: proxy
+        )
+
+        // When hasFullAccess == false, tapping Read Screen MUST guide user to enable Allow Full Access
+        // and NEVER misreport as "暂未读取到截图或直播屏缓存"!
+        kb.debugTriggerReadShortcutOrLive()
+        XCTAssertFalse(kb.debugToastContainerView.isHidden)
+        let noAccessToast = kb.debugCurrentToastText ?? ""
+        XCTAssertTrue(noAccessToast.contains("允许完全访问"), "Expected Full Access guidance toast, got: \(noAccessToast)")
+        XCTAssertFalse(noAccessToast.contains("暂未读取到截图"), "Must never misreport No Full Access as missing screenshot cache")
+
+        // When hasFullAccess == true and cache is genuinely missing, toast must reference top-right Tools drawer, never "右侧剪贴板"
+        kb.debugHasFullAccessOverride = true
+        kb.debugSetIdle(hideToast: true)
+        kb.debugTriggerReadShortcutOrLive()
+        let missingToast = kb.debugCurrentToastText ?? ""
+        XCTAssertTrue(missingToast.contains("右上角「工具」"), "Expected top-right Tools clipboard hint, got: \(missingToast)")
+        XCTAssertFalse(missingToast.contains("右侧剪贴板"), "Obsolete '右侧剪贴板' copy must be removed")
     }
 }

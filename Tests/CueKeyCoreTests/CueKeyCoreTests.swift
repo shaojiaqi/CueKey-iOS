@@ -1521,6 +1521,433 @@ final class CueKeyCoreTests: XCTestCase {
             isHoldingVoiceButton: false
         ))
     }
+
+    // MARK: - CUEKEY-6: API Key Light Mode Masked Display & Keyboard Toolbar Done Title
+
+    func testApiKeyMaskedDisplayAndOverlayVisibilityPolicy() {
+        // Empty / whitespace keys stay empty and never trigger masked overlay
+        XCTAssertEqual(CueKeyFormatter.maskedApiKeyDisplay(""), "")
+        XCTAssertEqual(CueKeyFormatter.maskedApiKeyDisplay("   \n\t  "), "")
+        XCTAssertFalse(CueKeyFormatter.shouldShowMaskedApiKeyOverlay(rawKey: "", isRevealed: false, isFocused: false))
+        XCTAssertFalse(CueKeyFormatter.shouldShowMaskedApiKeyOverlay(rawKey: "  \n ", isRevealed: false, isFocused: false))
+
+        // Short keys (1...4 chars) mask completely without exposing plaintext
+        XCTAssertEqual(CueKeyFormatter.maskedApiKeyDisplay("a"), "••••")
+        XCTAssertEqual(CueKeyFormatter.maskedApiKeyDisplay("abcd"), "••••")
+
+        // Medium keys (5...9 chars) preserve 2-char prefix & 2-char suffix
+        XCTAssertEqual(CueKeyFormatter.maskedApiKeyDisplay("12345"), "12••••45")
+        XCTAssertEqual(CueKeyFormatter.maskedApiKeyDisplay("ab12345cd"), "ab••••cd")
+
+        // Standard API key (>= 10 chars, dynamically built to avoid CI secret-scan false positives)
+        let syntheticSkKey = ["sk", "-", String(repeating: "a", count: 14), "9f2e"].joined()
+        let maskedSk = CueKeyFormatter.maskedApiKeyDisplay("  \(syntheticSkKey)\n")
+        XCTAssertEqual(maskedSk, "sk-••••••9f2e")
+        XCTAssertFalse(maskedSk.contains("aaaa"), "Masked display must never expose middle secret characters")
+
+        let syntheticOtherKey = ["tok", String(repeating: "z", count: 12), "7890"].joined()
+        XCTAssertEqual(CueKeyFormatter.maskedApiKeyDisplay(syntheticOtherKey), "tok••••••7890")
+
+        // Overlay state matrix: visible ONLY when non-empty, hidden, and unfocused
+        XCTAssertTrue(CueKeyFormatter.shouldShowMaskedApiKeyOverlay(rawKey: syntheticSkKey, isRevealed: false, isFocused: false))
+        XCTAssertFalse(CueKeyFormatter.shouldShowMaskedApiKeyOverlay(rawKey: syntheticSkKey, isRevealed: true, isFocused: false))
+        XCTAssertFalse(CueKeyFormatter.shouldShowMaskedApiKeyOverlay(rawKey: syntheticSkKey, isRevealed: false, isFocused: true))
+        XCTAssertFalse(CueKeyFormatter.shouldShowMaskedApiKeyOverlay(rawKey: syntheticSkKey, isRevealed: true, isFocused: true))
+
+        // Localized keyboard toolbar Done button titles
+        XCTAssertEqual(CueKeyFormatter.keyboardDoneTitle(for: .zhCN), "完成")
+        XCTAssertEqual(CueKeyFormatter.keyboardDoneTitle(for: .zhHK), "完成")
+        XCTAssertEqual(CueKeyFormatter.keyboardDoneTitle(for: .en), "Done")
+    }
+
+    // MARK: - CUEKEY-7: Cross-Process Shortcut Cache Bridge, Keychain Group Validation & Full Access Guards
+
+    func testCueKey7CrossProcessTripleChannelShortcutCacheBridgeAndSplitBrainRecovery() {
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let dirApp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CueKey7AppIPC-\(UUID().uuidString)", isDirectory: true)
+        let dirBrokenFile = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CueKey7BrokenFile-\(UUID().uuidString)")
+        defer {
+            try? FileManager.default.removeItem(at: dirApp)
+            try? FileManager.default.removeItem(at: dirBrokenFile)
+        }
+        // Create a regular file at dirBrokenFile so creating/writing inside it as a directory fails.
+        FileManager.default.createFile(atPath: dirBrokenFile.path, contents: Data("blocker".utf8))
+
+        let suiteApp = "chat.jiaqi.cuekey.test.app.\(UUID().uuidString)"
+        let suiteKeyboard = "chat.jiaqi.cuekey.test.kb.\(UUID().uuidString)"
+        let udApp = UserDefaults(suiteName: suiteApp)!
+        let udKeyboard = UserDefaults(suiteName: suiteKeyboard)!
+        defer {
+            udApp.removePersistentDomain(forName: suiteApp)
+            udKeyboard.removePersistentDomain(forName: suiteKeyboard)
+        }
+
+        let sharedMirror = InMemorySharedKeyValueMirror()
+
+        // Scenario 1: Split-brain App Group (Main App has App Group container dirApp, Keyboard has nil container & isolated defaults)
+        let appStore = CueKeySharedStore(
+            userDefaults: udApp,
+            keychainFallback: nil,
+            ipcDirectory: dirApp,
+            sharedMirror: sharedMirror
+        )
+        let keyboardStoreSplitBrain = CueKeySharedStore(
+            userDefaults: udKeyboard,
+            keychainFallback: nil,
+            ipcDirectory: nil,
+            sharedMirror: sharedMirror
+        )
+
+        let shot80 = SharedScreenshotCache(
+            transcript: "[对方] 今晚八点要不要一起去吃那家新开的日料，我刚看排队的人不多",
+            detectedContactName: nil,
+            totalCharCount: 80,
+            capturedAtEpochMs: nowMs - 7_000,
+            sourceLabel: "Shortcuts"
+        )
+        appStore.saveScreenshotCache(shot80, notify: false)
+
+        // Main App sees 80-char cache AND Keyboard (even without App Group atomic dir) MUST also read it via shared mirror!
+        XCTAssertEqual(appStore.loadScreenshotCache()?.totalCharCount, 80)
+        let kbLoaded = keyboardStoreSplitBrain.loadScreenshotCache()
+        XCTAssertEqual(kbLoaded?.totalCharCount, 80)
+        XCTAssertEqual(kbLoaded?.transcript, shot80.transcript)
+
+        // Validation in Keyboard MUST be .valid (never .missing!)
+        let validation = ScreenshotCacheGuard.validate(
+            cache: kbLoaded,
+            currentDocumentId: "whatsapp-doc-1",
+            lastConsumption: keyboardStoreSplitBrain.loadScreenshotConsumption(),
+            maxAgeSeconds: ScreenshotCacheGuard.activeMaxAgeSeconds
+        )
+        XCTAssertEqual(validation, .valid(shot80))
+
+        // Scenario 2: Atomic file write failure (unwritable path) still bridges via UserDefaults & shared mirror
+        let brokenAtomicAppStore = CueKeySharedStore(
+            userDefaults: udApp,
+            keychainFallback: nil,
+            ipcDirectory: dirBrokenFile,
+            sharedMirror: sharedMirror
+        )
+        let newerShot = SharedScreenshotCache(
+            transcript: "[对方] 我已经到楼下了，你下来吧",
+            detectedContactName: "林晚",
+            totalCharCount: 18,
+            capturedAtEpochMs: nowMs - 2_000,
+            sourceLabel: "Shortcuts"
+        )
+        brokenAtomicAppStore.saveScreenshotCache(newerShot, notify: false)
+
+        // Scenario 3: Newest-timestamp reconciliation across backends
+        // dirApp still holds older shot80 (t - 7s), while udApp & sharedMirror hold newerShot (t - 2s) -> freshest MUST win!
+        XCTAssertEqual(appStore.loadScreenshotCache()?.capturedAtEpochMs, newerShot.capturedAtEpochMs)
+        XCTAssertEqual(appStore.loadScreenshotCache()?.detectedContactName, "林晚")
+        XCTAssertEqual(keyboardStoreSplitBrain.loadScreenshotCache()?.capturedAtEpochMs, newerShot.capturedAtEpochMs)
+
+        // Scenario 4: clearScreenshotCache removes from ALL 3 channels (atomic + defaults + mirror) so stale data never resurrects
+        appStore.clearScreenshotCache()
+        XCTAssertNil(appStore.loadScreenshotCache())
+        XCTAssertNil(keyboardStoreSplitBrain.loadScreenshotCache())
+    }
+
+    func testCueKey7DynamicAppGroupContainerReProbeAfterLateMount() {
+        let lateContainerDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CueKey7LateMount-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: lateContainerDir) }
+
+        let suite = "chat.jiaqi.cuekey.test.latemount.\(UUID().uuidString)"
+        let cleanupDefaults = UserDefaults(suiteName: suite)
+        defer { cleanupDefaults?.removePersistentDomain(forName: suite) }
+
+        let mountedBox = LockedBox<URL?>(nil)
+        let emptyMirror = InMemorySharedKeyValueMirror()
+
+        // Simulate Keyboard extension initialized BEFORE App Group container is mounted
+        let kbStore = CueKeySharedStore(
+            suiteName: suite,
+            containerURLProvider: { _ in mountedBox.value },
+            sharedMirror: emptyMirror
+        )
+        XCTAssertFalse(kbStore.isAppGroupAvailable)
+        XCTAssertNil(kbStore.loadScreenshotCache())
+
+        // Main App writes directly to the App Group container's CueKeyIPC directory
+        let ipcDir = lateContainerDir.appendingPathComponent("CueKeyIPC", isDirectory: true)
+        let appAtomic = CueKeyAtomicFileStore(baseDirectory: ipcDir)
+        let fresh = SharedScreenshotCache(
+            transcript: "[对方] 刚发的截图你收到了吗",
+            detectedContactName: "好友",
+            totalCharCount: 15,
+            capturedAtEpochMs: Int64(Date().timeIntervalSince1970 * 1000) - 3_000
+        )
+        XCTAssertTrue(appAtomic.write(fresh, fileName: "screenshot_cache.json"))
+
+        // Once App Group container becomes available, kbStore self-heals on next read without recreation!
+        mountedBox.value = lateContainerDir
+        XCTAssertTrue(kbStore.isAppGroupAvailable)
+        XCTAssertEqual(kbStore.loadScreenshotCache()?.transcript, fresh.transcript)
+    }
+
+    func testCueKey7KeychainAccessGroupValidationRejectsUnprefixedInfoPlistValue() {
+        // Unexpanded or empty-prefix Info.plist values (e.g. broken $(AppIdentifierPrefix)) MUST return nil
+        XCTAssertNil(CueKeyConstants.normalizeKeychainAccessGroup(nil))
+        XCTAssertNil(CueKeyConstants.normalizeKeychainAccessGroup(""))
+        XCTAssertNil(CueKeyConstants.normalizeKeychainAccessGroup("chat.jiaqi.cuekey.shared"))
+        XCTAssertNil(CueKeyConstants.normalizeKeychainAccessGroup(".chat.jiaqi.cuekey.shared"))
+        XCTAssertNil(CueKeyConstants.normalizeKeychainAccessGroup("$(AppIdentifierPrefix)chat.jiaqi.cuekey.shared"))
+        XCTAssertNil(CueKeyConstants.normalizeKeychainAccessGroup("$(DEVELOPMENT_TEAM).chat.jiaqi.cuekey.shared"))
+        XCTAssertNil(CueKeyConstants.normalizeKeychainAccessGroup("abcde12345.chat.jiaqi.cuekey.shared"))
+
+        // Valid 10-char Apple Team ID prefix + suffix MUST pass
+        XCTAssertEqual(
+            CueKeyConstants.normalizeKeychainAccessGroup("A1B2C3D4E5.chat.jiaqi.cuekey.shared"),
+            "A1B2C3D4E5.chat.jiaqi.cuekey.shared"
+        )
+    }
+
+    func testCueKey7NoFullAccessPresentationAnd3KeyLayoutCopy() {
+        for lang in AppLanguage.allCases {
+            let pack = CueKeyStrings.forLanguage(lang)
+
+            // No Full Access presentation on Physical Key ① must surface explicit auth alert, never idle/missing
+            let noAccessPres = KeyboardDashboardPolicy.resolveReadScreenPresentation(
+                liveAlive: false,
+                liveCapturedCount: 0,
+                shotValidation: .missing,
+                language: lang,
+                strings: pack,
+                hasFullAccess: false
+            )
+            XCTAssertEqual(noAccessPres.badge, .noFullAccessAlert)
+            XCTAssertEqual(noAccessPres.subtitle, pack.primaryReadScreenNoFullAccessSub)
+            XCTAssertFalse(noAccessPres.isHighlighted)
+
+            // Missing-cache error copy must NEVER reference obsolete "右侧剪贴板" and must guide to Tools drawer
+            XCTAssertFalse(pack.noScreenshotOrLiveCacheError.contains("右侧剪贴板"))
+            XCTAssertFalse(pack.noFullAccessReadScreenError.isEmpty)
+            XCTAssertFalse(pack.fullAccessBannerCompactText.isEmpty)
+        }
+
+        let zh = CueKeyStrings.forLanguage(.zhCN)
+        XCTAssertTrue(zh.noFullAccessReadScreenError.contains("允许完全访问"))
+        XCTAssertTrue(zh.noScreenshotOrLiveCacheError.contains("右上角「工具」"))
+    }
+
+    func testCueKey7BlindReviewTombstonePreventsStaleResurrectionAcrossSplitBrainAndLateMount() {
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let dirApp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CueKey7TombstoneApp-\(UUID().uuidString)", isDirectory: true)
+        let lateContainer = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CueKey7TombstoneLate-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            try? FileManager.default.removeItem(at: dirApp)
+            try? FileManager.default.removeItem(at: lateContainer)
+        }
+
+        let suiteApp = "chat.jiaqi.cuekey.test.tombstone.app.\(UUID().uuidString)"
+        let suiteKb = "chat.jiaqi.cuekey.test.tombstone.kb.\(UUID().uuidString)"
+        let suiteLate = "chat.jiaqi.cuekey.test.tombstone.late.\(UUID().uuidString)"
+        let udApp = UserDefaults(suiteName: suiteApp)!
+        let udKb = UserDefaults(suiteName: suiteKb)!
+        let udLate = UserDefaults(suiteName: suiteLate)
+        defer {
+            udApp.removePersistentDomain(forName: suiteApp)
+            udKb.removePersistentDomain(forName: suiteKb)
+            udLate?.removePersistentDomain(forName: suiteLate)
+        }
+
+        let sharedMirror = InMemorySharedKeyValueMirror()
+        let appStore = CueKeySharedStore(userDefaults: udApp, keychainFallback: nil, ipcDirectory: dirApp, sharedMirror: sharedMirror)
+        let kbSplitStore = CueKeySharedStore(userDefaults: udKb, keychainFallback: nil, ipcDirectory: nil, sharedMirror: sharedMirror)
+
+        // 1. Main App writes shot1 -> Keyboard clears in split-brain mode -> Main App MUST NOT resurrect shot1 from local atomic/defaults!
+        let shot1 = SharedScreenshotCache(
+            transcript: "[对方] 旧消息不应该复活",
+            detectedContactName: "旧会话",
+            totalCharCount: 14,
+            capturedAtEpochMs: nowMs - 5_000
+        )
+        appStore.saveScreenshotCache(shot1, notify: false)
+        XCTAssertEqual(kbSplitStore.loadScreenshotCache()?.transcript, shot1.transcript)
+
+        kbSplitStore.clearScreenshotCache()
+        XCTAssertNil(kbSplitStore.loadScreenshotCache())
+        XCTAssertNil(appStore.loadScreenshotCache(), "Split-brain clearScreenshotCache() must prevent stale resurrection via atomic/defaults")
+
+        // 2. Subsequent fresh capture (newer timestamp) succeeds across both stores
+        let shot2 = SharedScreenshotCache(
+            transcript: "[对方] 全新截图消息",
+            detectedContactName: "新会话",
+            totalCharCount: 12,
+            capturedAtEpochMs: nowMs + 500
+        )
+        appStore.saveScreenshotCache(shot2, notify: false)
+        XCTAssertEqual(appStore.loadScreenshotCache()?.transcript, shot2.transcript)
+        XCTAssertEqual(kbSplitStore.loadScreenshotCache()?.transcript, shot2.transcript)
+
+        // 3. Backdated fixture written right after clearScreenshotCache() on same store clears tombstone cleanly
+        appStore.clearScreenshotCache()
+        XCTAssertNil(appStore.loadScreenshotCache())
+        let backdatedShot = SharedScreenshotCache(
+            transcript: "[对方] 回填测试样本",
+            detectedContactName: "测试",
+            totalCharCount: 12,
+            capturedAtEpochMs: nowMs - 3_000
+        )
+        appStore.saveScreenshotCache(backdatedShot, notify: false)
+        XCTAssertEqual(appStore.loadScreenshotCache()?.transcript, backdatedShot.transcript)
+
+        // 4. Late-mount App Group container after clearScreenshotCache() must NOT resurrect stale on-disk file
+        let lateIpcDir = lateContainer.appendingPathComponent("CueKeyIPC", isDirectory: true)
+        let staleDiskFile = CueKeyAtomicFileStore(baseDirectory: lateIpcDir)
+        let staleOnDisk = SharedScreenshotCache(
+            transcript: "[对方] 磁盘残留旧缓存",
+            detectedContactName: "残留",
+            totalCharCount: 13,
+            capturedAtEpochMs: nowMs - 8_000
+        )
+        XCTAssertTrue(staleDiskFile.write(staleOnDisk, fileName: "screenshot_cache.json"))
+
+        let mountedBox = LockedBox<URL?>(nil)
+        let lateMirror = InMemorySharedKeyValueMirror()
+        let lateStore = CueKeySharedStore(
+            suiteName: suiteLate,
+            containerURLProvider: { _ in mountedBox.value },
+            sharedMirror: lateMirror
+        )
+        lateStore.clearScreenshotCache()
+        mountedBox.value = lateContainer
+        XCTAssertTrue(lateStore.isAppGroupAvailable)
+        XCTAssertNil(lateStore.loadScreenshotCache(), "Late-mounted stale screenshot_cache.json must never resurrect after clearScreenshotCache()")
+    }
+
+    func testCueKey7BlindReviewKeychainMirrorSizeCapAndStoppedLiveSnapshotAntiResurrection() {
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let dirApp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CueKey7MirrorCapApp-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dirApp) }
+
+        let suiteApp = "chat.jiaqi.cuekey.test.cap.app.\(UUID().uuidString)"
+        let suiteKb = "chat.jiaqi.cuekey.test.cap.kb.\(UUID().uuidString)"
+        let udApp = UserDefaults(suiteName: suiteApp)!
+        let udKb = UserDefaults(suiteName: suiteKb)!
+        defer {
+            udApp.removePersistentDomain(forName: suiteApp)
+            udKb.removePersistentDomain(forName: suiteKb)
+        }
+
+        let sharedMirror = InMemorySharedKeyValueMirror()
+        let appStore = CueKeySharedStore(userDefaults: udApp, keychainFallback: nil, ipcDirectory: dirApp, sharedMirror: sharedMirror)
+        let kbSplitStore = CueKeySharedStore(userDefaults: udKb, keychainFallback: nil, ipcDirectory: nil, sharedMirror: sharedMirror)
+
+        // 1. Oversized (> 30KB UTF-8) screenshot cache must cap Keychain mirror strictly <= maxKeychainMirrorBytes,
+        //    keep tail (latest) message for split-brain Keyboard, AND let full atomic copy win in Main App!
+        let tailMarker = "[对方] 最后一句关键问题：今晚八点不见不散？"
+        let hugeTranscript = String(repeating: "[对方] 历史长文本聊天记录占位段落\n", count: 800) + tailMarker
+        let hugeShot = SharedScreenshotCache(
+            transcript: hugeTranscript,
+            detectedContactName: "长聊对象",
+            timestamps: (0..<30).map { "12:\(String(format: "%02d", $0))" },
+            totalCharCount: hugeTranscript.count,
+            capturedAtEpochMs: nowMs
+        )
+        appStore.saveScreenshotCache(hugeShot, notify: false)
+
+        let rawMirroredShot = sharedMirror.readData(account: "cuekey.v1.screenshotCache")
+        XCTAssertNotNil(rawMirroredShot)
+        XCTAssertLessThanOrEqual(
+            rawMirroredShot?.count ?? Int.max,
+            CueKeySharedStore.maxKeychainMirrorBytes,
+            "Keychain mirror payload must never exceed maxKeychainMirrorBytes"
+        )
+        // Main App gets 100% full transcript via tie-breaker on equal capturedAtEpochMs
+        XCTAssertEqual(appStore.loadScreenshotCache()?.transcript.count, hugeTranscript.count)
+        // Split-brain Keyboard gets bounded mirror containing the latest tail message
+        let kbShot = kbSplitStore.loadScreenshotCache()
+        XCTAssertNotNil(kbShot)
+        XCTAssertTrue(kbShot?.transcript.contains(tailMarker) == true)
+        XCTAssertEqual(kbShot?.capturedAtEpochMs, nowMs)
+
+        // 2. Oversized LiveScreenSnapshot also caps Keychain mirror strictly <= maxKeychainMirrorBytes
+        let hugeLive = LiveScreenSnapshot(
+            isBroadcasting: true,
+            heartbeatAtEpochMs: nowMs,
+            updatedAtEpochMs: nowMs,
+            detectedContactName: "直播对象",
+            formattedTranscript: hugeTranscript,
+            recentOtherMessages: ["消息1", "消息2", tailMarker]
+        )
+        appStore.saveLiveScreenSnapshot(hugeLive, notify: false)
+        let rawMirroredLive = sharedMirror.readData(account: "cuekey.v1.liveScreenSnapshot")
+        XCTAssertNotNil(rawMirroredLive)
+        XCTAssertLessThanOrEqual(
+            rawMirroredLive?.count ?? Int.max,
+            CueKeySharedStore.maxKeychainMirrorBytes,
+            "Live snapshot Keychain mirror payload must never exceed maxKeychainMirrorBytes"
+        )
+        XCTAssertEqual(appStore.loadLiveScreenSnapshot()?.formattedTranscript.count, hugeTranscript.count)
+
+        // 3. Stopped LiveScreenSnapshot(isBroadcasting: false, heartbeatAtEpochMs: 0) from split-brain store
+        //    must stamp updatedAtEpochMs so stale broadcasting snapshot in App Group atomic/defaults NEVER resurrects!
+        kbSplitStore.saveLiveScreenSnapshot(
+            LiveScreenSnapshot(isBroadcasting: false, heartbeatAtEpochMs: 0),
+            notify: false
+        )
+        let reconciled = appStore.loadLiveScreenSnapshot()
+        XCTAssertEqual(reconciled?.isBroadcasting, false, "Stopped live snapshot must override stale active snapshot across channels")
+        XCTAssertEqual(reconciled?.isHeartbeatAlive(), false)
+    }
+}
+
+private final class InMemorySharedKeyValueMirror: SharedKeyValueMirror, @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [String: Data] = [:]
+
+    func readData(account: String) -> Data? {
+        lock.lock()
+        defer { lock.unlock() }
+        return storage[account]
+    }
+
+    @discardableResult
+    func saveData(_ data: Data, account: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        storage[account] = data
+        return true
+    }
+
+    @discardableResult
+    func deleteSecret(account: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        storage.removeValue(forKey: account)
+        return true
+    }
+}
+
+private final class LockedBox<T>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _value: T
+
+    init(_ value: T) {
+        self._value = value
+    }
+
+    var value: T {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return _value
+        }
+        set {
+            lock.lock()
+            defer { lock.unlock() }
+            _value = newValue
+        }
+    }
 }
 
 private final class MockLlmGateway: LlmGateway, @unchecked Sendable {

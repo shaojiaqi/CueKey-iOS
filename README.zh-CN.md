@@ -8,14 +8,14 @@
 [![Release](https://img.shields.io/github/v/release/shaojiaqi/CueKey-iOS?style=flat-square&color=4f6f44)](https://github.com/shaojiaqi/CueKey-iOS/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-iOS%2017.0%2B%20(SwiftUI%20%2B%20UIKit)-0a84ff?style=flat-square&logo=apple&logoColor=white)](#快速开始与安装方式)
-[![QA Gate](https://img.shields.io/badge/QA%20Gate-37%20Core%20%2B%20210%20UI%20States%20%2B%2015%20OCR%20%2B%20CI%20%2B%20Maestro-brightgreen?style=flat-square)](#工程质量护城河)
+[![QA Gate](https://img.shields.io/badge/QA%20Gate-44%20Core%20%2B%20210%20UI%20States%20%2B%2015%20OCR%20%2B%20CI%20%2B%20Maestro-brightgreen?style=flat-square)](#工程质量护城河)
 [![Android 版](https://img.shields.io/badge/Android%20%E7%89%88-shaojiaqi%2FCueKey-3ddc84?style=flat-square&logo=android&logoColor=white)](https://github.com/shaojiaqi/CueKey)
 
 [English](README.md) | **简体中文** | [繁體中文（香港）](README.zh-TW.md)
 
 **[🚀 加入 TestFlight 公开测试（公测上限 200 人）](https://testflight.apple.com/join/AKhtmvSK)** · [5 分钟上手指南（iOS）](https://jiaqi.chat/cuekey/guide/#ios) · [产品介绍页](https://jiaqi.chat/cuekey/) · [中文技术手册](https://confluence.jiaqi.chat/pages/viewpage.action?pageId=161153045)
 
-[Release 下载 (v1.3.0)](https://github.com/shaojiaqi/CueKey-iOS/releases/latest) · [Android 同源版](https://github.com/shaojiaqi/CueKey) · [核心能力](#核心能力) · [实测截图](#模拟器实测截图) · [系统架构](#系统架构) · [快速开始与安装](#快速开始与安装方式) · [隐私承诺](#隐私与安全承诺)
+[Release 下载 (v1.3.1)](https://github.com/shaojiaqi/CueKey-iOS/releases/latest) · [Android 同源版](https://github.com/shaojiaqi/CueKey) · [核心能力](#核心能力) · [实测截图](#模拟器实测截图) · [系统架构](#系统架构) · [快速开始与安装](#快速开始与安装方式) · [隐私承诺](#隐私与安全承诺)
 
 </div>
 
@@ -31,11 +31,12 @@
 
 ---
 
-## v1.3.0（Build 19）更新亮点
+## v1.3.1（Build 20）更新亮点
 
-- **首屏 3 实体键瘦身 + 可折叠二级工具栏**：键盘待机首屏精简聚焦为 3 个高频核心实体区（读屏出建议、按住说话、候选上屏槽），其余进阶工具（粘贴、体检草稿、破冰续聊、问 AI、语音直出/润色切换、OCR/VL 引擎切换、提要求改与快捷建档）收纳至可折叠二级工具栏抽屉，视野更清爽、单手触达更直接。
-- **独立盲审 4 项紧凑屏 / 语音 / 三语修复**：根治 375pt 紧凑小屏下 Draft Pulse 分寸脉搏裁切问题、消除折叠抽屉微调态残留泄漏、加固请求忙碌态下语音模式切换保护，并补齐简/繁/英三语文案一致性。
-- **GitHub Actions `ios-ci` 自动化门禁**：新增 `ios-ci` 持续集成工作流，每次合入 `main` / `develop` 的 PR 自动运行 `swift test`（37 项核心与属性测试）与确定性零密钥/私钥泄露扫描。
+- **彻底修复捷径已读屏但键盘报无缓存的 5 处跨进程根因（`CUEKEY-7`）**：统一修复 3 个 Target 的 `Info.plist` Keychain Access Group 前缀校验、新增 App Group 原子文件 / UserDefaults / Keychain 三通道桥接与脑裂恢复、支持 App Group 容器延迟挂载动态重探、未开启完全访问时给出明确引导而非误报无缓存，并同步优化首屏 3 键文案。
+- **保存 API Key 自动收起键盘与浅色模式空白行修复（`CUEKEY-6`）**：在主 App 保存 API Key、模型配置或档案后自动收起系统键盘，同时根治浅色模式下 API Key 输入行显示为空白的问题。
+- **独立盲审 4 项边界加固**：消除保存/显隐切换时的焦点竞态、引入清除墓碑（tombstone）防止脑裂与延迟挂载后旧缓存复活、限制 Keychain 镜像载荷体积上限，并加固停止直播后的快照防复活保护。
+- **延续 v1.3.0 基础能力**：保持首屏 3 实体键瘦身、可折叠二级工具栏抽屉与 GitHub Actions `ios-ci` 自动化门禁（现已扩展至 44 项核心与属性测试）。
 
 ---
 
@@ -159,11 +160,11 @@
 仓库内置 8 步可重复执行的本地质量门禁（[`scripts/sim_qa.sh`](scripts/sim_qa.sh)）与事故映射评审清单（[`REVIEW.md`](REVIEW.md)）：
 
 ```bash
-# 1. 运行 CueKeyCore 核心单测 + 跨端黄金夹具差异测试 + 2x100 属性测试（共 37 项，已接入 GitHub Actions ios-ci）
+# 1. 运行 CueKeyCore 核心单测 + 跨端黄金夹具差异测试 + 2x100 属性测试（共 44 项，已接入 GitHub Actions ios-ci）
 swift test
 
 # 2. 一键运行 8 步 iOS Simulator 全量 QA 门禁：
-#    - 37 项 Core 测试 + 20 项 Simulator 集成测试
+#    - 44 项 Core 测试 + 21 项 Simulator 集成测试
 #    - 210 态组合布局矩阵（覆盖 SE 3 375pt 与 16 Pro Max 440pt 深浅色，零裁切零重叠）
 #    - 200 步确定性 FSM 随机游走（seed = 20261230）
 #    - 8 场景真实 Apple Vision OCR 对抗语料测试

@@ -6,6 +6,7 @@ import CueKeyCore
 struct HomeTabView: View {
     @EnvironmentObject private var appState: AppStateStore
     @Environment(\.scenePhase) private var scenePhase
+    @FocusState private var isSandboxFocused: Bool
     @State private var sandboxInput: String = ""
     @State private var copiedHint: String?
     @State private var shortcutShareItem: ShortcutShareItem?
@@ -29,9 +30,27 @@ struct HomeTabView: View {
                 .padding(.top, 8)
                 .padding(.bottom, 32)
             }
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle(appState.strings.appName)
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    if isSandboxFocused {
+                        Spacer()
+                        Button(CueKeyFormatter.keyboardDoneTitle(for: appState.config.appLanguage)) {
+                            isSandboxFocused = false
+                            CueKeyKeyboardDismisser.dismiss()
+                        }
+                        .fontWeight(.semibold)
+                        .accessibilityIdentifier("cuekey_home_keyboard_done_btn")
+                    }
+                }
+            }
             .onAppear {
                 appState.refreshDiagnostics()
+            }
+            .onDisappear {
+                isSandboxFocused = false
+                CueKeyKeyboardDismisser.dismiss()
             }
             .onChange(of: scenePhase) { _, newPhase in
                 if newPhase == .active {
@@ -190,7 +209,7 @@ struct HomeTabView: View {
                         HStack {
                             Text("捷径: \(ageSec)秒前(\(cache.totalCharCount)字) · \(cache.detectedContactName ?? "聊天截图")")
                                 .font(.caption.bold())
-                                .foregroundStyle(cache.isFresh() ? .green : .secondary)
+                                .foregroundStyle(cache.isFresh(maxAgeSeconds: ScreenshotCacheGuard.activeMaxAgeSeconds) ? .green : .secondary)
                             Spacer()
                             Button(revealRecentCacheTranscript ? "隐藏内容" : "查看摘要") {
                                 revealRecentCacheTranscript.toggle()
@@ -224,7 +243,8 @@ struct HomeTabView: View {
 
     private func importBundledShortcut() {
         shortcutImportError = nil
-        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        isSandboxFocused = false
+        CueKeyKeyboardDismisser.dismiss()
         guard let bundledURL = Bundle.main.url(forResource: "CueKeyAnalyzeScreenshot", withExtension: "shortcut") else {
             shortcutImportError = "未找到内置快捷指令文件，请展开下方手动步骤创建。"
             return
@@ -401,6 +421,7 @@ struct HomeTabView: View {
                 }
 
                 TextField("沙盒输入框：点击这里切出 CueKey 键盘测试…", text: $sandboxInput, axis: .vertical)
+                    .focused($isSandboxFocused)
                     .lineLimit(3...6)
                     .textFieldStyle(.roundedBorder)
                     .accessibilityIdentifier("cuekey_sandbox_input")

@@ -1,4 +1,4 @@
-# CueKey-iOS Simulator 全面自动化与视觉回归测试报告（v1.3.0 / Build 19）
+# CueKey-iOS Simulator 全面自动化与视觉回归测试报告（v1.3.1 / Build 20）
 
 - **测试日期**：2027-01-01
 - **测试环境**：arm64 MacBook · Xcode 27.3 · iOS 27.3 Simulator SDK · Runtime `iOS 26.5 (23F77)` · Maestro `2.14.0`（OpenJDK 25 LTS）
@@ -14,7 +14,7 @@
 
 | 层级 | 套件 / 门禁 | 覆盖规模 | 结果 | 说明 |
 | --- | --- | --- | --- | --- |
-| Core 逻辑 & 跨端差异 + 属性测试 | `swift test` + Simulator `CueKeyCoreTests`（SE 3） | **37 / 37 PASS** | **PASS** | 32 项核心单测 + 5 项跨端黄金差异与属性测试（新增 CUEKEY-2 3 实体键策略/可折叠抽屉/三语校验，并接入 GitHub Actions `ios-ci`） |
+| Core 逻辑 & 跨端差异 + 属性测试 | `swift test` + Simulator `CueKeyCoreTests`（SE 3） | **44 / 44 PASS** | **PASS** | 39 项核心单测 + 5 项跨端黄金差异与属性测试（新增 CUEKEY-6 API Key 遮罩显隐与自动收键盘、CUEKEY-7 三通道跨进程桥接/Keychain 前缀校验/脑裂恢复与 4 项盲审边界加固，接入 GitHub Actions `ios-ci`） |
 | **第 1 层：多机型状态组合矩阵** | `testLayer1CombinatorialStateMatrixNoClippingOrOverlap` | **210 叠加组合** | **PASS** | 遍历 `[SE 375 Light, SE 375 Dark, 17 Pro 402 Light, 16 Pro Max 440 Light, 16 Pro Max 440 Dark] × [FullAccess, NoFullAccess] × [LiveOff, LiveActive, LiveStoppedStale] × [SymbolsCollapsed, SymbolsExpanded, NumericExpanded] × [Idle, Loading, Result, AskAI, PasswordShield]`，递归断言零裁切、零越界、零兄弟控件重叠、零 Label 重叠 |
 | **第 2 层：确定性 FSM 随机游走** | `testLayer2Deterministic200StepFsmRandomWalk` | **200 步混乱事件流（`seed = 20261230`）** | **PASS** | 随机交错 `documentIdentifier` 切换（含 ObjC `nil`）、开/推帧/停播/心跳超时、噪声碎片、标点/数字切换、Result/Loading/AskAI/Toast/密码保护/新截屏；每步强制校验 4 条核心不变量与零裁切断言 |
 | **第 3 层：对抗性 OCR 黄金样本集 + 440×956 大屏 OCR** | `testLayer3AdversarialOcrGoldenCorpus8Scenarios` + `testProMax440x956OcrScaleAvatarRailAndVoiceHeroVisuals` + `testRound3FlagshipDraftPulseAutoMemoryAndNoReplyVisuals` | **15 / 15 跨 App & 8 语种对抗场景 + 440×956 `@3x`** | **PASS** | 真 `Vision.framework` 实测（8 语种自动检测）：微信浅/深/灰度、WhatsApp、iMessage、Slack/飞书、群置顶公告+引用框、套娃截图、日语对话、渐变照片壁纸无头像 1v1 全部 100% 准确 |

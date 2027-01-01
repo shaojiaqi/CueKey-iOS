@@ -5,6 +5,23 @@ import CueKeyCore
 struct ProfilesTabView: View {
     @EnvironmentObject private var appState: AppStateStore
 
+    private enum MainField: Hashable {
+        case displayName
+        case facts
+        case styleAndTaboos
+    }
+
+    private enum SheetField: Hashable {
+        case personaName
+        case personaStage
+        case personaTaboos
+        case personaPositioning
+        case packImportJson
+    }
+
+    @FocusState private var focusedMainField: MainField?
+    @FocusState private var focusedSheetField: SheetField?
+
     @State private var showingAddPersona = false
     @State private var newPersonaName = ""
     @State private var newPersonaStage = ""
@@ -16,6 +33,12 @@ struct ProfilesTabView: View {
     @State private var packImportJson = ""
     @State private var feedbackMessage: String?
 
+    private func dismissKeyboard() {
+        focusedMainField = nil
+        focusedSheetField = nil
+        CueKeyKeyboardDismisser.dismiss()
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -23,7 +46,24 @@ struct ProfilesTabView: View {
                 personasSection
                 scenarioPacksSection
             }
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle(appState.strings.tabProfiles)
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    if focusedMainField != nil {
+                        Spacer()
+                        Button(CueKeyFormatter.keyboardDoneTitle(for: appState.config.appLanguage)) {
+                            appState.saveSelfProfile()
+                            dismissKeyboard()
+                        }
+                        .fontWeight(.semibold)
+                        .accessibilityIdentifier("cuekey_profiles_keyboard_done_btn")
+                    }
+                }
+            }
+            .onDisappear {
+                dismissKeyboard()
+            }
             .sheet(isPresented: $showingAddPersona) {
                 addPersonaSheet
             }
@@ -34,7 +74,9 @@ struct ProfilesTabView: View {
                 get: { feedbackMessage != nil },
                 set: { if !$0 { feedbackMessage = nil } }
             )) {
-                Button("好的", role: .cancel) {}
+                Button("好的", role: .cancel) {
+                    dismissKeyboard()
+                }
             } message: {
                 Text(feedbackMessage ?? "")
             }
@@ -52,8 +94,14 @@ struct ProfilesTabView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 TextField("如 Jiaqi / 小明（可选，仅本地存储）", text: $appState.selfProfile.displayName)
+                    .focused($focusedMainField, equals: .displayName)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
+                    .submitLabel(.done)
+                    .onSubmit {
+                        appState.saveSelfProfile()
+                        dismissKeyboard()
+                    }
                     .onChange(of: appState.selfProfile.displayName) { _, _ in appState.saveSelfProfile() }
                     .accessibilityIdentifier("cuekey_self_display_name")
             }
@@ -72,6 +120,7 @@ struct ProfilesTabView: View {
                             .allowsHitTesting(false)
                     }
                     TextEditor(text: $appState.selfProfile.facts)
+                        .focused($focusedMainField, equals: .facts)
                         .frame(minHeight: 64)
                         .onChange(of: appState.selfProfile.facts) { _, _ in appState.saveSelfProfile() }
                 }
@@ -106,6 +155,7 @@ struct ProfilesTabView: View {
                             .allowsHitTesting(false)
                     }
                     TextEditor(text: $appState.selfProfile.styleAndTaboos)
+                        .focused($focusedMainField, equals: .styleAndTaboos)
                         .frame(minHeight: 54)
                         .onChange(of: appState.selfProfile.styleAndTaboos) { _, _ in appState.saveSelfProfile() }
                 }
@@ -120,6 +170,7 @@ struct ProfilesTabView: View {
     private var personasSection: some View {
         Section {
             Button {
+                dismissKeyboard()
                 appState.activePersonaId = PersonaProfile.genericId
                 appState.savePersonas()
             } label: {
@@ -140,6 +191,7 @@ struct ProfilesTabView: View {
 
             ForEach(appState.personas) { persona in
                 Button {
+                    dismissKeyboard()
                     appState.activePersonaId = persona.id
                     if !persona.scenarioId.isEmpty {
                         appState.activeScenarioPackId = persona.scenarioId
@@ -173,6 +225,7 @@ struct ProfilesTabView: View {
             }
 
             Button {
+                dismissKeyboard()
                 showingAddPersona = true
             } label: {
                 Label("新增对象档案", systemImage: "plus.circle")
@@ -187,6 +240,7 @@ struct ProfilesTabView: View {
             ForEach(appState.scenarioPacks) { pack in
                 HStack {
                     Button {
+                        dismissKeyboard()
                         appState.activeScenarioPackId = pack.id
                         appState.saveScenarioPacks()
                     } label: {
@@ -210,6 +264,7 @@ struct ProfilesTabView: View {
                     }
 
                     Button {
+                        dismissKeyboard()
                         if let json = try? ScenarioPackCodec.exportToJson(pack) {
                             UIPasteboard.general.string = json
                             feedbackMessage = "已复制「\(pack.name)」场景包 JSON 到剪贴板。"
@@ -222,6 +277,7 @@ struct ProfilesTabView: View {
             }
 
             Button {
+                dismissKeyboard()
                 showingPackImport = true
             } label: {
                 Label("从 JSON 导入自定义场景包", systemImage: "square.and.arrow.down")
@@ -235,22 +291,39 @@ struct ProfilesTabView: View {
         NavigationStack {
             Form {
                 TextField("昵称/备注（与聊天顶栏一致可自动匹配）", text: $newPersonaName)
+                    .focused($focusedSheetField, equals: .personaName)
+                    .submitLabel(.done)
+                    .onSubmit { dismissKeyboard() }
                 TextField("关系阶段（如：好感期、甲方PM）", text: $newPersonaStage)
+                    .focused($focusedSheetField, equals: .personaStage)
+                    .submitLabel(.done)
+                    .onSubmit { dismissKeyboard() }
                 TextField("偏好与雷区", text: $newPersonaTaboos)
+                    .focused($focusedSheetField, equals: .personaTaboos)
+                    .submitLabel(.done)
+                    .onSubmit { dismissKeyboard() }
                 TextField("我的定位", text: $newPersonaPositioning)
+                    .focused($focusedSheetField, equals: .personaPositioning)
+                    .submitLabel(.done)
+                    .onSubmit { dismissKeyboard() }
                 Picker("默认绑定场景", selection: $newPersonaScenarioId) {
                     ForEach(appState.scenarioPacks) { pack in
                         Text(pack.shortTitle()).tag(pack.id)
                     }
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle("新增对象档案")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { showingAddPersona = false }
+                    Button("取消") {
+                        dismissKeyboard()
+                        showingAddPersona = false
+                    }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存") {
+                        dismissKeyboard()
                         let name = newPersonaName.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !name.isEmpty else { return }
                         let created = PersonaProfile(
@@ -271,6 +344,15 @@ struct ProfilesTabView: View {
                         showingAddPersona = false
                     }
                 }
+                ToolbarItemGroup(placement: .keyboard) {
+                    if focusedSheetField != nil {
+                        Spacer()
+                        Button(CueKeyFormatter.keyboardDoneTitle(for: appState.config.appLanguage)) {
+                            dismissKeyboard()
+                        }
+                        .fontWeight(.semibold)
+                    }
+                }
             }
         }
     }
@@ -282,10 +364,12 @@ struct ProfilesTabView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 TextEditor(text: $packImportJson)
+                    .focused($focusedSheetField, equals: .packImportJson)
                     .font(.system(.caption, design: .monospaced))
                     .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.3)))
                 Button("从剪贴板粘贴") {
                     packImportJson = UIPasteboard.general.string ?? ""
+                    dismissKeyboard()
                 }
                 .buttonStyle(.bordered)
             }
@@ -293,10 +377,14 @@ struct ProfilesTabView: View {
             .navigationTitle("导入场景能力包")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { showingPackImport = false }
+                    Button("取消") {
+                        dismissKeyboard()
+                        showingPackImport = false
+                    }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("导入") {
+                        dismissKeyboard()
                         switch ScenarioPackCodec.parseFromJson(packImportJson) {
                         case .success(let pack):
                             if let idx = appState.scenarioPacks.firstIndex(where: { $0.id == pack.id }) {
@@ -311,6 +399,15 @@ struct ProfilesTabView: View {
                         case .failure(let err):
                             feedbackMessage = err.localizedDescription
                         }
+                    }
+                }
+                ToolbarItemGroup(placement: .keyboard) {
+                    if focusedSheetField != nil {
+                        Spacer()
+                        Button(CueKeyFormatter.keyboardDoneTitle(for: appState.config.appLanguage)) {
+                            dismissKeyboard()
+                        }
+                        .fontWeight(.semibold)
                     }
                 }
             }

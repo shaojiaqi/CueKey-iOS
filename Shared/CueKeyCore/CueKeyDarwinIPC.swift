@@ -151,7 +151,7 @@ public final class CueKeyAtomicFileStore: @unchecked Sendable {
     public init(baseDirectory: URL, fileManager: FileManager = .default) {
         self.baseDirectory = baseDirectory
         self.fileManager = fileManager
-        try? fileManager.createDirectory(at: baseDirectory, withIntermediateDirectories: true)
+        ensureAccessibleDirectory()
     }
 
     public static func appGroupIPCStore(appGroupId: String = CueKeyConstants.appGroupId()) -> CueKeyAtomicFileStore? {
@@ -166,6 +166,18 @@ public final class CueKeyAtomicFileStore: @unchecked Sendable {
         baseDirectory.appendingPathComponent(name, isDirectory: false)
     }
 
+    private func ensureAccessibleDirectory() {
+        #if os(iOS)
+        let attributes: [FileAttributeKey: Any] = [
+            .protectionKey: FileProtectionType.completeUntilFirstUserAuthentication
+        ]
+        try? fileManager.createDirectory(at: baseDirectory, withIntermediateDirectories: true, attributes: attributes)
+        try? fileManager.setAttributes(attributes, ofItemAtPath: baseDirectory.path)
+        #else
+        try? fileManager.createDirectory(at: baseDirectory, withIntermediateDirectories: true)
+        #endif
+    }
+
     @discardableResult
     public func write<T: Encodable>(_ value: T, fileName: String) -> Bool {
         let localEncoder = JSONEncoder()
@@ -173,8 +185,22 @@ public final class CueKeyAtomicFileStore: @unchecked Sendable {
         let url = fileURL(for: fileName)
         return ioQueue.sync(flags: .barrier) {
             do {
+                #if os(iOS)
+                let dirAttributes: [FileAttributeKey: Any] = [
+                    .protectionKey: FileProtectionType.completeUntilFirstUserAuthentication
+                ]
+                try fileManager.createDirectory(at: baseDirectory, withIntermediateDirectories: true, attributes: dirAttributes)
+                try? fileManager.setAttributes(dirAttributes, ofItemAtPath: baseDirectory.path)
+                do {
+                    try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                } catch {
+                    try data.write(to: url, options: [.atomic])
+                }
+                try? fileManager.setAttributes(dirAttributes, ofItemAtPath: url.path)
+                #else
                 try fileManager.createDirectory(at: baseDirectory, withIntermediateDirectories: true)
                 try data.write(to: url, options: [.atomic])
+                #endif
                 return true
             } catch {
                 return false
@@ -602,5 +628,36 @@ public enum CueKeyFormatter {
             default: return "Return"
             }
         }
+    }
+
+    /// Localized keyboard toolbar Done button title matching in-app trilingual language setting.
+    public static func keyboardDoneTitle(for language: AppLanguage) -> String {
+        returnKeyTitle(forReturnKeyTypeRawValue: 9, language: language)
+    }
+
+    /// Formats a non-empty API key into a high-contrast masked summary (e.g. `sk-••••••9a2f`)
+    /// so Light Mode & real-device screenshots never render a blank row while keeping the secret protected.
+    public static func maskedApiKeyDisplay(_ rawKey: String) -> String {
+        let trimmed = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        if trimmed.count <= 4 {
+            return "••••"
+        }
+        if trimmed.count <= 9 {
+            return "\(trimmed.prefix(2))••••\(trimmed.suffix(2))"
+        }
+        return "\(trimmed.prefix(3))••••••\(trimmed.suffix(4))"
+    }
+
+    /// Returns true when the API key row should render the crisp masked display overlay
+    /// instead of a bare unfocused `SecureField` (which iOS blanks in screenshots and may fail
+    /// to repaint after programmatic paste inside a SwiftUI `Form`).
+    public static func shouldShowMaskedApiKeyOverlay(
+        rawKey: String,
+        isRevealed: Bool,
+        isFocused: Bool
+    ) -> Bool {
+        let trimmed = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !trimmed.isEmpty && !isRevealed && !isFocused
     }
 }

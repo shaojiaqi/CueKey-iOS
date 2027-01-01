@@ -160,6 +160,7 @@ public enum KeyboardDashboardPolicy {
         case ready
         case crossChatAlert
         case expiredAlert
+        case noFullAccessAlert
         case neutral
     }
 
@@ -219,8 +220,17 @@ public enum KeyboardDashboardPolicy {
         shotValidation: ScreenshotCacheValidation,
         language: AppLanguage,
         strings: CueKeyStrings.Pack,
+        hasFullAccess: Bool = true,
         now: Date = Date()
     ) -> ReadScreenKeyPresentation {
+        if !hasFullAccess {
+            return ReadScreenKeyPresentation(
+                subtitle: strings.primaryReadScreenNoFullAccessSub,
+                badge: .noFullAccessAlert,
+                isHighlighted: false
+            )
+        }
+
         if liveAlive {
             let sub: String
             switch language {
