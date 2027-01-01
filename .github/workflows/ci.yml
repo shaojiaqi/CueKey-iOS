@@ -1,0 +1,47 @@
+name: CueKey iOS CI
+
+on:
+  push:
+    branches:
+      - develop
+  pull_request:
+    branches:
+      - main
+      - develop
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  ios-ci:
+    name: ios-ci
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show Swift toolchain
+        run: swift --version
+
+      - name: Run SwiftPM unit tests (CueKeyCoreTests & Golden Corpus)
+        run: swift test
+
+      - name: Deterministic secret and private key leak scan
+        run: |
+          set -euo pipefail
+          SECRET_PATTERN='-----BEGIN ([A-Z0-9 ]+ )?PRIVATE KEY-----|(^|[^A-Za-z0-9_])(sk|pk)-(proj-|live-|test-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|AuthKey_[A-Z0-9]{8,}\.p8'
+          if git grep -nE -e "$SECRET_PATTERN" -- . ':!.github/workflows/ci.yml' ':!scripts/sim_qa.sh'; then
+            echo "::error::Potential plaintext secret or private key detected in repository!"
+            exit 1
+          fi
+          FORBIDDEN_FILES="$(git ls-files '*.p8' '*.p12' '*.mobileprovision' '*.env' '.env.*')"
+          if [ -n "$FORBIDDEN_FILES" ]; then
+            echo "::error::Forbidden credential or signing material tracked in git:"
+            echo "$FORBIDDEN_FILES"
+            exit 1
+          fi
+          echo "Secret and signing-material scan passed (0 matches)."

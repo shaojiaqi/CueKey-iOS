@@ -2677,4 +2677,122 @@ final class CueKeySimulatorTests: XCTestCase {
         XCTAssertTrue(wpParsed.messages.contains { $0.speaker == .other && $0.text.contains("tonight") }, "Wallpaper avatarless OTHER iMessage must remain [对方]; got \(wpParsed.formattedTranscript)")
         XCTAssertTrue(wpParsed.messages.contains { $0.speaker == .selfSpeaker && $0.text.contains("around 7") }, "Wallpaper avatarless SELF iMessage blue bubble must remain [我]; got \(wpParsed.formattedTranscript)")
     }
+
+    // MARK: - 17. CUEKEY-2 Automotive Center-Console 3-Physical-Key Dashboard & Collapsible Secondary Drawer (375pt)
+
+    func testCueKey2ThreeKeyDashboardAndCollapsibleDrawerAt375pt() {
+        let store = CueKeySharedStore()
+        defer {
+            var resetCfg = store.loadConfig()
+            resetCfg.appLanguage = .zhCN
+            resetCfg.screenshotEngineMode = .offlineOcrFirst
+            store.saveConfig(resetCfg)
+        }
+
+        for style in [UIUserInterfaceStyle.light, UIUserInterfaceStyle.dark] {
+            let suffix = style == .dark ? "dark" : "light"
+            let proxy = MockTextDocumentProxy()
+            proxy.returnKeyType = .send
+            let (_, kb, _) = makeHostedKeyboard(
+                width: 375,
+                screenHeight: 667,
+                style: style,
+                hasFullAccess: true,
+                needsSwitchKey: true,
+                proxy: proxy
+            )
+            kb.debugCompactScreenOverride = true
+
+            // 1. Default Idle: Secondary Tools Drawer MUST be collapsed, Draft Pulse hidden when input empty
+            XCTAssertFalse(kb.debugIsToolsDrawerExpanded, "Secondary tools drawer must default to collapsed")
+            XCTAssertFalse(kb.debugIsDraftPulseBannerVisible, "Draft Pulse alert must remain hidden when input is empty")
+            assertNoClippingOrOverlap(in: kb, requireFullVerticalFit: true, context: "cuekey2_idle_collapsed_\(suffix)")
+            captureKeyboardPNG(kb, name: "cuekey2_01_idle_3keys_\(suffix)")
+
+            // 2. 1-Tap Expand Secondary Tools Drawer -> fits cleanly at 375pt with ZERO overlap/clipping
+            kb.debugTapToolsDrawerToggle()
+            XCTAssertTrue(kb.debugIsToolsDrawerExpanded)
+            assertNoClippingOrOverlap(in: kb, requireFullVerticalFit: true, context: "cuekey2_idle_drawer_expanded_\(suffix)")
+            captureKeyboardPNG(kb, name: "cuekey2_02_idle_drawer_expanded_\(suffix)")
+
+            // 3. Toggle Voice Mode (Polish <-> Direct) & VL Engine (OCR <-> Cloud VL) inside drawer
+            XCTAssertEqual(kb.debugSelectedVoiceMode, .polish)
+            kb.debugToggleVoiceModeInDrawer()
+            XCTAssertEqual(kb.debugSelectedVoiceMode, .direct)
+
+            XCTAssertEqual(kb.debugScreenshotEngineMode, .offlineOcrFirst)
+            kb.debugToggleVlEngineInDrawer()
+            XCTAssertEqual(kb.debugScreenshotEngineMode, .alwaysCloudVL)
+            XCTAssertEqual(store.loadConfig().screenshotEngineMode, .alwaysCloudVL, "VL toggle in drawer must persist to SharedStore")
+
+            // Restore defaults for next checks
+            kb.debugToggleVoiceModeInDrawer()
+            kb.debugToggleVlEngineInDrawer()
+
+            // 4. Result state: Collapsed drawer gives 100% width to Candidate cards; Expanded reveals Tone & Refine/提要求改
+            kb.debugTapToolsDrawerToggle()
+            XCTAssertFalse(kb.debugIsToolsDrawerExpanded)
+            let sample = makeSampleResultResponse()
+            kb.debugSetResult(sample)
+            assertNoClippingOrOverlap(in: kb, requireFullVerticalFit: false, context: "cuekey2_result_collapsed_\(suffix)")
+            captureKeyboardPNG(kb, name: "cuekey2_03_result_collapsed_\(suffix)")
+
+            kb.debugTapToolsDrawerToggle()
+            XCTAssertTrue(kb.debugIsToolsDrawerExpanded)
+            assertNoClippingOrOverlap(in: kb, requireFullVerticalFit: false, context: "cuekey2_result_drawer_expanded_\(suffix)")
+            captureKeyboardPNG(kb, name: "cuekey2_04_result_drawer_expanded_\(suffix)")
+
+            // 4b. Expanding per-card refine in Result and collapsing Secondary Drawer MUST clear expandedRefineIndex
+            kb.debugExpandRefine(at: 0)
+            XCTAssertEqual(kb.debugExpandedRefineIndex, 0)
+            kb.debugTapToolsDrawerToggle()
+            XCTAssertFalse(kb.debugIsToolsDrawerExpanded)
+            XCTAssertNil(kb.debugExpandedRefineIndex, "Collapsing secondary drawer must clear per-card refine expansion")
+            kb.debugTapToolsDrawerToggle()
+            XCTAssertTrue(kb.debugIsToolsDrawerExpanded)
+
+            // 5. Document switch MUST auto-collapse expanded drawer & clear stale result
+            proxy.documentIdentifier = UUID()
+            kb.textDidChange(nil)
+            kb.view.layoutIfNeeded()
+            XCTAssertTrue(kb.debugIsPanelIdle)
+            XCTAssertFalse(kb.debugIsToolsDrawerExpanded, "Conversation switch must auto-collapse secondary drawer")
+
+            // 5b. Live Draft Pulse appearance & disappearance on 375pt SE MUST NOT clip vertically!
+            proxy.insertText("电话发你 138-1234-5678")
+            kb.textDidChange(nil)
+            kb.view.layoutIfNeeded()
+            XCTAssertTrue(kb.debugIsDraftPulseBannerVisible)
+            assertNoClippingOrOverlap(in: kb, requireFullVerticalFit: true, context: "cuekey2_live_draft_pulse_appear_\(suffix)")
+            kb.debugTapClearInput()
+            kb.textDidChange(nil)
+            kb.view.layoutIfNeeded()
+            XCTAssertFalse(kb.debugIsDraftPulseBannerVisible)
+            assertNoClippingOrOverlap(in: kb, requireFullVerticalFit: true, context: "cuekey2_live_draft_pulse_clear_\(suffix)")
+
+            // 5c. Voice mode toggle in drawer MUST be blocked while voice channel is processing
+            kb.debugSetVoiceProcessing(mode: .polish)
+            kb.debugToggleVoiceModeInDrawer()
+            XCTAssertEqual(kb.debugSelectedVoiceMode, .polish, "Voice mode must not mutate while processing")
+        }
+
+        // 6. Trilingual 375pt visual & overlap check (zh-HK & en, expanded drawer)
+        for lang in [AppLanguage.zhHK, AppLanguage.en] {
+            var cfg = store.loadConfig()
+            cfg.appLanguage = lang
+            store.saveConfig(cfg)
+            let proxy = MockTextDocumentProxy()
+            proxy.returnKeyType = .send
+            let (_, kb, _) = makeHostedKeyboard(width: 375, screenHeight: 667, style: .light, hasFullAccess: true, needsSwitchKey: true, proxy: proxy)
+            kb.debugCompactScreenOverride = true
+            var updatedCfg = store.loadConfig()
+            updatedCfg.appLanguage = lang
+            store.saveConfig(updatedCfg)
+            kb.debugRefreshAll()
+            assertNoClippingOrOverlap(in: kb, requireFullVerticalFit: true, context: "cuekey2_idle_\(lang.rawValue)")
+            kb.debugTapToolsDrawerToggle()
+            assertNoClippingOrOverlap(in: kb, requireFullVerticalFit: true, context: "cuekey2_drawer_\(lang.rawValue)")
+            captureKeyboardPNG(kb, name: "cuekey2_05_drawer_\(lang.rawValue.lowercased())")
+        }
+    }
 }

@@ -1355,6 +1355,172 @@ final class CueKeyCoreTests: XCTestCase {
         XCTAssertTrue(askPrompt.contains("禁止感叹号宣发腔"))
         XCTAssertTrue(askPrompt.contains("咱们"))
     }
+
+    // MARK: - CUEKEY-2 Automotive Center-Console 3-Physical-Key Dashboard Policy & Trilingual Audit
+
+    func testCueKey2DashboardPolicyThreePrimaryKeysDrawerAndTrilingualStrings() {
+        // 1. Exactly 3 high-frequency deterministic physical keys on first screen
+        XCTAssertEqual(KeyboardDashboardPolicy.primaryPhysicalKeys.count, 3)
+        XCTAssertEqual(
+            KeyboardDashboardPolicy.primaryPhysicalKeys,
+            [.readScreen, .holdToTalkVoice, .tapCandidateInsert]
+        )
+
+        // 2. Secondary drawer defaults to collapsed & auto-collapses on conversation switch
+        XCTAssertFalse(KeyboardDashboardPolicy.defaultToolsDrawerExpanded)
+        XCTAssertTrue(KeyboardDashboardPolicy.autoCollapseDrawerOnDocumentSwitch)
+
+        // 3. All low-frequency / advanced controls remain 100% reachable in secondary drawer
+        XCTAssertTrue(KeyboardDashboardPolicy.secondaryDrawerControls.contains(.scenarioAndPersonaPicker))
+        XCTAssertTrue(KeyboardDashboardPolicy.secondaryDrawerControls.contains(.profileCreateOrManage))
+        XCTAssertTrue(KeyboardDashboardPolicy.secondaryDrawerControls.contains(.voiceModeDirectOrPolish))
+        XCTAssertTrue(KeyboardDashboardPolicy.secondaryDrawerControls.contains(.screenshotEngineOcrOrVL))
+        XCTAssertTrue(KeyboardDashboardPolicy.secondaryDrawerControls.contains(.candidateRefineAndCustomEdit))
+
+        // 4. Contextual Clear button hides in clean Idle, shows in Result / active Ask AI
+        XCTAssertFalse(KeyboardDashboardPolicy.shouldShowClearButton(isIdle: true, isAskAi: false, askAiTurnCount: 0))
+        XCTAssertTrue(KeyboardDashboardPolicy.shouldShowClearButton(isIdle: false, isAskAi: false, askAiTurnCount: 0))
+        XCTAssertFalse(KeyboardDashboardPolicy.shouldShowClearButton(isIdle: true, isAskAi: true, askAiTurnCount: 0))
+        XCTAssertTrue(KeyboardDashboardPolicy.shouldShowClearButton(isIdle: true, isAskAi: true, askAiTurnCount: 1))
+
+        // 5. Draft Pulse surfaces on-demand ONLY when a real risk signal exists
+        XCTAssertFalse(KeyboardDashboardPolicy.shouldShowDraftPulseAlert(signal: nil))
+        let piiSignal = DraftPulseAnalyzer.analyze(draft: "我的手机号 138-1234-5678 发你")
+        XCTAssertTrue(KeyboardDashboardPolicy.shouldShowDraftPulseAlert(signal: piiSignal))
+
+        // 6. Trilingual strings audit (zh-CN / zh-HK / en): non-empty & compact enough for 375pt width
+        let now = Date(timeIntervalSince1970: 1_767_200_100)
+        let freshCache = SharedScreenshotCache(
+            transcript: "[对方] 周末一起喝咖啡吗",
+            detectedContactName: "林溪",
+            totalCharCount: 18,
+            capturedAtEpochMs: Int64((now.timeIntervalSince1970 - 12) * 1000)
+        )
+        for lang in AppLanguage.allCases {
+            let s = CueKeyStrings.forLanguage(lang)
+            XCTAssertFalse(s.toolsDrawerExpand.isEmpty)
+            XCTAssertFalse(s.toolsDrawerCollapse.isEmpty)
+            XCTAssertFalse(s.primaryReadScreenTitle.isEmpty)
+            XCTAssertFalse(s.primaryCandidateSlotTitle.isEmpty)
+            XCTAssertFalse(s.drawerVoiceDirect.isEmpty)
+            XCTAssertFalse(s.drawerVoicePolish.isEmpty)
+            XCTAssertFalse(s.drawerEngineOcr.isEmpty)
+            XCTAssertFalse(s.drawerEngineVl.isEmpty)
+            XCTAssertFalse(s.drawerManageProfiles.isEmpty)
+            XCTAssertFalse(s.drawerCustomRefineBtn.isEmpty)
+            XCTAssertTrue(s.formatQuickCreateProfile(name: "林溪").contains("林溪"))
+
+            // Compact 3-column 375pt drawer chip labels must stay <= 12 chars so they never overflow
+            XCTAssertLessThanOrEqual(s.toolsDrawerExpand.count, 8, "\(lang): toolsDrawerExpand too wide")
+            XCTAssertLessThanOrEqual(s.toolsDrawerCollapse.count, 8, "\(lang): toolsDrawerCollapse too wide")
+            XCTAssertLessThanOrEqual(s.drawerVoiceDirect.count, 10, "\(lang): drawerVoiceDirect too wide")
+            XCTAssertLessThanOrEqual(s.drawerVoicePolish.count, 10, "\(lang): drawerVoicePolish too wide")
+            XCTAssertLessThanOrEqual(s.drawerEngineOcr.count, 10, "\(lang): drawerEngineOcr too wide")
+            XCTAssertLessThanOrEqual(s.drawerEngineVl.count, 10, "\(lang): drawerEngineVl too wide")
+            XCTAssertLessThanOrEqual(s.actionDraftCheckShort.count, 12, "\(lang): actionDraftCheckShort too wide")
+            XCTAssertLessThanOrEqual(s.actionIcebreakerShort.count, 12, "\(lang): actionIcebreakerShort too wide")
+
+            // Read-screen status presentation preserves fresh ready, live broadcast, and anti-crosstalk alerts
+            let livePres = KeyboardDashboardPolicy.resolveReadScreenPresentation(
+                liveAlive: true,
+                liveCapturedCount: 2,
+                shotValidation: .missing,
+                language: lang,
+                strings: s,
+                now: now
+            )
+            XCTAssertEqual(livePres.badge, .ready)
+            XCTAssertTrue(livePres.isHighlighted)
+
+            let validPres = KeyboardDashboardPolicy.resolveReadScreenPresentation(
+                liveAlive: false,
+                liveCapturedCount: 0,
+                shotValidation: .valid(freshCache),
+                language: lang,
+                strings: s,
+                now: now
+            )
+            XCTAssertEqual(validPres.badge, .ready)
+            XCTAssertTrue(validPres.isHighlighted)
+            XCTAssertTrue(validPres.subtitle.contains("林溪"))
+
+            let crossChatPres = KeyboardDashboardPolicy.resolveReadScreenPresentation(
+                liveAlive: false,
+                liveCapturedCount: 0,
+                shotValidation: .alreadyConsumedInOtherConversation(previousContact: "林溪"),
+                language: lang,
+                strings: s,
+                now: now
+            )
+            XCTAssertEqual(crossChatPres.badge, .crossChatAlert)
+            XCTAssertFalse(crossChatPres.isHighlighted)
+
+            let expiredPres = KeyboardDashboardPolicy.resolveReadScreenPresentation(
+                liveAlive: false,
+                liveCapturedCount: 0,
+                shotValidation: .expired(ageSeconds: 90),
+                language: lang,
+                strings: s,
+                now: now
+            )
+            XCTAssertEqual(expiredPres.badge, .expiredAlert)
+            XCTAssertFalse(expiredPres.isHighlighted)
+
+            // CUEKEY-5 blind-audit regression checks: trilingual toast/loading strings & ReplyLanguage badges
+            XCTAssertTrue(s.formatProfileCreatedToast(name: "林溪").contains("林溪"))
+            XCTAssertTrue(s.formatLoadingRefining(label: s.drawerCustomRefineBtn).contains(s.drawerCustomRefineBtn))
+            for replyLang in ReplyLanguage.allCases {
+                let badge = replyLang.shortBadge(for: lang)
+                XCTAssertFalse(badge.isEmpty)
+                XCTAssertLessThanOrEqual(badge.count, 4, "\(lang)/\(replyLang) shortBadge too wide: \(badge)")
+            }
+        }
+
+        // English singular vs plural live captured count & non-mixed ReplyLanguage badges
+        let enStrings = CueKeyStrings.forLanguage(.en)
+        let enSingleLive = KeyboardDashboardPolicy.resolveReadScreenPresentation(
+            liveAlive: true,
+            liveCapturedCount: 1,
+            shotValidation: .missing,
+            language: .en,
+            strings: enStrings,
+            now: now
+        )
+        XCTAssertEqual(enSingleLive.subtitle, "Live · 1 msg captured")
+        XCTAssertEqual(ReplyLanguage.auto.shortBadge(for: .en), "Auto")
+        XCTAssertEqual(ReplyLanguage.auto.shortBadge(for: .zhHK), "自動")
+        XCTAssertEqual(ReplyLanguage.zhHK.shortBadge(for: .zhHK), "粵")
+
+        // State-machine guards verified by blind audit (CUEKEY-5):
+        // 1) Collapsing tools drawer clears expanded per-card refine state
+        XCTAssertTrue(KeyboardDashboardPolicy.shouldClearExpandedRefine(drawerExpanded: false))
+        XCTAssertFalse(KeyboardDashboardPolicy.shouldClearExpandedRefine(drawerExpanded: true))
+
+        // 2) Voice mode toggle blocked while recording or processing
+        XCTAssertTrue(KeyboardDashboardPolicy.canToggleVoiceMode(isRecording: false, isProcessing: false))
+        XCTAssertFalse(KeyboardDashboardPolicy.canToggleVoiceMode(isRecording: true, isProcessing: false))
+        XCTAssertFalse(KeyboardDashboardPolicy.canToggleVoiceMode(isRecording: false, isProcessing: true))
+
+        // 3) Compact 375pt live Draft Pulse dense-mode transitions re-render cleanly unless holding voice
+        XCTAssertTrue(KeyboardDashboardPolicy.shouldReRenderOnDraftPulseVisibilityChange(
+            isCompactScreen: true,
+            wasDenseCompact: false,
+            nowDenseCompact: true,
+            isHoldingVoiceButton: false
+        ))
+        XCTAssertFalse(KeyboardDashboardPolicy.shouldReRenderOnDraftPulseVisibilityChange(
+            isCompactScreen: true,
+            wasDenseCompact: false,
+            nowDenseCompact: true,
+            isHoldingVoiceButton: true
+        ))
+        XCTAssertFalse(KeyboardDashboardPolicy.shouldReRenderOnDraftPulseVisibilityChange(
+            isCompactScreen: false,
+            wasDenseCompact: false,
+            nowDenseCompact: false,
+            isHoldingVoiceButton: false
+        ))
+    }
 }
 
 private final class MockLlmGateway: LlmGateway, @unchecked Sendable {

@@ -84,8 +84,51 @@ public enum CueKeyStrings {
         public let voiceSettingsIdleTimeoutLabel: String
         public let voiceReadyIdleFormat: String
 
+        // CUEKEY-2: 3-Key Dashboard & Collapsible Secondary Drawer (trilingual)
+        public let toolsDrawerExpand: String
+        public let toolsDrawerCollapse: String
+        public let backToReply: String
+        public let dismissKeyboardAccessibility: String
+        public let primaryReadScreenTitle: String
+        public let primaryReadScreenIdleSub: String
+        public let primaryReadScreenReadyBadge: String
+        public let primaryReadScreenAlertBadge: String
+        public let primaryReadScreenCompact: String
+        public let primaryCandidateSlotTitle: String
+        public let primaryCandidateSlotSub: String
+        public let primaryCandidateSlotEmptyToast: String
+        public let drawerVoiceDirect: String
+        public let drawerVoicePolish: String
+        public let drawerEngineOcr: String
+        public let drawerEngineVl: String
+        public let drawerManageProfiles: String
+        public let drawerQuickCreateProfileFormat: String
+        public let drawerProfileCreatedToastFormat: String
+        public let drawerCustomRefineBtn: String
+        public let drawerCustomRefineEmptyHint: String
+        public let loadingRefiningFormat: String
+        public let drawerVlEnabledToast: String
+        public let drawerOcrEnabledToast: String
+        public let drawerVoiceDirectToast: String
+        public let drawerVoicePolishToast: String
+        public let actionDraftCheckShort: String
+        public let actionIcebreakerShort: String
+        public let btnRefineShort: String
+
         public func formatVoiceReadySubtitle(timeoutSeconds: Int) -> String {
             String(format: voiceReadyIdleFormat, timeoutSeconds)
+        }
+
+        public func formatQuickCreateProfile(name: String) -> String {
+            String(format: drawerQuickCreateProfileFormat, name)
+        }
+
+        public func formatProfileCreatedToast(name: String) -> String {
+            String(format: drawerProfileCreatedToastFormat, name)
+        }
+
+        public func formatLoadingRefining(label: String) -> String {
+            String(format: loadingRefiningFormat, label)
         }
     }
 
@@ -157,7 +200,36 @@ public enum CueKeyStrings {
                 voiceMicOffBtn: "关麦",
                 voiceSettingsKeepAliveToggle: "免跳转语音通道（默认开，无操作自动灭橙点）",
                 voiceSettingsIdleTimeoutLabel: "空闲自动关麦时长",
-                voiceReadyIdleFormat: "免跳转就绪 · %d秒自动关麦"
+                voiceReadyIdleFormat: "免跳转就绪 · %d秒自动关麦",
+                toolsDrawerExpand: "工具",
+                toolsDrawerCollapse: "收起",
+                backToReply: "回消息",
+                dismissKeyboardAccessibility: "收起键盘",
+                primaryReadScreenTitle: "读屏出建议",
+                primaryReadScreenIdleSub: "快捷指令 / 直播屏 · 点按即出建议",
+                primaryReadScreenReadyBadge: "就绪",
+                primaryReadScreenAlertBadge: "需重截",
+                primaryReadScreenCompact: "读屏",
+                primaryCandidateSlotTitle: "点选候选词直接上屏",
+                primaryCandidateSlotSub: "读屏或说话后即出 3 条自然候选",
+                primaryCandidateSlotEmptyToast: "请先点「读屏出建议」或「按住说话」生成候选回复",
+                drawerVoiceDirect: "语音·直出",
+                drawerVoicePolish: "语音·润色",
+                drawerEngineOcr: "读屏·OCR",
+                drawerEngineVl: "读屏·VL",
+                drawerManageProfiles: "新建 / 管理档案",
+                drawerQuickCreateProfileFormat: "建档「%@」",
+                drawerProfileCreatedToastFormat: "已新建对象档案「%@」",
+                drawerCustomRefineBtn: "提要求改",
+                drawerCustomRefineEmptyHint: "先在输入框写微调要求（如更委婉），再点「提要求改」",
+                loadingRefiningFormat: "正在按「%@」微调…",
+                drawerVlEnabledToast: "已切至云端 VL 读屏引擎",
+                drawerOcrEnabledToast: "已切至离线 OCR 优先引擎",
+                drawerVoiceDirectToast: "语音已切至直出模式",
+                drawerVoicePolishToast: "语音已切至第一人称润色模式",
+                actionDraftCheckShort: "体检草稿",
+                actionIcebreakerShort: "破冰续聊",
+                btnRefineShort: "微调"
             )
         case .zhHK:
             return Pack(
@@ -225,7 +297,36 @@ public enum CueKeyStrings {
                 voiceMicOffBtn: "關咪",
                 voiceSettingsKeepAliveToggle: "免跳轉語音通道（預設開，空閒自動滅橙點）",
                 voiceSettingsIdleTimeoutLabel: "空閒自動關咪時長",
-                voiceReadyIdleFormat: "免跳轉就緒 · %d秒自動關咪"
+                voiceReadyIdleFormat: "免跳轉就緒 · %d秒自動關咪",
+                toolsDrawerExpand: "工具",
+                toolsDrawerCollapse: "收起",
+                backToReply: "覆訊息",
+                dismissKeyboardAccessibility: "收起鍵盤",
+                primaryReadScreenTitle: "讀屏出建議",
+                primaryReadScreenIdleSub: "捷徑 / 直播畫面 · 點按即出建議",
+                primaryReadScreenReadyBadge: "就緒",
+                primaryReadScreenAlertBadge: "需重截",
+                primaryReadScreenCompact: "讀屏",
+                primaryCandidateSlotTitle: "點選候選詞直接上屏",
+                primaryCandidateSlotSub: "讀屏或講嘢後即出 3 條自然候選",
+                primaryCandidateSlotEmptyToast: "請先點「讀屏出建議」或「按住講嘢」生成候選回覆",
+                drawerVoiceDirect: "語音·直出",
+                drawerVoicePolish: "語音·潤飾",
+                drawerEngineOcr: "讀屏·OCR",
+                drawerEngineVl: "讀屏·VL",
+                drawerManageProfiles: "新建 / 管理檔案",
+                drawerQuickCreateProfileFormat: "建檔「%@」",
+                drawerProfileCreatedToastFormat: "已新建對象檔案「%@」",
+                drawerCustomRefineBtn: "提要求改",
+                drawerCustomRefineEmptyHint: "先喺輸入框寫微調要求（如更委婉），再點「提要求改」",
+                loadingRefiningFormat: "正在按「%@」微調…",
+                drawerVlEnabledToast: "已切換至雲端 VL 讀屏引擎",
+                drawerOcrEnabledToast: "已切換至離線 OCR 優先引擎",
+                drawerVoiceDirectToast: "語音已切換至直出模式",
+                drawerVoicePolishToast: "語音已切換至第一人稱潤飾模式",
+                actionDraftCheckShort: "體檢草稿",
+                actionIcebreakerShort: "破冰續聊",
+                btnRefineShort: "微調"
             )
         case .en:
             return Pack(
@@ -293,7 +394,36 @@ public enum CueKeyStrings {
                 voiceMicOffBtn: "Mic Off",
                 voiceSettingsKeepAliveToggle: "No-Jump Voice Channel (auto mic-off on idle)",
                 voiceSettingsIdleTimeoutLabel: "Auto Mic-Off Timeout",
-                voiceReadyIdleFormat: "Ready · %ds auto mic-off"
+                voiceReadyIdleFormat: "Ready · %ds auto mic-off",
+                toolsDrawerExpand: "Tools",
+                toolsDrawerCollapse: "Hide",
+                backToReply: "Reply",
+                dismissKeyboardAccessibility: "Dismiss",
+                primaryReadScreenTitle: "Read Screen",
+                primaryReadScreenIdleSub: "Shortcut / Live · Tap for replies",
+                primaryReadScreenReadyBadge: "Ready",
+                primaryReadScreenAlertBadge: "Stale",
+                primaryReadScreenCompact: "Scan",
+                primaryCandidateSlotTitle: "Tap a reply to insert",
+                primaryCandidateSlotSub: "3 natural replies appear after scan or voice",
+                primaryCandidateSlotEmptyToast: "Tap Read Screen or Hold to Talk first",
+                drawerVoiceDirect: "Direct",
+                drawerVoicePolish: "Polish",
+                drawerEngineOcr: "OCR",
+                drawerEngineVl: "Cloud VL",
+                drawerManageProfiles: "New / Manage Profiles",
+                drawerQuickCreateProfileFormat: "Save \"%@\"",
+                drawerProfileCreatedToastFormat: "Saved profile \"%@\"",
+                drawerCustomRefineBtn: "Custom Edit",
+                drawerCustomRefineEmptyHint: "Type edit instructions in the box first, then tap Custom Edit",
+                loadingRefiningFormat: "Refining (%@)…",
+                drawerVlEnabledToast: "Switched to Cloud VL engine",
+                drawerOcrEnabledToast: "Switched to Offline OCR engine",
+                drawerVoiceDirectToast: "Voice switched to Direct",
+                drawerVoicePolishToast: "Voice switched to Polish",
+                actionDraftCheckShort: "Check Draft",
+                actionIcebreakerShort: "Icebreaker",
+                btnRefineShort: "Refine"
             )
         }
     }

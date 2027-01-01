@@ -203,6 +203,8 @@ public final class AppStateStore: ObservableObject {
             }
         } else if host == "voice" || host == "voice-relay" {
             activeVoiceRelayMode = mode
+        } else if host == "profiles" {
+            selectedTab = 1
         } else if host == "settings" {
             selectedTab = 2
         }

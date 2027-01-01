@@ -70,12 +70,35 @@ public enum ReplyLanguage: String, CaseIterable, Codable, Sendable {
     }
 
     public var shortBadge: String {
-        switch self {
-        case .auto: return "自动"
-        case .zh: return "中"
-        case .zhHK: return "粤"
-        case .zhSH: return "沪"
-        case .en: return "EN"
+        shortBadge(for: .zhCN)
+    }
+
+    public func shortBadge(for language: AppLanguage) -> String {
+        switch language {
+        case .zhCN:
+            switch self {
+            case .auto: return "自动"
+            case .zh: return "中"
+            case .zhHK: return "粤"
+            case .zhSH: return "沪"
+            case .en: return "EN"
+            }
+        case .zhHK:
+            switch self {
+            case .auto: return "自動"
+            case .zh: return "中"
+            case .zhHK: return "粵"
+            case .zhSH: return "滬"
+            case .en: return "EN"
+            }
+        case .en:
+            switch self {
+            case .auto: return "Auto"
+            case .zh: return "ZH"
+            case .zhHK: return "HK"
+            case .zhSH: return "SH"
+            case .en: return "EN"
+            }
         }
     }
 
