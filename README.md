@@ -8,14 +8,14 @@
 [![Release](https://img.shields.io/github/v/release/shaojiaqi/CueKey-iOS?style=flat-square&color=4f6f44)](https://github.com/shaojiaqi/CueKey-iOS/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-iOS%2017.0%2B%20(SwiftUI%20%2B%20UIKit)-0a84ff?style=flat-square&logo=apple&logoColor=white)](#quick-start--installation)
-[![QA Gate](https://img.shields.io/badge/QA%20Gate-36%20Core%20%2B%20210%20UI%20States%20%2B%2015%20OCR%20%2B%20Maestro-brightgreen?style=flat-square)](#engineering-quality-gate)
+[![QA Gate](https://img.shields.io/badge/QA%20Gate-37%20Core%20%2B%20210%20UI%20States%20%2B%2015%20OCR%20%2B%20CI%20%2B%20Maestro-brightgreen?style=flat-square)](#engineering-quality-gate)
 [![Android Companion](https://img.shields.io/badge/Android%20Version-shaojiaqi%2FCueKey-3ddc84?style=flat-square&logo=android&logoColor=white)](https://github.com/shaojiaqi/CueKey)
 
 **English** | [简体中文](README.zh-CN.md) | [繁體中文（香港）](README.zh-TW.md)
 
 **[🚀 Join TestFlight Public Beta (up to 200 testers)](https://testflight.apple.com/join/AKhtmvSK)** · [5-Min Guide (iOS)](https://jiaqi.chat/en/cuekey/guide/#ios) · [Product Page](https://jiaqi.chat/cuekey/) · [Chinese Tech Handbook](https://confluence.jiaqi.chat/pages/viewpage.action?pageId=161153045)
 
-[Releases (v1.2.0)](https://github.com/shaojiaqi/CueKey-iOS/releases/latest) · [Android Edition](https://github.com/shaojiaqi/CueKey) · [Capabilities](#capabilities) · [Screenshots](#simulator-screenshots) · [Architecture](#architecture) · [Quick Start](#quick-start--installation) · [Privacy Pledge](#privacy--security-pledge)
+[Releases (v1.3.0)](https://github.com/shaojiaqi/CueKey-iOS/releases/latest) · [Android Edition](https://github.com/shaojiaqi/CueKey) · [Capabilities](#capabilities) · [Screenshots](#simulator-screenshots) · [Architecture](#architecture) · [Quick Start](#quick-start--installation) · [Privacy Pledge](#privacy--security-pledge)
 
 </div>
 
@@ -28,6 +28,14 @@
 **What it is NOT:** CueKey is **not** a 26-key QWERTY replacement for Apple's system keyboard when typing long paragraphs manually. It is a focused sidekick keyboard for context judgment, cross-lingual voice polishing, collapsible `@`/punctuation/number micro-editing, and in-place "Ask AI" queries. Tap the Globe key whenever you want to switch back to your system keyboard.
 
 > **Memory & Compliance First:** `CueKeyKeyboard.appex` is written in **pure UIKit** with Vision OCR physically decoupled into `CueKeyVision`, keeping live `.appex` footprint at **~33 MB** (well under iOS's `<50–60 MB` keyboard Jetsam ceiling). The 4-Tab companion app is SwiftUI, and all core logic lives in `CueKeyCore`.
+
+---
+
+## What's New in v1.3.0 (Build 19)
+
+- **3-Key First-Screen Declutter + Collapsible Tools Drawer**: Streamlined the keyboard landing screen down to 3 primary tactile controls (Read Screen, Hold-to-Talk Voice, and Candidate Slot) while tucking secondary utilities (Paste, Draft Check, Icebreaker, Ask AI, Voice Direct/Polish, OCR/VL toggle, Custom Refine, and Profile quick-manage) into an expandable secondary toolbar drawer.
+- **4 Blind-Review Stability & UX Fixes**: Hardened compact 375pt Draft Pulse layout against clipping, prevented drawer refine-chip state leakage across transitions, guarded busy-state voice toggling, and completed trilingual (`zh-CN` / `zh-HK` / `en`) string parity.
+- **GitHub Actions `ios-ci` Gate**: Added automated CI running `swift test` (37 core + golden differential + property tests) and deterministic secret/private-key leak scans on every PR to `main` and `develop`.
 
 ---
 
@@ -63,7 +71,7 @@
 - **App Store Guideline 4.4.1 Compliance**: Automatically hides AI actions on password/OTP fields, adapts bottom toolbar layout for both home-button devices (iPhone SE 3 375pt) and full-screen iPhones (iPhone 16 Pro Max 440pt), and supports trilingual UI switching (`简体中文` / `繁體中文（香港）` / `English`) independent of iOS system language.
 
 ### 5. 100% Cross-Platform Backup Compatibility with CueKey Android
-- Export and import `cuekey-backup.json` directly between **CueKey-iOS `v1.2.0`** and **[CueKey Android `v2.4.1+`](https://github.com/shaojiaqi/CueKey)** (configs, `SelfProfile`, contact personas, and ScenarioPacks). All API keys are strictly stripped on export and isolated in iOS Keychain.
+- Export and import `cuekey-backup.json` directly between **CueKey-iOS `v1.3.0`** and **[CueKey Android `v2.4.1+`](https://github.com/shaojiaqi/CueKey)** (configs, `SelfProfile`, contact personas, and ScenarioPacks). All API keys are strictly stripped on export and isolated in iOS Keychain.
 - Cross-platform parity is guarded by a shared golden differential corpus (`Tests/CueKeyCoreTests/Fixtures/shared_golden_corpus.json`) plus 2×100 deterministic property tests.
 
 ---
@@ -151,11 +159,11 @@ Works with **either a free Personal Apple ID** or a **paid Apple Developer Accou
 CueKey-iOS ships with a repeatable 8-step local QA pipeline ([`scripts/sim_qa.sh`](scripts/sim_qa.sh)) and an incident-mapped code review standard ([`REVIEW.md`](REVIEW.md)):
 
 ```bash
-# 1. Fast macOS SwiftPM core unit + golden differential + 2x100 property tests (33 tests)
+# 1. Fast macOS SwiftPM core unit + golden differential + 2x100 property tests (37 tests; enforced by GitHub Actions ios-ci)
 swift test
 
 # 2. Full 8-step iOS Simulator QA gate:
-#    - 33 CueKeyCore tests + 18 CueKeySimulatorTests
+#    - 37 CueKeyCore tests + 20 CueKeySimulatorTests
 #    - 210-state Combinatorial Layout Matrix (375pt SE 3 & 440pt 16 Pro Max, Light/Dark, 0 clipping/overlap)
 #    - 200-step deterministic FSM random walk (seed = 20261230)
 #    - 8-scenario real Apple Vision OCR adversarial corpus

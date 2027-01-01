@@ -8,14 +8,14 @@
 [![Release](https://img.shields.io/github/v/release/shaojiaqi/CueKey-iOS?style=flat-square&color=4f6f44)](https://github.com/shaojiaqi/CueKey-iOS/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-iOS%2017.0%2B%20(SwiftUI%20%2B%20UIKit)-0a84ff?style=flat-square&logo=apple&logoColor=white)](#快速開始與安裝方式)
-[![QA Gate](https://img.shields.io/badge/QA%20Gate-36%20Core%20%2B%20210%20UI%20States%20%2B%2015%20OCR%20%2B%20Maestro-brightgreen?style=flat-square)](#工程質素門禁)
+[![QA Gate](https://img.shields.io/badge/QA%20Gate-37%20Core%20%2B%20210%20UI%20States%20%2B%2015%20OCR%20%2B%20CI%20%2B%20Maestro-brightgreen?style=flat-square)](#工程質素門禁)
 [![Android 版](https://img.shields.io/badge/Android%20%E7%89%88-shaojiaqi%2FCueKey-3ddc84?style=flat-square&logo=android&logoColor=white)](https://github.com/shaojiaqi/CueKey)
 
 [English](README.md) | [简体中文](README.zh-CN.md) | **繁體中文（香港）**
 
 **[🚀 加入 TestFlight 公開測試（公測上限 200 人）](https://testflight.apple.com/join/AKhtmvSK)** · [5 分鐘上手指南（iOS）](https://jiaqi.chat/cuekey/guide/#ios) · [產品介紹頁](https://jiaqi.chat/cuekey/) · [中文技術手冊](https://confluence.jiaqi.chat/pages/viewpage.action?pageId=161153045)
 
-[Release 下載 (v1.2.0)](https://github.com/shaojiaqi/CueKey-iOS/releases/latest) · [Android 同源版](https://github.com/shaojiaqi/CueKey) · [核心能力](#核心能力) · [實測截圖](#模擬器實測截圖) · [系統架構](#系統架構) · [快速開始與安裝](#快速開始與安裝方式) · [私隱承諾](#私隱與安全承諾)
+[Release 下載 (v1.3.0)](https://github.com/shaojiaqi/CueKey-iOS/releases/latest) · [Android 同源版](https://github.com/shaojiaqi/CueKey) · [核心能力](#核心能力) · [實測截圖](#模擬器實測截圖) · [系統架構](#系統架構) · [快速開始與安裝](#快速開始與安裝方式) · [私隱承諾](#私隱與安全承諾)
 
 </div>
 
@@ -28,6 +28,14 @@
 **佢唔係乜嘢：** CueKey **唔係** 用嚟取代系統 26 鍵全鍵盤手打長文嘅一般輸入法，而係專注語境研判、跨語言第一人稱語音潤飾、`@符`/數字快捷微調與隨處「問 AI」嘅副駕鍵盤。需要連續手動打字時，輕點左下角地球掣即可一鍵切回系統鍵盤。
 
 > **低記憶體與合規架構：** `CueKeyKeyboard.appex` 以 **純 UIKit** 編寫，並將 Apple Vision OCR 物理拆包為獨立 `CueKeyVision` 模組，實測獨立鍵盤進程物理記憶體穩定於 **~33 MB**（遠低於 iOS `<50–60 MB` Jetsam 紅線）；主 App 採用 4 Tab SwiftUI 卡片設計；核心演算法位於 `CueKeyCore`。
+
+---
+
+## v1.3.0（Build 19）更新亮點
+
+- **首屏 3 實體鍵瘦身 + 可摺疊二級工具列**：鍵盤待機首屏精簡聚焦為 3 個核心高頻實體區（讀屏出建議、按住說話、候選上屏槽），其餘進階工具（貼上、體檢草稿、破冰續聊、問 AI、語音直出/潤飾切換、OCR/VL 引擎切換、提要求改與快捷建檔）整齊收納入可摺疊二級工具列抽屜，畫面更俐落易用。
+- **獨立盲審 4 項緊湊屏 / 語音 / 三語修復**：根治 375pt 緊湊細屏下 Draft Pulse 分寸脈搏裁切問題、修正摺疊抽屜微調態殘留洩漏、加固忙碌態下語音模式切換保護，並補齊簡/繁/英三語文案一致性。
+- **GitHub Actions `ios-ci` 自動化門禁**：新增 `ios-ci` 持續整合工作流，每次合入 `main` / `develop` 嘅 PR 自動執行 `swift test`（37 項核心與屬性測試）及確定性零密鑰/私鑰洩漏掃描。
 
 ---
 
@@ -151,7 +159,7 @@
 專案內置 8 步可重複執行嘅本地 QA 門禁（[`scripts/sim_qa.sh`](scripts/sim_qa.sh)）及事故映射評審清單（[`REVIEW.md`](REVIEW.md)）：
 
 ```bash
-# 1. 執行 CueKeyCore 單元測試 + 跨端黃金夾具差異測試 + 2x100 屬性測試（共 33 項）
+# 1. 執行 CueKeyCore 單元測試 + 跨端黃金夾具差異測試 + 2x100 屬性測試（共 37 項，已接入 GitHub Actions ios-ci）
 swift test
 
 # 2. 執行完整 8 步 iOS Simulator QA 門禁（含 210 態組合矩陣、200 步 FSM 隨機遊走、
